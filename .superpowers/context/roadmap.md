@@ -1,0 +1,237 @@
+# Project Roadmap
+
+This roadmap outlines the planned evolution of the S.H.I.E.L.D. project.
+
+It is intended to communicate the project's long-term direction rather than track individual tasks. Day-to-day work should be managed using GitHub Issues and Pull Requests.
+
+---
+
+# Vision
+
+Build a production-ready, real-time voice moderation platform capable of analyzing live conversations through speech processing, emotion recognition, speech-to-text, and toxicity detection.
+
+The project should be modular, scalable, and easy to extend with new machine learning models and moderation policies.
+
+---
+
+# Development Principles
+
+Every milestone should improve at least one of the following:
+
+- Detection accuracy
+- Inference speed
+- Scalability
+- Reliability
+- User experience
+- Developer experience
+- Documentation
+
+---
+
+# Phase 1 — Foundation
+
+Status: ✅ Completed / In Progress
+
+Goals
+
+- Repository setup
+- Project architecture
+- Documentation
+- Frontend foundation
+- FastAPI backend
+- WebSocket communication
+- Initial ML integration
+
+Deliverables
+
+- Project structure
+- Authentication
+- WebSocket server
+- React dashboard
+- Whisper integration
+- SER integration
+- Basic toxicity classification
+
+---
+
+# Phase 2 — Core Intelligence
+
+Goals
+
+Improve moderation quality.
+
+Features
+
+- Decision Engine
+- Confidence scoring
+- Emotion-aware moderation
+- Better toxicity detection
+- Session management
+- Real-time alerts
+
+Deliverables
+
+- Rule-based decision engine
+- Unified moderation score
+- Improved inference pipeline
+
+---
+
+# Phase 3 — Model Improvements
+
+Goals
+
+Improve model quality.
+
+Possible work
+
+- Fine-tune SER models
+- Fine-tune toxicity classifier
+- Hyperparameter tuning
+- Data augmentation
+- Model benchmarking
+- Model comparison
+
+Deliverables
+
+- Better accuracy
+- Faster inference
+- Improved robustness
+
+---
+
+# Phase 4 — Dashboard Improvements
+
+Goals
+
+Provide moderators with richer insights.
+
+Features
+
+- Live conversation timeline
+- Emotion visualization
+- Toxicity trends
+- Historical sessions
+- Search and filtering
+- Analytics
+
+Deliverables
+
+- Interactive dashboard
+- Better user experience
+
+---
+
+# Phase 5 — Scalability
+
+Goals
+
+Prepare the system for production workloads.
+
+Possible work
+
+- Docker
+- Redis
+- PostgreSQL
+- GPU inference
+- Background workers
+- Caching
+- API rate limiting
+
+Deliverables
+
+- Production deployment
+- Horizontal scaling
+- Improved reliability
+
+---
+
+# Phase 6 — Advanced AI
+
+Possible future features
+
+- Speaker diarization
+- Context-aware moderation
+- Multi-speaker conversations
+- Streaming Whisper
+- Multi-language support
+- Voice biometrics
+- Model ensembles
+
+---
+
+# Phase 7 — Cloud Deployment
+
+Potential targets
+
+- AWS
+- Azure
+- Google Cloud
+
+Possible services
+
+- Docker
+- Kubernetes
+- ECS
+- Cloud Run
+- S3
+- Cloud Storage
+
+---
+
+# Research Opportunities
+
+Future research directions include
+
+- Multimodal moderation
+- Audio + Video moderation
+- Context-aware transformers
+- Continual learning
+- Federated learning
+- Explainable AI
+- Reinforcement learning for moderation
+
+---
+
+# Success Metrics
+
+Technical
+
+- Low latency
+- High accuracy
+- Stable inference
+- Reliable WebSocket communication
+
+Engineering
+
+- High test coverage
+- Clean architecture
+- Modular code
+- Comprehensive documentation
+
+User Experience
+
+- Responsive dashboard
+- Actionable moderation alerts
+- Clear visualizations
+
+---
+
+# Out of Scope
+
+The following are not currently planned:
+
+- Video moderation
+- Face recognition
+- Speaker identification
+- Automatic user banning
+- Full social media moderation platform
+
+---
+
+# Related Documents
+
+- project.md
+- architecture.md
+- deployment.md
+- development-workflow.md
