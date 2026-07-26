@@ -1,19 +1,19 @@
 # S.H.I.E.L.D. Skill Catalog
 
-This document is the entry point to the reusable implementation workflows available in the S.H.I.E.L.D. project.
+This document is the central catalog of reusable development skills available in the S.H.I.E.L.D. repository.
 
-Skills describe **how work should be performed**. They provide repeatable workflows for developers and AI coding assistants while keeping implementation consistent across the repository.
+Skills define **how work should be performed**. They provide standardized workflows for developers and AI coding assistants, ensuring consistent implementation across the project.
 
-The actual skill documents live inside `.superpowers/skills/`.
+The actual implementation guides are located under `.superpowers/skills/`.
 
 ---
 
 # Relationship with AGENTS.md
 
-Use the following workflow when working on the project.
+Use the following workflow for every development task.
 
 ```text
-AGENTS.md
+Read AGENTS.md
 
 ↓
 
@@ -25,15 +25,19 @@ Choose Specialist Agent
 
 ↓
 
-Choose Skill(s)
+Consult SKILLS.md
 
 ↓
 
-Use Template
+Open the Appropriate Skill
 
 ↓
 
-Review Example
+Use the Recommended Template
+
+↓
+
+Reference a Similar Example
 
 ↓
 
@@ -48,54 +52,107 @@ Test
 Update Documentation
 ```
 
-`AGENTS.md` determines **who** should perform the work.
+`AGENTS.md` determines **who** performs the work.
 
 `SKILLS.md` determines **how** the work should be performed.
 
 ---
 
-# Backend Skills
+# Skill Categories
 
-| Skill | Purpose | Document |
-|--------|---------|----------|
-| Build FastAPI API | Create REST endpoints | `.superpowers/skills/build-fastapi-api.md` |
-| Build WebSocket | Create WebSocket endpoints | `.superpowers/skills/build-websocket.md` |
-| Backend Service | Build reusable business logic | `.superpowers/skills/backend-service.md` |
-| Authentication | Implement authentication & authorization | `.superpowers/skills/authentication.md` |
-| Decision Engine | Extend moderation rules | `.superpowers/skills/decision-engine.md` |
+The repository contains two categories of skills.
 
----
+## 1. General Engineering Skills
 
-# Frontend Skills
+These are reusable engineering workflows adapted from the Obra Superpowers framework.
 
-| Skill | Purpose | Document |
-|--------|---------|----------|
-| React Component | Build reusable UI components | `.superpowers/skills/create-react-component.md` |
-| React Hook | Encapsulate reusable frontend logic | `.superpowers/skills/create-react-hook.md` |
-| Dashboard Feature | Build dashboard functionality | `.superpowers/skills/build-dashboard.md` |
-| WebSocket Client | Consume backend events | `.superpowers/skills/websocket-client.md` |
-
----
-
-# Machine Learning Skills
-
-| Skill | Purpose | Document |
-|--------|---------|----------|
-| Train SER Model | Train Speech Emotion Recognition models | `.superpowers/skills/train-ser-model.md` |
-| Evaluate Model | Benchmark model quality | `.superpowers/skills/evaluate-model.md` |
-| Optimize Inference | Improve runtime performance | `.superpowers/skills/optimize-inference.md` |
-| Feature Extraction | Build preprocessing pipelines | `.superpowers/skills/feature-extraction.md` |
+| Skill | Purpose |
+|--------|---------|
+| Brainstorming | Explore and evaluate solutions before implementation |
+| Writing Plans | Break large tasks into manageable implementation plans |
+| Executing Plans | Execute approved implementation plans systematically |
+| Systematic Debugging | Diagnose and resolve issues methodically |
+| Test-Driven Development | Implement features using a TDD workflow |
+| Verification Before Completion | Validate work before marking it complete |
+| Requesting Code Review | Prepare changes for peer review |
+| Receiving Code Review | Apply review feedback effectively |
+| Finishing a Development Branch | Final verification before merging |
+| Dispatching Parallel Agents | Coordinate multiple AI agents for large tasks |
+| Using Git Worktrees | Work on multiple branches simultaneously |
+| Using Superpowers | Learn and use the repository knowledge base |
 
 ---
 
-# Engineering Skills
+## 2. S.H.I.E.L.D. Skills
 
-| Skill | Purpose | Document |
-|--------|---------|----------|
-| Refactor Code | Improve maintainability | `.superpowers/skills/refactor-code.md` |
-| Review Pull Request | Perform structured reviews | `.superpowers/skills/review-pull-request.md` |
-| Write Documentation | Maintain project documentation | `.superpowers/skills/write-documentation.md` |
-| Write GitHub Issue | Create actionable issues | `.superpowers/skills/write-github-issue.md` |
+These workflows are specific to this repository.
+
+### Backend
+
+Location
+
+```text
+.superpowers/skills/backend/
+```
+
+| Skill | Purpose |
+|--------|---------|
+| Build FastAPI API | Create REST endpoints following project architecture |
+| Backend Service | Implement reusable business logic |
+| Build WebSocket | Implement real-time communication |
+| Authentication | Build authentication and authorization |
+| Decision Engine | Extend moderation decision logic |
+
+---
+
+### Frontend
+
+Location
+
+```text
+.superpowers/skills/frontend/
+```
+
+| Skill | Purpose |
+|--------|---------|
+| Create React Component | Build reusable UI components |
+| Create React Hook | Encapsulate reusable frontend logic |
+| Build Dashboard | Develop dashboard features |
+| WebSocket Client | Consume backend WebSocket events |
+
+---
+
+### Machine Learning
+
+Location
+
+```text
+.superpowers/skills/ml/
+```
+
+| Skill | Purpose |
+|--------|---------|
+| Train SER Model | Train Speech Emotion Recognition models |
+| Evaluate Model | Evaluate and benchmark ML models |
+| Optimize Inference | Improve inference performance |
+| Feature Extraction | Build reusable audio preprocessing pipelines |
+
+---
+
+### Engineering
+
+Location
+
+```text
+.superpowers/skills/engineering/
+```
+
+| Skill | Purpose |
+|--------|---------|
+| Refactor Code | Improve maintainability without changing behavior |
+| Review Pull Request | Perform structured code reviews |
+| Write Documentation | Keep documentation synchronized with implementation |
+| Write GitHub Issue | Create clear and actionable GitHub issues |
 
 ---
 
@@ -105,15 +162,21 @@ Update Documentation
 |-------------------|---------|
 | Build a new REST API | Build FastAPI API |
 | Add a WebSocket endpoint | Build WebSocket |
-| Add business logic | Backend Service |
-| Build a new React page | React Component |
-| Share frontend logic | React Hook |
-| Add a dashboard widget | Dashboard Feature |
+| Implement backend business logic | Backend Service |
+| Add authentication | Authentication |
+| Extend moderation logic | Decision Engine |
+| Build a React component | Create React Component |
+| Build a reusable hook | Create React Hook |
+| Extend the moderation dashboard | Build Dashboard |
+| Consume WebSocket events | WebSocket Client |
 | Train a new SER model | Train SER Model |
+| Evaluate a model | Evaluate Model |
 | Improve inference speed | Optimize Inference |
-| Improve code quality | Refactor Code |
-| Review a PR | Review Pull Request |
-| Update project docs | Write Documentation |
+| Build an audio preprocessing pipeline | Feature Extraction |
+| Improve existing code | Refactor Code |
+| Review a pull request | Review Pull Request |
+| Update documentation | Write Documentation |
+| Create a GitHub issue | Write GitHub Issue |
 
 ---
 
@@ -123,31 +186,33 @@ When using a skill:
 
 1. Read `AGENTS.md`.
 2. Read the required context documents.
-3. Select the appropriate specialist agent.
-4. Apply the skill workflow.
+3. Adopt the appropriate specialist agent.
+4. Open the relevant skill under `.superpowers/skills/`.
 5. Start from the recommended template.
-6. Refer to the relevant example.
-7. Implement the feature.
+6. Review a similar example.
+7. Implement the solution.
 8. Test the implementation.
-9. Update documentation if necessary.
+9. Update documentation when required.
 
 ---
 
-# Skill Lifecycle
+# Skill Structure
 
-Every skill should include:
+Every project-specific skill should include:
 
 - Goal
-- When to use it
-- Prerequisites
+- When to Use
+- Before You Start
 - Workflow
 - Best Practices
 - Common Mistakes
+- Templates
+- Examples
 - Expected Output
 
 Skills should remain implementation-focused.
 
-Project knowledge belongs in `context/`.
+Architecture, coding standards, and project knowledge belong in `.superpowers/context/`.
 
 ---
 
