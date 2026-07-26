@@ -1,38 +1,69 @@
-# S.H.I.E.L.D
-###  A two-stage real-time voice moderation system for safe online communication.
+# S.H.I.E.L.D.
+### Smart Harmful Interaction Evaluation and Live Detection
 
+> An AI-powered real-time voice moderation system for safer online communication.
 
-## Project Context
+---
 
-S.H.I.E.L.D. (Smart Harmful Interaction Evaluation and Live Detection) is an AI-powered real-time voice moderation system designed to detect and mitigate harmful speech during live voice conversations.
+## Overview
+S.H.I.E.L.D. is an AI-powered voice moderation platform that detects harmful speech during live conversations.
 
-Unlike traditional moderation systems that rely solely on speech transcription, S.H.I.E.L.D. first analyzes the speaker's emotional state using Speech Emotion Recognition (SER). Audio segments exhibiting high-risk emotions such as anger or aggression are then transcribed using Automatic Speech Recognition (ASR) and analyzed by a toxicity classifier. A decision engine combines emotion and toxicity scores to determine moderation actions such as Allow, Warn, Mask, Mute, or Flag.
+The system follows a multi-stage moderation pipeline where incoming audio is first analyzed using **Speech Emotion Recognition (SER)**. Audio segments with high-risk emotions are then transcribed using **Whisper ASR** and evaluated by a **Toxicity Classification** model. A **Decision Engine** combines these predictions to determine the appropriate moderation action.
 
-The system follows a low-latency, modular architecture consisting of three primary components:
+The project is currently under active development with a focus on building a modular, scalable, and low-latency architecture.
+---
 
-- **Machine Learning**: Audio preprocessing, feature extraction (MFCC, Mel Spectrogram, Chroma), Speech Emotion Recognition, Whisper-based ASR, Toxicity Classification, model optimization, and evaluation.
-- **Backend**: FastAPI server with REST APIs and WebSocket-based real-time audio streaming, session management, audio chunking, Voice Activity Detection (VAD), moderation pipeline orchestration, and decision engine.
-- **Frontend**: React + TypeScript application for live audio recording, file upload, moderation dashboard, transcript visualization, emotion analysis, toxicity results, and real-time moderation feedback.
+## Project Modules
 
-The system prioritizes:
-- Low-latency inference (<1 second target)
-- Modular and scalable architecture
-- Real-time voice moderation
-- Explainable AI decisions
-- Easy integration between frontend, backend, and ML components
+- **Machine Learning** – Speech Emotion Recognition, Whisper ASR, Toxicity Classification, and model optimization.
+- **Backend** – FastAPI APIs, WebSockets, audio streaming, session management, and moderation pipeline orchestration.
+- **Frontend** – React dashboard for live audio streaming, moderation results, transcripts, and analytics.
+
+---
 
 ## Tech Stack
 
+### Machine Learning
+
 - Python 3.11
-- FastAPI
 - PyTorch
 - Hugging Face Transformers
 - OpenAI Whisper
-- NumPy
 - Librosa
+- NumPy
 - WebRTC VAD
+
+### Backend
+
+- FastAPI
+- WebSockets
+- Python
+
+### Frontend
+
 - React 18
 - TypeScript
 - Vite
 - Tailwind CSS
-- WebSockets
+
+---
+
+## AI-Assisted Development
+
+This repository includes an AI knowledge base to help developers and AI coding assistants contribute consistently.
+
+When using an AI coding assistant (Claude Code, Cursor, ChatGPT, Gemini, GitHub Copilot, Codex, etc.), start your prompt with:
+
+```text
+Read and follow AGENTS.md and SKILLS.md.
+
+<your task here>
+```
+
+This ensures the AI follows the project's architecture, development workflow, and coding standards.
+
+---
+
+> 🚧 **Project Status:** Active Development
+>
+> The architecture, documentation, and implementation are continuously evolving as new features are added.
