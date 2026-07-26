@@ -1,0 +1,465 @@
+# System Architecture
+
+This document describes the overall architecture of **S.H.I.E.L.D. (Smart Harmful Interaction Evaluation and Live Detection)**.
+
+The project follows a modular architecture where each major component has a single responsibility and communicates through clearly defined interfaces.
+
+---
+
+# Architecture Principles
+
+The architecture is designed around the following principles:
+
+- Modular components
+- Loose coupling
+- Clear separation of concerns
+- Real-time processing
+- Scalability
+- Testability
+- AI-first development
+
+Each component should be independently replaceable without requiring major changes to the rest of the system.
+
+---
+
+# High-Level Architecture
+
+```text
+                    +----------------------+
+                    |   React Dashboard    |
+                    +----------+-----------+
+                               |
+                               |
+                         WebSocket/API
+                               |
+                               ▼
++---------------------------------------------------------+
+|                    FastAPI Backend                      |
+|---------------------------------------------------------|
+| Authentication                                          |
+| Session Management                                      |
+| WebSocket Server                                        |
+| Decision Engine                                         |
+| Streaming Controller                                    |
++-------------+----------------+--------------------------+
+              |                |
+              |                |
+              ▼                ▼
+      Speech Emotion      Speech-to-Text
+       Recognition          (Whisper)
+              |                |
+              +--------+-------+
+                       |
+                       ▼
+             Toxicity Classification
+                       |
+                       ▼
+               Decision Engine
+                       |
+                       ▼
+          Moderation Result & Alerts
+                       |
+                       ▼
+               React Dashboard
+```
+
+---
+
+# Major Modules
+
+The repository consists of three primary modules.
+
+## Frontend
+
+Responsible for user interaction and visualization.
+
+Responsibilities:
+
+- Authentication
+- Dashboard
+- Live moderation view
+- Session monitoring
+- Alert visualization
+- Analytics
+- WebSocket communication
+
+The frontend should never perform machine learning inference.
+
+---
+
+## Backend
+
+Acts as the orchestration layer.
+
+Responsibilities:
+
+- REST APIs
+- Authentication
+- WebSocket server
+- Audio streaming
+- Session management
+- Calling ML models
+- Decision Engine
+- Returning moderation events
+
+The backend does not train models.
+
+---
+
+## Machine Learning
+
+Responsible for all inference and training.
+
+Responsibilities:
+
+- Audio preprocessing
+- Feature extraction
+- SER inference
+- Whisper transcription
+- Toxicity prediction
+- Model evaluation
+- Training pipelines
+
+ML modules should not contain API logic.
+
+---
+
+# Module Responsibilities
+
+## Frontend owns
+
+- UI
+- State management
+- Visualization
+- Notifications
+- User interactions
+
+Should NOT own
+
+- Business logic
+- ML inference
+- Authentication validation
+- Database operations
+
+---
+
+## Backend owns
+
+- APIs
+- Authentication
+- Streaming
+- Session lifecycle
+- Decision engine
+- Business logic
+
+Should NOT own
+
+- React components
+- Model training
+- Dataset preparation
+
+---
+
+## ML owns
+
+- Models
+- Feature engineering
+- Evaluation
+- Training
+- Inference
+
+Should NOT own
+
+- API routes
+- Database access
+- UI rendering
+
+---
+
+# Communication Flow
+
+Communication follows a one-way pipeline.
+
+```text
+Frontend
+    │
+    ▼
+FastAPI API / WebSocket
+    │
+    ▼
+Audio Processing
+    │
+    ▼
+Speech Emotion Recognition
+    │
+    ▼
+Whisper
+    │
+    ▼
+Toxicity Classification
+    │
+    ▼
+Decision Engine
+    │
+    ▼
+Frontend Dashboard
+```
+
+No module should directly bypass another layer.
+
+---
+
+# Backend Architecture
+
+The backend follows a layered architecture.
+
+```text
+API Routes
+      │
+      ▼
+Controllers
+      │
+      ▼
+Services
+      │
+      ▼
+ML Interface
+      │
+      ▼
+Decision Engine
+```
+
+### Routes
+
+Responsible only for:
+
+- Receiving requests
+- Validation
+- Returning responses
+
+---
+
+### Services
+
+Responsible for:
+
+- Business logic
+- Session management
+- Audio pipeline
+- Calling ML modules
+
+---
+
+### Decision Engine
+
+Responsible for combining multiple model outputs into a final moderation decision.
+
+The decision engine should remain independent of individual ML models.
+
+---
+
+# Machine Learning Architecture
+
+```text
+Incoming Audio
+      │
+      ▼
+Preprocessing
+      │
+      ▼
+Feature Extraction
+      │
+      ▼
+SER Model
+      │
+      ▼
+Whisper
+      │
+      ▼
+Text Cleaning
+      │
+      ▼
+Toxicity Model
+      │
+      ▼
+Decision Engine
+```
+
+Each model should be replaceable without affecting downstream components.
+
+---
+
+# Frontend Architecture
+
+The frontend should be organized by features rather than pages.
+
+Example:
+
+```text
+src/
+
+components/
+pages/
+hooks/
+services/
+contexts/
+types/
+utils/
+assets/
+```
+
+Business logic should remain inside hooks or services.
+
+Components should remain presentational whenever possible.
+
+---
+
+# Data Flow
+
+Every moderation event follows the same lifecycle.
+
+```text
+Microphone
+
+↓
+
+WebSocket
+
+↓
+
+FastAPI
+
+↓
+
+Audio Processing
+
+↓
+
+SER
+
+↓
+
+Whisper
+
+↓
+
+Toxicity Detection
+
+↓
+
+Decision Engine
+
+↓
+
+Dashboard Update
+
+↓
+
+Moderator Action
+```
+
+---
+
+# Error Handling
+
+Each layer should handle only its own errors.
+
+Frontend
+
+- UI errors
+- Connection issues
+
+Backend
+
+- Authentication
+- Validation
+- Streaming failures
+
+ML
+
+- Model loading
+- Inference failures
+- Invalid audio
+
+Errors should never expose internal implementation details.
+
+---
+
+# Scalability Considerations
+
+The architecture should support:
+
+- Multiple concurrent sessions
+- Independent model upgrades
+- Horizontal backend scaling
+- Separate model servers
+- GPU inference
+- Cloud deployment
+
+Avoid introducing unnecessary coupling between services.
+
+---
+
+# Future Architecture
+
+As the project grows, the ML inference layer may be extracted into independent services.
+
+Example:
+
+```text
+Frontend
+
+↓
+
+API Gateway
+
+↓
+
+FastAPI
+
+↓
+
+SER Service
+
+↓
+
+Whisper Service
+
+↓
+
+Toxicity Service
+
+↓
+
+Decision Engine
+
+↓
+
+Dashboard
+```
+
+The current architecture should be written with this future transition in mind.
+
+---
+
+# Design Rules
+
+Always follow these principles when adding new features.
+
+- One responsibility per module.
+- Avoid circular dependencies.
+- Keep interfaces stable.
+- Prefer composition over duplication.
+- Keep ML independent of backend.
+- Keep frontend independent of inference.
+- Document architectural changes.
+
+---
+
+# Related Documents
+
+- project.md
+- inference-pipeline.md
+- repository.md
+- coding-standards.md
+- development-workflow.md
