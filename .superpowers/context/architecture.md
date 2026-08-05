@@ -25,14 +25,17 @@ Each component should be independently replaceable without requiring major chang
 # High-Level Architecture
 
 ```text
-                    +----------------------+
-                    |   React Dashboard    |
-                    +----------+-----------+
-                               |
-                               |
-                         WebSocket/API
-                               |
-                               ▼
+              +------------------------------------+
+              |     Native Shell (Tauri, Rust)      |
+              |  - Overlay window                   |
+              |  - System audio capture (loopback)  |
+              |  - React Dashboard (embedded)        |
+              +------------------+-------------------+
+                                 |
+                                 |
+                           WebSocket/API
+                                 |
+                                 ▼
 +---------------------------------------------------------+
 |                    FastAPI Backend                      |
 |---------------------------------------------------------|
@@ -67,11 +70,11 @@ Each component should be independently replaceable without requiring major chang
 
 # Major Modules
 
-The repository consists of three primary modules.
+The repository consists of four primary modules.
 
 ## Frontend
 
-Responsible for user interaction and visualization.
+Responsible for user interaction and visualization. Runs inside the native shell rather than a browser tab.
 
 Responsibilities:
 
@@ -84,6 +87,24 @@ Responsibilities:
 - WebSocket communication
 
 The frontend should never perform machine learning inference.
+
+The frontend should never perform raw audio capture directly — that responsibility now belongs to the Native Shell module.
+
+---
+
+## Native Shell
+
+Responsible for packaging the frontend as a standalone application and providing OS-level capabilities a browser cannot offer.
+
+Responsibilities:
+
+- Application window and always-on-top overlay lifecycle
+- System audio capture (loopback), independent of the user's microphone
+- Native permissions handling (mic + system audio, per OS)
+- IPC bridge to the embedded React frontend
+- Packaging, installer, and auto-update
+
+The native shell should not contain business logic or moderation decisions — captured audio is forwarded to the backend unchanged, in the same chunk format the pipeline already expects.
 
 ---
 
@@ -140,6 +161,22 @@ Should NOT own
 - ML inference
 - Authentication validation
 - Database operations
+- Raw/system audio capture (owned by Native Shell)
+
+---
+
+## Native Shell owns
+
+- Application window and overlay
+- System audio loopback capture
+- Native OS permissions
+- Packaging and distribution
+
+Should NOT own
+
+- UI rendering logic (delegates to embedded React frontend)
+- Business logic
+- ML inference
 
 ---
 
@@ -181,6 +218,9 @@ Should NOT own
 Communication follows a one-way pipeline.
 
 ```text
+Native Shell (system audio capture)
+    │
+    ▼
 Frontend
     │
     ▼
@@ -319,7 +359,7 @@ Components should remain presentational whenever possible.
 Every moderation event follows the same lifecycle.
 
 ```text
-Microphone
+Microphone / System Audio (Native Shell loopback capture)
 
 ↓
 

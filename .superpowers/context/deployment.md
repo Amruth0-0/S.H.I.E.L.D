@@ -21,11 +21,11 @@ The deployment architecture should:
 # High-Level Deployment
 
 ```text
-Browser
+Native Shell (Tauri, installed on user's machine)
 
 ↓
 
-React Dashboard
+React Dashboard (embedded) + System Audio Capture
 
 ↓
 
@@ -63,9 +63,26 @@ Responsibilities
 
 Deployment
 
-- Static hosting
-- CDN
-- Reverse proxy
+- Packaged inside the Native Shell (Tauri) as a desktop installer
+- No CDN or static web hosting — the app ships to the user's machine, not a browser
+- Auto-update handled by the Native Shell, not a web deploy pipeline
+
+---
+
+## Native Shell
+
+Responsibilities
+
+- Application window and overlay
+- System audio loopback capture
+- Native permissions
+- Packaging and auto-update
+
+Deployment
+
+- Per-OS installer (e.g. `.msi`/`.exe` on Windows, `.dmg` on macOS, `.AppImage`/`.deb` on Linux)
+- Distributed via GitHub Releases or a dedicated update server
+- macOS builds should document the virtual audio driver dependency (e.g. BlackHole) as an install-time prerequisite
 
 ---
 

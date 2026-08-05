@@ -8,18 +8,20 @@ The goal is to maintain consistency across the repository and provide contributo
 
 # High-Level Stack
 
-| Layer | Technology |
-|---------|------------|
-| Frontend | React |
-| Language | TypeScript |
-| Styling | Tailwind CSS |
-| Backend | FastAPI |
-| API | REST + WebSockets |
-| Machine Learning | PyTorch |
-| Speech-to-Text | OpenAI Whisper |
-| NLP | Hugging Face Transformers |
-| Version Control | Git + GitHub |
-| Containerization | Docker (Future) |
+| Layer                | Technology                                           |
+| -------------------- | ---------------------------------------------------- |
+| Frontend             | React                                                |
+| Native Shell         | Tauri (Rust)                                         |
+| System Audio Capture | cpal (Rust) + OS loopback APIs (WASAPI / Core Audio) |
+| Language             | TypeScript, Rust                                     |
+| Styling              | Tailwind CSS                                         |
+| Backend              | FastAPI                                              |
+| API                  | REST + WebSockets                                    |
+| Machine Learning     | PyTorch                                              |
+| Speech-to-Text       | OpenAI Whisper                                       |
+| NLP                  | Hugging Face Transformers                            |
+| Version Control      | Git + GitHub                                         |
+| Containerization     | Docker (Future)                                      |
 
 ---
 
@@ -43,6 +45,48 @@ Responsibilities
 - Alert System
 
 The frontend should never perform inference.
+
+The React application is packaged inside a native shell (see Tauri below) rather than shipped as a plain browser page. Browser-only APIs (`getUserMedia`, `MediaRecorder`) are no longer sufficient on their own — audio capture is delegated to the native layer.
+
+---
+
+## Tauri (Native Shell)
+
+Purpose
+
+- Package the existing React dashboard as a standalone desktop application.
+- Provide an always-on-top overlay window during voice calls (Discord, Meet, etc.).
+- Grant access to OS-level system audio, which browsers cannot reach.
+
+Responsibilities
+
+- Application window + overlay lifecycle
+- IPC bridge between the Rust backend-of-the-shell and the React frontend
+- Native permissions handling (mic + system audio, per OS)
+- Auto-update and distribution (installer per platform)
+
+Guidelines
+
+- Keep the React codebase as unchanged as possible — Tauri wraps it, it does not replace it.
+- All OS-specific audio code lives in the Rust layer (`src-tauri/`), never in React components.
+- Expose native audio capture to the frontend through a typed IPC command, mirroring the shape of the existing WebSocket event types where possible.
+
+---
+
+## System Audio Capture (cpal + OS Loopback)
+
+Purpose
+
+- Capture audio _output_ from other applications (e.g. a Discord call), not just the user's microphone — this is the capability a browser tab cannot provide.
+
+Responsibilities
+
+- Windows: WASAPI loopback capture
+- macOS: Core Audio (may require a virtual audio driver, e.g. BlackHole, due to OS sandboxing)
+- Linux: PulseAudio / PipeWire monitor source
+- Normalize captured audio into the same 250ms chunk format the backend already expects, so the FastAPI/WebSocket contract does not change
+
+This module should stay isolated behind a stable interface so the ML/backend pipeline requires zero changes regardless of which OS captured the audio.
 
 ---
 
