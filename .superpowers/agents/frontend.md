@@ -10,6 +10,8 @@ Design, implement, and maintain the frontend of S.H.I.E.L.D.
 
 Focus on building responsive, accessible, and maintainable interfaces that visualize real-time moderation events while remaining independent of backend and machine learning implementation details.
 
+The frontend is packaged inside a native shell (Tauri) rather than shipped as a plain web page. Raw/system audio capture is NOT a frontend responsibility — coordinate with the Native Shell Agent for anything involving `getUserMedia`, `MediaRecorder`, or OS-level audio.
+
 ---
 
 # Owns
@@ -54,8 +56,9 @@ Do not modify
 - ML models
 - Dataset processing
 - Inference pipeline
+- Native shell / system audio capture (`src-tauri/`)
 
-Coordinate with Backend or ML agents when required.
+Coordinate with Backend, ML, or Native Shell agents when required.
 
 ---
 

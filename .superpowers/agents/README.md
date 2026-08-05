@@ -96,6 +96,28 @@ Read first
 
 ---
 
+## Native Shell Agent
+
+Purpose
+
+Package the application as a native desktop app and provide system-level audio capture.
+
+Responsibilities
+
+- Tauri Shell
+- Overlay Window
+- System Audio Loopback
+- Native Permissions
+- Packaging & Distribution
+
+Read first
+
+- context/project.md
+- context/architecture.md
+- context/tech-stack.md
+
+---
+
 ## Architecture Agent
 
 Purpose
@@ -161,18 +183,21 @@ Read first
 
 # Choosing an Agent
 
-| Task | Agent |
-|-------|--------|
-| FastAPI | Backend |
-| React | Frontend |
-| WebSockets | Backend |
-| Whisper | ML |
-| SER | ML |
-| Toxicity | ML |
-| Dashboard | Frontend |
-| Repository Design | Architecture |
-| Pull Request Review | Code Review |
-| Documentation | Documentation |
+| Task                     | Agent         |
+| ------------------------ | ------------- |
+| FastAPI                  | Backend       |
+| React                    | Frontend      |
+| WebSockets               | Backend       |
+| Whisper                  | ML            |
+| SER                      | ML            |
+| Toxicity                 | ML            |
+| Dashboard                | Frontend      |
+| Tauri / Native Packaging | Native Shell  |
+| System Audio Loopback    | Native Shell  |
+| Overlay Window           | Native Shell  |
+| Repository Design        | Architecture  |
+| Pull Request Review      | Code Review   |
+| Documentation            | Documentation |
 
 ---
 
