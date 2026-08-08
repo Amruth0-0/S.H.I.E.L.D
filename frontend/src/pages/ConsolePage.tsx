@@ -1,0 +1,279 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Send, Shield } from 'lucide-react';
+import { useModerationContext } from '../context/ModerationContext';
+import { useSessionContext } from '../context/SessionContext';
+import { useProcessingStatus } from '../hooks/useProcessingStatus';
+import AudioSessionControls from '../components/AudioSessionControls';
+import ProcessingPipeline from '../components/ProcessingPipeline';
+import type { ModerationEvent } from '../types';
+import {
+  formatTimestamp,
+  SEVERITY_COLORS,
+  SEVERITY_LABELS,
+  EMOTION_EMOJI,
+} from '../utils/formatters';
+
+// ─── Risk Status Banner ───────────────────────────────────────────────────────
+
+function RiskBanner({ event }: { event: ModerationEvent | null }) {
+  const isHighRisk = event && (event.severity === 'flag' || event.severity === 'mute');
+  const toxPct = event ? Math.round(event.toxicity.confidence * 100) : 0;
+
+  return (
+    <div
+      className={`flex items-center justify-between border-b px-6 py-3 transition-all duration-500 ${
+        isHighRisk
+          ? 'border-red-500/40 bg-red-950/50'
+          : 'border-emerald-500/20 bg-emerald-950/20'
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <div
+          className={`flex h-7 w-7 items-center justify-center rounded ${
+            isHighRisk ? 'bg-red-500/20' : 'bg-emerald-500/20'
+          }`}
+        >
+          <Shield
+            className={`h-4 w-4 ${isHighRisk ? 'text-red-400' : 'text-emerald-400'}`}
+          />
+        </div>
+        <div>
+          <p
+            className={`text-xs font-medium tracking-widest ${
+              isHighRisk ? 'text-red-400' : 'text-emerald-500'
+            }`}
+          >
+            {isHighRisk ? 'HIGH RISK DETECTED' : 'RISK POSTURE'}
+          </p>
+          <p
+            className={`text-base font-bold ${
+              isHighRisk ? 'text-red-300' : 'text-emerald-400'
+            }`}
+          >
+            {isHighRisk ? SEVERITY_LABELS[event.severity].toUpperCase() : 'SYSTEM NOMINAL'}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-8 text-right">
+        <div>
+          <p className="text-xs font-medium tracking-widest text-white/30">TOXICITY</p>
+          <p
+            className={`text-xl font-black tabular-nums ${
+              toxPct > 60 ? 'text-red-400' : toxPct > 30 ? 'text-amber-400' : 'text-emerald-400'
+            }`}
+          >
+            {toxPct}%
+          </p>
+        </div>
+        <div>
+          <p className="text-xs font-medium tracking-widest text-white/30">ACTION</p>
+          <p
+            className={`text-xl font-black ${
+              isHighRisk ? 'text-red-400' : 'text-emerald-400'
+            }`}
+          >
+            {event ? event.action.toUpperCase() : 'ALLOW'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Transcript Item ──────────────────────────────────────────────────────────
+
+function TranscriptItem({ event }: { event: ModerationEvent }) {
+  return (
+    <div
+      className={`border-l-2 py-3 pl-4 ${
+        event.severity === 'mute'
+          ? 'border-red-500'
+          : event.severity === 'flag'
+            ? 'border-orange-500'
+            : event.severity === 'warn'
+              ? 'border-amber-500'
+              : 'border-white/10'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <span className="text-base">{EMOTION_EMOJI[event.emotion.emotion]}</span>
+          {event.transcript && (
+            <p className="text-sm text-white/80">"{event.transcript}"</p>
+          )}
+          {!event.transcript && (
+            <p className="text-sm italic text-white/30">[audio only]</p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-3 text-right text-xs">
+          <span
+            className={`font-semibold tabular-nums ${
+              event.toxicity.confidence > 0.6
+                ? 'text-red-400'
+                : event.toxicity.confidence > 0.3
+                  ? 'text-amber-400'
+                  : 'text-emerald-400'
+            }`}
+          >
+            {Math.round(event.toxicity.confidence * 100)}%
+          </span>
+          <span
+            className={`rounded px-1.5 py-0.5 font-medium uppercase tracking-wider ${SEVERITY_COLORS[event.severity]}`}
+          >
+            {event.action}
+          </span>
+          <span className="text-white/30 tabular-nums">{formatTimestamp(event.timestamp)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
+
+const ConsolePage: React.FC = () => {
+  const { events, latestEvent } = useModerationContext();
+  const { activeSession, startSession, endSession } = useSessionContext();
+  const { currentStage, elapsedMs } = useProcessingStatus(activeSession?.id);
+
+  const [manualText, setManualText] = useState('');
+  const feedEndRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll transcript
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [events]);
+
+  const handleSessionStart = async () => {
+    if (!activeSession) await startSession();
+  };
+
+  const handleSessionStop = async () => {
+    if (activeSession) await endSession(activeSession.id);
+  };
+
+  const handleAnalyzeText = () => {
+    if (!manualText.trim()) return;
+    // TODO: POST to backend /analyze endpoint
+    setManualText('');
+  };
+
+  return (
+    <div className="flex flex-col">
+      {/* Risk Banner */}
+      <RiskBanner event={latestEvent} />
+
+      {/* Two-column layout */}
+      <div className="grid h-[calc(100vh-7rem)] grid-cols-[420px_1fr] divide-x divide-white/6">
+        {/* Left — Controls */}
+        <div className="flex flex-col gap-0 overflow-y-auto">
+
+          {/* Live Capture Panel */}
+          <div className="border-b border-white/6 px-5 py-4">
+            <div className="mb-3 flex items-center justify-between">
+              <p className="text-xs font-medium tracking-widest text-white/40">LIVE CAPTURE</p>
+              <span className="text-xs text-white/25">
+                {activeSession
+                  ? `● active — ${activeSession.id.slice(0, 8)}`
+                  : '○ no active session'}
+              </span>
+            </div>
+
+            {/* Waveform visualizer */}
+            <div className="mb-3 flex h-16 items-center justify-center rounded-lg border border-white/6 bg-white/3">
+              {activeSession ? (
+                <div className="flex items-end gap-0.5 h-8">
+                  {Array.from({ length: 28 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="waveform-bar w-1 rounded-sm bg-indigo-500/70"
+                      style={{
+                        height: `${20 + Math.sin(i * 0.8) * 40}%`,
+                        animationDuration: `${0.4 + (i % 5) * 0.1}s`,
+                        animationDelay: `${(i % 7) * 0.05}s`,
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs tabular-nums text-white/20">{'─'.repeat(32)}</p>
+              )}
+            </div>
+
+            {/* AudioSessionControls — source selection + start/pause/stop */}
+            <AudioSessionControls
+              onSessionStart={handleSessionStart}
+              onSessionStop={handleSessionStop}
+            />
+          </div>
+
+          {/* Processing Pipeline Strip */}
+          <div className="border-b border-white/6 px-5 py-3">
+            <p className="mb-2 text-xs font-medium tracking-widest text-white/30">PIPELINE</p>
+            <div className="overflow-x-auto">
+              <ProcessingPipeline
+                currentStage={currentStage}
+                elapsedMs={elapsedMs}
+                compact
+              />
+            </div>
+          </div>
+
+          {/* Manual Text Input Panel */}
+          <div className="px-5 py-4">
+            <p className="mb-3 text-xs font-medium tracking-widest text-white/40">
+              MANUAL TEST INPUT
+            </p>
+            <textarea
+              id="manual-text-input"
+              value={manualText}
+              onChange={(e) => setManualText(e.target.value)}
+              placeholder="Type an utterance to test moderation…"
+              rows={4}
+              className="w-full resize-none rounded-lg border border-white/8 bg-white/4 px-3 py-2.5 text-sm text-white/80 placeholder:text-white/25 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAnalyzeText();
+              }}
+            />
+            <button
+              id="analyze-text-button"
+              onClick={handleAnalyzeText}
+              disabled={!manualText.trim()}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-white/10 py-2 text-xs font-medium text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Analyze Text
+            </button>
+          </div>
+        </div>
+
+        {/* Right — Transcript Feed */}
+        <div className="flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/6 px-5 py-3">
+            <p className="text-xs font-medium tracking-widest text-white/40">TRANSCRIPT FEED</p>
+            <span className="text-xs text-white/25">{events.length} utterances</span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-5 py-3">
+            {events.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+                <Shield className="h-8 w-8 text-white/10" />
+                <p className="text-sm text-white/25">Awaiting speech input…</p>
+              </div>
+            ) : (
+              <div className="flex flex-col-reverse gap-0.5">
+                {events.map((event) => (
+                  <TranscriptItem key={event.id} event={event} />
+                ))}
+              </div>
+            )}
+            <div ref={feedEndRef} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ConsolePage;

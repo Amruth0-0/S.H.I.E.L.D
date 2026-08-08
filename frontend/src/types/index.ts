@@ -1,0 +1,213 @@
+// ─── Severity & Emotion ──────────────────────────────────────────────────────
+
+export type Severity = 'safe' | 'warn' | 'flag' | 'mute';
+
+export type Emotion =
+  | 'neutral'
+  | 'angry'
+  | 'fear'
+  | 'sad'
+  | 'happy'
+  | 'disgust'
+  | 'surprise';
+
+export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify';
+
+export type SessionStatus = 'active' | 'inactive' | 'flagged';
+
+export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
+
+// ─── Predictions ─────────────────────────────────────────────────────────────
+
+export interface EmotionPrediction {
+  emotion: Emotion;
+  confidence: number; // 0–1
+  timestamp: string;  // ISO 8601
+}
+
+export interface ToxicityPrediction {
+  label: string;      // "toxic" | "hate_speech" | "threat" | "harassment" | "safe"
+  confidence: number; // 0–1
+  timestamp: string;
+}
+
+// ─── Moderation Event ────────────────────────────────────────────────────────
+
+export interface ModerationEvent {
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  emotion: EmotionPrediction;
+  toxicity: ToxicityPrediction;
+  transcript: string;
+  severity: Severity;
+  action: ModerationAction;
+}
+
+// ─── Session ─────────────────────────────────────────────────────────────────
+
+export interface Session {
+  id: string;
+  status: SessionStatus;
+  startedAt: string;
+  endedAt?: string;
+  eventCount: number;
+  flaggedCount: number;
+}
+
+// ─── Stats ───────────────────────────────────────────────────────────────────
+
+export interface ModerationStats {
+  total: number;
+  safe: number;
+  warned: number;
+  flagged: number;
+  muted: number;
+}
+
+// ─── WebSocket Messages ───────────────────────────────────────────────────────
+
+export type WsMessageType =
+  | 'moderation_event'
+  | 'session_started'
+  | 'session_ended'
+  | 'processing_status'
+  | 'error'
+  | 'ping'
+  | 'pong';
+
+export interface WsMessage<T = unknown> {
+  type: WsMessageType;
+  payload: T;
+}
+
+// ─── API Responses ────────────────────────────────────────────────────────────
+
+export interface ApiSuccess<T> {
+  success: true;
+  data: T;
+}
+
+export interface ApiError {
+  success: false;
+  error: {
+    message: string;
+  };
+}
+
+export type ApiResponse<T> = ApiSuccess<T> | ApiError;
+
+// ─── Chart Data ───────────────────────────────────────────────────────────────
+
+export interface ChartDataPoint {
+  time: string;      // formatted time label
+  value: number;     // 0–100 (percentage)
+  label?: string;
+}
+
+export interface EmotionChartPoint {
+  time: string;
+  angry: number;
+  fear: number;
+  sad: number;
+  happy: number;
+  neutral: number;
+  disgust: number;
+  surprise: number;
+}
+
+// ─── Native Audio / Tauri IPC ────────────────────────────────────────────────
+
+export type AudioSource = 'microphone' | 'system_audio';
+
+export type NativePermissionState =
+  | 'unknown'
+  | 'granted'
+  | 'denied'
+  | 'unavailable';
+
+export type NativeAudioErrorCode =
+  | 'permission_denied'
+  | 'device_not_found'
+  | 'loopback_unavailable'
+  | 'driver_not_installed'
+  | 'capture_failed'
+  | 'tauri_unavailable';
+
+export interface NativeAudioError {
+  code: NativeAudioErrorCode;
+  message: string;   // human-readable, safe to surface in UI
+}
+
+// ─── Processing Pipeline ─────────────────────────────────────────────────────
+
+export type ProcessingStage =
+  | 'idle'
+  | 'capturing'
+  | 'emotion_detection'
+  | 'transcription'
+  | 'toxicity_analysis'
+  | 'decision';
+
+export interface ProcessingStatusEvent {
+  stage: ProcessingStage;
+  sessionId: string;
+  chunkIndex: number;        // monotonically increasing
+  elapsedMs?: number;        // time spent on the current stage so far
+}
+
+// ─── Audio File Upload ────────────────────────────────────────────────────────
+
+export type AudioFileFormat = 'wav' | 'mp3' | 'flac';
+
+export interface AudioUploadResult {
+  sessionId: string;
+  eventId: string;
+  transcript: string;
+  emotion: EmotionPrediction;
+  toxicity: ToxicityPrediction;
+  severity: Severity;
+  action: ModerationAction;
+}
+
+// ─── Dashboard — Issue #6 ─────────────────────────────────────────────────────
+
+export interface TranscriptSegment {
+  id: string;
+  startMs: number;       // offset from session start in milliseconds
+  endMs: number;
+  text: string;
+  isFlagged: boolean;    // highlighted if action is warn/flag/mute
+  action: ModerationAction;
+  severity: Severity;
+}
+
+export interface ModerationReport {
+  sessionId: string;
+  generatedAt: string;   // ISO 8601
+  processingMs: number;  // end-to-end pipeline latency
+  emotion: EmotionPrediction;
+  toxicity: ToxicityPrediction;
+  transcript: string;
+  segments: TranscriptSegment[];
+  severity: Severity;
+  action: ModerationAction;
+  reason: string;
+}
+
+export type SystemServiceName =
+  | 'backend'
+  | 'websocket'
+  | 'ser_model'
+  | 'asr_model'
+  | 'toxicity_model';
+
+export type SystemServiceStatus = 'online' | 'offline' | 'degraded' | 'loading';
+
+export interface SystemServiceState {
+  name: SystemServiceName;
+  label: string;
+  status: SystemServiceStatus;
+  latencyMs?: number;
+  detail?: string;       // e.g. model version, error message
+}

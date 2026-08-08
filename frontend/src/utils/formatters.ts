@@ -1,0 +1,113 @@
+import type { Severity, Emotion } from '../types';
+
+// ─── Time Formatting ─────────────────────────────────────────────────────────
+
+export function formatTimestamp(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString([], {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export function formatDuration(startIso: string, endIso?: string): string {
+  const start = new Date(startIso).getTime();
+  const end = endIso ? new Date(endIso).getTime() : Date.now();
+  const diffMs = end - start;
+  const seconds = Math.floor(diffMs / 1000) % 60;
+  const minutes = Math.floor(diffMs / 60000) % 60;
+  const hours = Math.floor(diffMs / 3600000);
+
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+// ─── Score Formatting ─────────────────────────────────────────────────────────
+
+export function formatPercent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+export function formatScore(value: number): string {
+  return value.toFixed(2);
+}
+
+// ─── Severity Helpers ─────────────────────────────────────────────────────────
+
+export const SEVERITY_LABELS: Record<Severity, string> = {
+  safe: 'Safe',
+  warn: 'Warning',
+  flag: 'Flagged',
+  mute: 'Muted',
+};
+
+export const SEVERITY_COLORS: Record<Severity, string> = {
+  safe: 'text-emerald-400',
+  warn: 'text-amber-400',
+  flag: 'text-orange-400',
+  mute: 'text-red-500',
+};
+
+export const SEVERITY_BG: Record<Severity, string> = {
+  safe: 'bg-emerald-500/15 border-emerald-500/30',
+  warn: 'bg-amber-500/15 border-amber-500/30',
+  flag: 'bg-orange-500/15 border-orange-500/30',
+  mute: 'bg-red-500/15 border-red-500/30',
+};
+
+// ─── Emotion Helpers ──────────────────────────────────────────────────────────
+
+export const EMOTION_LABELS: Record<Emotion, string> = {
+  neutral: 'Neutral',
+  angry: 'Angry',
+  fear: 'Fear',
+  sad: 'Sad',
+  happy: 'Happy',
+  disgust: 'Disgust',
+  surprise: 'Surprise',
+};
+
+export const EMOTION_COLORS: Record<Emotion, string> = {
+  neutral: '#94a3b8',
+  angry: '#ef4444',
+  fear: '#a855f7',
+  sad: '#60a5fa',
+  happy: '#34d399',
+  disgust: '#f59e0b',
+  surprise: '#fb923c',
+};
+
+export const EMOTION_EMOJI: Record<Emotion, string> = {
+  neutral: '😐',
+  angry: '😠',
+  fear: '😨',
+  sad: '😢',
+  happy: '😊',
+  disgust: '🤢',
+  surprise: '😲',
+};
+
+// ─── Toxicity Helpers ─────────────────────────────────────────────────────────
+
+export function getToxicityColor(confidence: number): string {
+  if (confidence < 0.3) return 'bg-emerald-500';
+  if (confidence < 0.6) return 'bg-amber-500';
+  if (confidence < 0.8) return 'bg-orange-500';
+  return 'bg-red-500';
+}
+
+// ─── Session Helpers ──────────────────────────────────────────────────────────
+
+export function truncate(text: string, maxLength = 80): string {
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength)}…`;
+}

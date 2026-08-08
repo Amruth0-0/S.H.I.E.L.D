@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+@theme {
+  /* Typography */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  /* Severity color tokens */
+  --color-safe-400: #34d399;
+  --color-safe-500: #10b981;
+  --color-warn-400: #fbbf24;
+  --color-warn-500: #f59e0b;
+  --color-flag-400: #fb923c;
+  --color-flag-500: #f97316;
+  --color-mute-400: #f87171;
+  --color-mute-500: #ef4444;
+}
+
+/* ─── Global Resets ─────────────────────────────────────────────────────────── */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #000;
+  color: rgba(255, 255, 255, 0.85);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ─── Scrollbar ─────────────────────────────────────────────────────────────── */
+
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
+
+/* ─── Waveform bar animation ─────────────────────────────────────────────────── */
+@keyframes bar-pulse {
+  from { transform: scaleY(0.3); }
+  to   { transform: scaleY(1); }
+}
+.waveform-bar {
+  animation: bar-pulse ease-in-out infinite alternate;
+  transform-origin: bottom;
+}
+
+/* ─── Alert slide-in ─────────────────────────────────────────────────────────── */
+@keyframes slide-in-from-top {
+  from { transform: translateY(-6px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+.animate-in.slide-in-from-top-2 {
+  animation: slide-in-from-top 0.2s ease-out forwards;
+}
+
+/* ─── Status dot pulse ────────────────────────────────────────────────────────── */
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(52,211,153,0.5); }
+  50%       { opacity: 0.6; box-shadow: 0 0 12px rgba(52,211,153,0.8); }
+}
+.status-dot-live { animation: status-pulse 2s ease-in-out infinite; }
+
+/* ─── Focus rings ────────────────────────────────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid rgba(99,102,241,0.6);
+  outline-offset: 2px;
+}
+
+/* ─── Range input — hide native styling (Settings sliders use custom overlay) ── */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0;
+  height: 0;
+}
+input[type='range']::-moz-range-thumb {
+  width: 0;
+  height: 0;
+  border: none;
+  background: transparent;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  background: transparent;
+}
+input[type='range']::-moz-range-track {
+  background: transparent;
+}
+
+/* ─── Overlay mode ────────────────────────────────────────────────────────────
+   Applied when data-overlay="true" on the root AppLayout div.
+   Hides chrome to maximize live-console real estate during an active call.
+─────────────────────────────────────────────────────────────────────────────── */
+
+[data-overlay="true"] header {
+  /* Collapse navbar to a minimal drag region */
+  height: 2rem;
+  padding-inline: 0.5rem;
+}
+
+[data-overlay="true"] header nav,
+[data-overlay="true"] header span {
+  display: none;
+}
+
+[data-overlay="true"] #main-content {
+  /* Tighter spacing inside overlay window */
+  font-size: 0.75rem;
+}
+
+[data-overlay="true"] .risk-banner-toxicity,
+[data-overlay="true"] .risk-banner-action {
+  font-size: 0.875rem;
+}

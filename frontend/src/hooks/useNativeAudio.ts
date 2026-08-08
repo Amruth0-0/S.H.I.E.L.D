@@ -1,0 +1,151 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
+import { wsService } from '../services/websocket.service';
+import type {
+  AudioSource,
+  NativeAudioError,
+  NativePermissionState,
+} from '../types';
+
+type NativeAudioStatus =
+  | 'idle'
+  | 'requesting_permission'
+  | 'capturing'
+  | 'paused'
+  | 'error';
+
+interface UseNativeAudioReturn {
+  status: NativeAudioStatus;
+  isCapturing: boolean;
+  permissionState: NativePermissionState;
+  audioSource: AudioSource;
+  nativeError: NativeAudioError | null;
+  requestPermission: (source: AudioSource) => Promise<void>;
+  startCapture: (source: AudioSource) => Promise<void>;
+  pauseCapture: () => void;
+  stopCapture: () => Promise<void>;
+}
+
+/**
+ * useNativeAudio
+ *
+ * Manages native audio capture via the Tauri IPC bridge.
+ * Forwards received PCM audio chunks directly to the WebSocket backend
+ * at the 250ms chunk cadence defined by the native shell.
+ *
+ * In browser-dev mode (no Tauri), surfaces a clear unavailability error
+ * so the UI can degrade gracefully without crashing.
+ */
+export function useNativeAudio(): UseNativeAudioReturn {
+  const [status, setStatus] = useState<NativeAudioStatus>('idle');
+  const [permissionState, setPermissionState] =
+    useState<NativePermissionState>('unknown');
+  const [audioSource, setAudioSource] = useState<AudioSource>('microphone');
+  const [nativeError, setNativeError] = useState<NativeAudioError | null>(null);
+
+  // Track whether we're paused in-memory (native shell keeps capturing;
+  // we just stop forwarding chunks to the WebSocket).
+  const isPausedRef = useRef(false);
+
+  // ─── Cleanup on unmount ─────────────────────────────────────────────────
+
+  useEffect(() => {
+    return () => {
+      nativeAudioBridge.stopCapture().catch(() => {});
+    };
+  }, []);
+
+  // ─── Request Permission ─────────────────────────────────────────────────
+
+  const requestPermission = useCallback(async (source: AudioSource) => {
+    setStatus('requesting_permission');
+    setNativeError(null);
+
+    const state = await nativeAudioBridge.requestPermission(source);
+    setPermissionState(state);
+
+    if (state === 'granted') {
+      setStatus('idle');
+    } else if (state === 'denied') {
+      setNativeError({
+        code: 'permission_denied',
+        message:
+          source === 'microphone'
+            ? 'Microphone permission denied. Open System Settings → Privacy → Microphone and allow S.H.I.E.L.D.'
+            : 'System audio permission denied. Screen Recording access may be required on macOS.',
+      });
+      setStatus('error');
+    } else if (state === 'unavailable') {
+      setNativeError({
+        code: 'tauri_unavailable',
+        message:
+          'Native audio capture is only available in the packaged Tauri application.',
+      });
+      setStatus('error');
+    }
+  }, []);
+
+  // ─── Start Capture ──────────────────────────────────────────────────────
+
+  const startCapture = useCallback(async (source: AudioSource) => {
+    setStatus('capturing');
+    setAudioSource(source);
+    setNativeError(null);
+    isPausedRef.current = false;
+
+    await nativeAudioBridge.startCapture(
+      source,
+      // onChunk — forward PCM bytes to WebSocket
+      (chunk) => {
+        if (isPausedRef.current) return;
+        if (wsService.status === 'connected') {
+          wsService.sendBinary(new Uint8Array(chunk.data).buffer);
+        }
+      },
+      // onError — surface native error in UI
+      (error) => {
+        setNativeError(error);
+        setStatus('error');
+      },
+    );
+  }, []);
+
+  // ─── Pause (client-side only) ────────────────────────────────────────────
+
+  const pauseCapture = useCallback(() => {
+    if (status !== 'capturing') return;
+    isPausedRef.current = true;
+    setStatus('paused');
+  }, [status]);
+
+  // ─── Resume is implicit — calling startCapture again resumes ─────────────
+
+  // ─── Stop ────────────────────────────────────────────────────────────────
+
+  const stopCapture = useCallback(async () => {
+    await nativeAudioBridge.stopCapture();
+    isPausedRef.current = false;
+    setStatus('idle');
+    setNativeError(null);
+  }, []);
+
+  return {
+    status,
+    isCapturing: status === 'capturing',
+    permissionState,
+    audioSource,
+    nativeError,
+    requestPermission,
+    startCapture,
+    pauseCapture,
+    stopCapture,
+  };
+}
+
+// ─── Browser-fallback flag export ─────────────────────────────────────────────
+
+/**
+ * Returns true when native audio capture is expected to be available.
+ * Components use this to show/hide native-only UI elements.
+ */
+export { isTauri };
