@@ -1,0 +1,77 @@
+import React from 'react';
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+} from 'recharts';
+import type { EmotionChartPoint } from '../../types';
+import { EMOTION_COLORS } from '../../utils/formatters';
+
+interface EmotionChartProps {
+  data: EmotionChartPoint[];
+}
+
+const EMOTIONS_TO_SHOW = ['angry', 'fear', 'sad', 'happy', 'neutral'] as const;
+
+const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
+  if (data.length === 0) {
+    return (
+      <div className="flex h-48 items-center justify-center text-sm text-slate-500">
+        No emotion data yet
+      </div>
+    );
+  }
+
+  return (
+    <ResponsiveContainer width="100%" height={200}>
+      <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+        <XAxis
+          dataKey="time"
+          tick={{ fontSize: 10, fill: '#94a3b8' }}
+          tickLine={false}
+          axisLine={false}
+        />
+        <YAxis
+          domain={[0, 1]}
+          tickFormatter={(v: number) => `${Math.round(v * 100)}%`}
+          tick={{ fontSize: 10, fill: '#94a3b8' }}
+          tickLine={false}
+          axisLine={false}
+        />
+        <Tooltip
+          contentStyle={{
+            background: '#1e293b',
+            border: '1px solid rgba(148,163,184,0.2)',
+            borderRadius: '0.5rem',
+            fontSize: '12px',
+            color: '#e2e8f0',
+          }}
+          formatter={(value) => [`${Math.round(Number(value) * 100)}%`]}
+
+        />
+        <Legend
+          wrapperStyle={{ fontSize: '11px', color: '#94a3b8', paddingTop: '8px' }}
+        />
+        {EMOTIONS_TO_SHOW.map((emotion) => (
+          <Line
+            key={emotion}
+            type="monotone"
+            dataKey={emotion}
+            stroke={EMOTION_COLORS[emotion]}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4 }}
+          />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  );
+};
+
+export default EmotionChart;

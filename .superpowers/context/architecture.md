@@ -87,6 +87,37 @@ The frontend should never perform machine learning inference.
 
 ---
 
+## Native Shell (Tauri)
+
+Provides a native desktop wrapper around the React frontend and owns raw audio capture.
+
+Responsibilities:
+
+- Wrap the React app in a native OS window (Tauri)
+- Capture microphone audio at the OS level
+- Capture system-audio loopback (virtual audio driver)
+- Emit captured PCM chunks to the frontend via Tauri IPC events (`audio_chunk`)
+- Manage audio device permissions via OS APIs
+- Expose Tauri IPC commands to the frontend:
+  - `request_audio_permission(source)` → permission state
+  - `start_audio_capture(source)` / `stop_audio_capture()`
+  - `get_audio_devices()` → device list
+- Provide overlay window mode (always-on-top, compact size)
+
+The Native Shell does NOT:
+
+- Perform ML inference
+- Send audio directly to the backend (the frontend WebSocket layer owns this)
+- Contain business logic
+
+The frontend communicates with the Native Shell exclusively through the `nativeAudioBridge` service
+(`frontend/src/services/nativeAudioBridge.ts`), which provides a typed abstraction and graceful
+browser-dev fallback when `window.__TAURI__` is absent.
+
+See: `context/frontend-native-bridge.md` for the full IPC contract.
+
+---
+
 ## Backend
 
 Acts as the orchestration layer.
