@@ -1,0 +1,40 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.config import settings
+from app.logger import logger
+from app.websocket import router as websocket_router
+from routes.health import router as health_router
+from routes.status import router as status_router
+
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
+    logger.info(f"Audio Contract: {settings.SAMPLE_RATE}Hz {settings.CHANNELS}ch | Window: {settings.CHUNK_DURATION_MS}ms (Overlap: {settings.CHUNK_OVERLAP_MS}ms)")
+    yield
+    logger.info(f"Shutting down {settings.PROJECT_NAME}...")
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    description="S.H.I.E.L.D. Real-Time Audio Moderation Backend Infrastructure",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    lifespan=lifespan
+)
+
+# Configure CORS Middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include Routers
+app.include_router(health_router)
+app.include_router(status_router)
+app.include_router(websocket_router)
+
