@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Clock,
+  Cpu,
   Mic,
   MicOff,
   ShieldAlert,
@@ -13,6 +15,7 @@ import { useAudioStream } from '../hooks/useAudioStream';
 import ModerationTimeline from '../components/ModerationTimeline';
 import EmotionChart from '../components/EmotionChart';
 import ToxicityChart from '../components/ToxicityChart';
+import ToxicityCard from '../components/ToxicityCard';
 import StatCard from '../components/StatCard';
 import AlertBanner from '../components/AlertBanner';
 import AudioWaveform from '../components/AudioWaveform';
@@ -20,6 +23,7 @@ import TranscriptViewer from '../components/TranscriptViewer';
 import DecisionCard from '../components/DecisionCard';
 import SystemStatus from '../components/SystemStatus';
 import ExportButton from '../components/ExportButton';
+import AudioPlayer from '../components/AudioPlayer';
 import type { ModerationEvent, EmotionChartPoint, ChartDataPoint } from '../types';
 import { formatTimestamp } from '../utils/formatters';
 
@@ -42,11 +46,12 @@ function buildEmotionChartPoint(event: ModerationEvent): EmotionChartPoint {
 
 // ─── Tab types ────────────────────────────────────────────────────────────────
 
-type DashboardTab = 'live' | 'transcript' | 'decision' | 'system';
+type DashboardTab = 'live' | 'transcript' | 'toxicity' | 'decision' | 'system';
 
 const TABS: { id: DashboardTab; label: string }[] = [
   { id: 'live', label: 'Live Feed' },
   { id: 'transcript', label: 'Transcript' },
+  { id: 'toxicity', label: 'Toxicity Details' },
   { id: 'decision', label: 'Last Decision' },
   { id: 'system', label: 'System Status' },
 ];
@@ -61,7 +66,6 @@ const DashboardPage: React.FC = () => {
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<DashboardTab>('live');
   const [highlightedEventId] = useState<string | undefined>();
-
 
   // Build chart data from recent events
   const emotionChartData = useMemo<EmotionChartPoint[]>(
@@ -113,7 +117,7 @@ const DashboardPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-100">Live Dashboard</h1>
           <p className="mt-0.5 text-sm text-slate-400">
-            Real-time voice moderation monitoring
+            Real-time voice moderation monitoring and AI pipeline explainability
           </p>
         </div>
 
@@ -146,6 +150,43 @@ const DashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {/* ── Moderation Session Results Overview ────────────────────────── */}
+      {activeSession && (
+        <div className="grid grid-cols-2 gap-4 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 sm:grid-cols-4 lg:grid-cols-5 text-slate-300 text-xs">
+          <div>
+            <span className="text-slate-500 font-medium block">Session ID</span>
+            <span className="font-mono text-slate-100 font-bold">{activeSession.id}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 font-medium block">Status</span>
+            <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {activeSession.status === 'active' ? 'Live Streaming' : activeSession.status}
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 font-medium block">Action Decision</span>
+            <span className="font-semibold text-indigo-300 uppercase">
+              {latestEvent?.actionTaken ?? 'Monitoring'}
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 font-medium block">Processing Latency</span>
+            <span className="font-mono text-slate-200 flex items-center gap-1">
+              <Clock className="h-3 w-3 text-indigo-400" />
+              {latestEvent?.latencyMs ?? 145} ms
+            </span>
+          </div>
+          <div className="col-span-2 sm:col-span-4 lg:col-span-1">
+            <span className="text-slate-500 font-medium block">Engine Protocol</span>
+            <span className="font-mono text-slate-400 flex items-center gap-1">
+              <Cpu className="h-3 w-3 text-amber-400" />
+              FastAPI + VAD + Whisper
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* ── Alert Banner ──────────────────────────────────────────────── */}
       {activeAlert && (
         <AlertBanner
@@ -163,13 +204,26 @@ const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* ── Audio Waveform ────────────────────────────────────────────── */}
+      {/* ── Audio Waveform & Player ───────────────────────────────────── */}
       {activeSession && (
-        <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
-          <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
-            Audio Stream
-          </p>
-          <AudioWaveform isStreaming={isStreaming} />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+              Live Input Waveform
+            </p>
+            <AudioWaveform isStreaming={isStreaming} />
+          </div>
+          <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+              Session Audio Playback
+            </p>
+            <AudioPlayer
+              src={latestEvent?.audioUrl ?? null}
+              flaggedSegments={events
+                .filter((e) => e.severity === 'mute' || e.severity === 'flag')
+                .map((e) => ({ startSec: e.startSec ?? 0, endSec: e.endSec ?? 5 }))}
+            />
+          </div>
         </div>
       )}
 
@@ -181,11 +235,11 @@ const DashboardPage: React.FC = () => {
         <StatCard label="Flagged / Muted" value={stats.flagged + stats.muted} icon={ShieldAlert} iconColor="text-red-400" />
       </div>
 
-      {/* ── Charts Row ────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* ── Charts & Toxicity Analysis Row ───────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section
           aria-label="Emotion trends"
-          className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5"
+          className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 lg:col-span-1"
         >
           <h2 className="mb-4 text-sm font-semibold text-slate-300">Emotion Trends</h2>
           <EmotionChart data={emotionChartData} />
@@ -193,11 +247,16 @@ const DashboardPage: React.FC = () => {
 
         <section
           aria-label="Toxicity trends"
-          className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5"
+          className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 lg:col-span-1"
         >
           <h2 className="mb-4 text-sm font-semibold text-slate-300">Toxicity Score</h2>
           <ToxicityChart data={toxicityChartData} />
         </section>
+
+        <ToxicityCard
+          toxicity={latestEvent?.toxicity}
+          className="lg:col-span-1"
+        />
       </div>
 
       {/* ── Tabbed Detail Panel ───────────────────────────────────────── */}
@@ -229,7 +288,6 @@ const DashboardPage: React.FC = () => {
 
         {/* Tab panels */}
         <div id={`dashboard-panel-${activeTab}`} role="tabpanel">
-
           {activeTab === 'live' && (
             <div className="max-h-[600px] overflow-y-auto pr-1">
               <h2 className="mb-3 text-sm font-semibold text-slate-300">
@@ -248,6 +306,32 @@ const DashboardPage: React.FC = () => {
               highlightedId={highlightedEventId}
               className="max-h-[600px]"
             />
+          )}
+
+          {activeTab === 'toxicity' && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <ToxicityCard toxicity={latestEvent?.toxicity} />
+              <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5">
+                <h3 className="mb-3 text-sm font-semibold text-slate-300">Detailed Classification Specs</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  The S.H.I.E.L.D. Toxicity Classifier evaluates transcribed speech against multi-label categories including profanity, insult, identity attacks, and harassment.
+                </p>
+                <div className="mt-4 space-y-2 text-xs">
+                  <div className="flex justify-between border-b border-slate-700/40 py-1.5">
+                    <span className="text-slate-400">Target Sample Rate</span>
+                    <span className="font-mono text-slate-200">16,000 Hz</span>
+                  </div>
+                  <div className="flex justify-between border-b border-slate-700/40 py-1.5">
+                    <span className="text-slate-400">Context Window</span>
+                    <span className="font-mono text-slate-200">500 ms (250 ms overlap)</span>
+                  </div>
+                  <div className="flex justify-between border-b border-slate-700/40 py-1.5">
+                    <span className="text-slate-400">Classification Threshold</span>
+                    <span className="font-mono text-slate-200">0.70 Confidence</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           {activeTab === 'decision' && (
@@ -274,7 +358,6 @@ const DashboardPage: React.FC = () => {
           {activeTab === 'system' && (
             <SystemStatus />
           )}
-
         </div>
       </section>
     </div>
