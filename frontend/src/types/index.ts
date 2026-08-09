@@ -29,6 +29,16 @@ export interface ToxicityPrediction {
   label: string;      // "toxic" | "hate_speech" | "threat" | "harassment" | "safe"
   confidence: number; // 0–1
   timestamp: string;
+  isToxic?: boolean;
+  score?: number;
+}
+
+export interface ToxicityResult {
+  isToxic: boolean;
+  label: string;
+  confidence: number;
+  score: number;
+  categories?: Record<string, number>;
 }
 
 // ─── Moderation Event ────────────────────────────────────────────────────────
@@ -42,6 +52,11 @@ export interface ModerationEvent {
   transcript: string;
   severity: Severity;
   action: ModerationAction;
+  actionTaken?: ModerationAction;
+  latencyMs?: number;
+  audioUrl?: string;
+  startSec?: number;
+  endSec?: number;
 }
 
 // ─── Session ─────────────────────────────────────────────────────────────────
