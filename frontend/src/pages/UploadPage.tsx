@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { Upload, CheckCircle, Shield, Zap, Brain } from 'lucide-react';
+import { Upload, CheckCircle, Shield, Zap, Brain, FlaskConical } from 'lucide-react';
 
 import AudioUploader from '../components/AudioUploader';
 import ProcessingPipeline from '../components/ProcessingPipeline';
 import StatusCard from '../components/StatusCard';
 import Loader from '../components/Loader';
 import { useSessionContext } from '../context/SessionContext';
+import { useDemoContext } from '../context/DemoContext';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import { useHealthCheck } from '../hooks/useHealthCheck';
+import { simulateUploadAnalysis } from '../services/demo.service';
 import type { AudioUploadResult } from '../types';
 import { EMOTION_EMOJI, SEVERITY_COLORS } from '../utils/formatters';
 
@@ -114,16 +116,78 @@ function UploadGuide() {
   );
 }
 
+// ─── Demo Upload Panel ────────────────────────────────────────────────────────
+
+function DemoUploadPanel({
+  onResult,
+  isAnalyzing,
+}: {
+  onResult: (r: AudioUploadResult) => void;
+  isAnalyzing: boolean;
+}) {
+  const handleTrySample = async () => {
+    const result = await simulateUploadAnalysis('sample-voice-chat.wav');
+    onResult(result);
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Demo notice */}
+      <div className="flex items-start gap-2 rounded-lg border border-indigo-500/20 bg-indigo-950/20 px-4 py-3">
+        <FlaskConical className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" aria-hidden="true" />
+        <div>
+          <p className="text-xs font-semibold text-indigo-300">Demo Mode — Simulated Upload</p>
+          <p className="mt-0.5 text-xs text-indigo-300/60">
+            No real backend is running. Click "Analyze Sample Audio" to simulate the full
+            pipeline with a pre-scripted voice-chat clip.
+          </p>
+        </div>
+      </div>
+
+      {/* Sample audio card */}
+      <div className="flex items-center justify-between rounded-lg border border-white/8 bg-white/3 px-4 py-3.5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5">
+            <Upload className="h-4 w-4 text-white/40" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-white/80">sample-voice-chat.wav</p>
+            <p className="text-xs text-white/30">Demo audio • ~12 seconds • 16 kHz mono</p>
+          </div>
+        </div>
+        <button
+          id="demo-analyze-sample-button"
+          onClick={handleTrySample}
+          disabled={isAnalyzing}
+          className="flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:opacity-50"
+        >
+          {isAnalyzing ? <Loader size="sm" /> : <Zap className="h-3.5 w-3.5" />}
+          {isAnalyzing ? 'Analyzing…' : 'Analyze Sample Audio'}
+        </button>
+      </div>
+
+      <p className="text-center text-xs text-white/20">
+        — or drop your own file when connected to the backend —
+      </p>
+    </div>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 const UploadPage: React.FC = () => {
   const { activeSession, isLoading: sessionLoading } = useSessionContext();
+  const { isDemoMode, demoSessionId } = useDemoContext();
 
-  const { currentStage, elapsedMs } = useProcessingStatus(activeSession?.id);
+  const sessionId = isDemoMode ? (demoSessionId ?? 'demo') : (activeSession?.id ?? 'pending');
+  const { currentStage, elapsedMs } = useProcessingStatus(
+    isDemoMode ? (demoSessionId ?? undefined) : activeSession?.id,
+  );
   const { isOnline } = useHealthCheck();
 
   const [result, setResult] = useState<AudioUploadResult | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDemoAnalyzing, setIsDemoAnalyzing] = useState(false);
 
   const handleUploadComplete = (res: AudioUploadResult) => {
     setResult(res);
@@ -139,18 +203,34 @@ const UploadPage: React.FC = () => {
     setUploadError(null);
   };
 
+  const handleDemoResult = async (res: AudioUploadResult) => {
+    setIsDemoAnalyzing(true);
+    // Small delay to ensure processing pipeline animation runs first
+    await new Promise((r) => setTimeout(r, 200));
+    setIsDemoAnalyzing(false);
+    setResult(res);
+  };
+
   return (
     <div className="flex flex-col gap-0">
       {/* Page header */}
       <div className="border-b border-white/6 px-8 py-5">
-        <h1 className="text-2xl font-black text-white">Audio Upload</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-black text-white">Audio Upload</h1>
+          {isDemoMode && (
+            <span className="flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold tracking-widest text-indigo-400">
+              <FlaskConical className="h-2.5 w-2.5" />
+              DEMO
+            </span>
+          )}
+        </div>
         <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
           ANALYZE A PRE-RECORDED AUDIO FILE · WAV · MP3 · FLAC
         </p>
       </div>
 
-      {/* Backend offline warning */}
-      {!isOnline && (
+      {/* Backend offline warning — only when not in demo mode */}
+      {!isDemoMode && !isOnline && (
         <div
           role="alert"
           className="mx-8 mt-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5"
@@ -166,8 +246,8 @@ const UploadPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-8 px-8 py-6 lg:grid-cols-[1fr_320px]">
         {/* Left — Uploader + Result */}
         <div className="flex flex-col gap-6">
-          {/* Session notice */}
-          {!activeSession && !sessionLoading && (
+          {/* Session notice — only when not in demo mode */}
+          {!isDemoMode && !activeSession && !sessionLoading && (
             <div className="flex items-center justify-between rounded-lg border border-white/8 bg-white/3 px-4 py-3">
               <p className="text-xs text-white/40">
                 A session will be created automatically when you upload.
@@ -176,13 +256,13 @@ const UploadPage: React.FC = () => {
             </div>
           )}
 
-          {sessionLoading && (
+          {!isDemoMode && sessionLoading && (
             <div className="flex items-center gap-2 text-xs text-white/30">
               <Loader size="sm" label="Creating session…" />
             </div>
           )}
 
-          {/* Processing pipeline strip (visible during upload) */}
+          {/* Processing pipeline strip (visible during upload / demo analysis) */}
           {currentStage !== 'idle' && (
             <div className="rounded-lg border border-white/6 bg-white/2 px-4 py-2 overflow-x-auto">
               <ProcessingPipeline currentStage={currentStage} elapsedMs={elapsedMs} compact />
@@ -202,9 +282,12 @@ const UploadPage: React.FC = () => {
                 Analyze Another File
               </button>
             </div>
+          ) : isDemoMode ? (
+            /* Demo upload panel */
+            <DemoUploadPanel onResult={handleDemoResult} isAnalyzing={isDemoAnalyzing} />
           ) : (
             <AudioUploader
-              sessionId={activeSession?.id ?? 'pending'}
+              sessionId={sessionId}
               onUploadComplete={handleUploadComplete}
               onError={handleError}
             />
@@ -226,13 +309,21 @@ const UploadPage: React.FC = () => {
           <UploadGuide />
 
           {/* Session status */}
-          {activeSession && (
+          {!isDemoMode && activeSession && (
             <div className="rounded-lg border border-white/6 bg-white/2 px-4 py-3">
               <p className="mb-1 text-xs font-medium tracking-widest text-white/30">SESSION</p>
               <p className="font-mono text-xs text-indigo-400">{activeSession.id.slice(0, 16)}…</p>
               <p className="mt-0.5 text-xs text-white/25">
                 {activeSession.eventCount} events
               </p>
+            </div>
+          )}
+
+          {isDemoMode && (
+            <div className="rounded-lg border border-indigo-500/20 bg-indigo-950/15 px-4 py-3">
+              <p className="mb-1 text-xs font-medium tracking-widest text-indigo-400/60">DEMO SESSION</p>
+              <p className="font-mono text-xs text-indigo-400">{demoSessionId?.slice(0, 16) ?? 'demo'}…</p>
+              <p className="mt-0.5 text-xs text-white/25">Simulated — no real audio</p>
             </div>
           )}
         </div>

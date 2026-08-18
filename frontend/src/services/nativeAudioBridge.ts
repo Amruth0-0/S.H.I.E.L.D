@@ -144,7 +144,7 @@ class NativeAudioBridge {
 
       await tauriInvoke('start_audio_capture', { source });
       this._isCapturing = true;
-    } catch (err) {
+    } catch (_err) {
       this._cleanup();
       onError({
         code: 'capture_failed',

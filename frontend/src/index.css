@@ -51,6 +51,13 @@ html, body, #root {
   transform-origin: bottom;
 }
 
+/* ─── Button shimmer ─────────────────────────────────────────────────────────── */
+@keyframes shimmer {
+  0%   { transform: translateX(-100%); }
+  60%  { transform: translateX(100%); }
+  100% { transform: translateX(100%); }
+}
+
 /* ─── Alert slide-in ─────────────────────────────────────────────────────────── */
 @keyframes slide-in-from-top {
   from { transform: translateY(-6px); opacity: 0; }
