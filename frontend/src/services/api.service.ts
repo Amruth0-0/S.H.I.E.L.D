@@ -28,7 +28,7 @@ async function request<T>(
     }
 
     return { success: true, data };
-  } catch (err) {
+  } catch (_err) {
     return {
       success: false,
       error: { message: 'Network error — could not reach the server.' },

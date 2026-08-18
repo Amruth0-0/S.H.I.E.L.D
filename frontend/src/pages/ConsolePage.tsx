@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Shield } from 'lucide-react';
+import { Send, Shield, FlaskConical, Mic, MonitorSpeaker } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
+import { useDemoContext } from '../context/DemoContext';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import AudioSessionControls from '../components/AudioSessionControls';
 import ProcessingPipeline from '../components/ProcessingPipeline';
@@ -81,6 +82,56 @@ function RiskBanner({ event }: { event: ModerationEvent | null }) {
   );
 }
 
+// ─── Demo Mode Banner ─────────────────────────────────────────────────────────
+
+function DemoBanner() {
+  return (
+    <div className="flex items-center gap-3 border-b border-indigo-500/20 bg-indigo-950/30 px-6 py-2">
+      <FlaskConical className="h-3.5 w-3.5 shrink-0 text-indigo-400" aria-hidden="true" />
+      <p className="text-xs text-indigo-300/80">
+        <span className="font-semibold text-indigo-300">Demo Mode</span>
+        {' '}— Simulated audio moderation session.
+        A scripted voice-chat scenario plays through the full pipeline automatically.
+        No backend or microphone required.
+      </p>
+    </div>
+  );
+}
+
+// ─── Demo Active Source Indicator ────────────────────────────────────────────
+
+function DemoActiveSource() {
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Dev mode notice card */}
+      <div className="flex items-start gap-2 rounded-lg border border-indigo-500/20 bg-indigo-950/20 px-4 py-3">
+        <FlaskConical className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" aria-hidden="true" />
+        <div>
+          <p className="text-xs font-semibold text-indigo-300">Demo Mode Active</p>
+          <p className="mt-0.5 text-xs text-indigo-300/60">
+            Audio is simulated. Events are generated automatically from a scripted
+            gaming voice-chat scenario — escalation through safe, warn, flag, and mute stages.
+          </p>
+        </div>
+      </div>
+
+      {/* Simulated source indicator */}
+      <div className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2">
+        <Mic className="h-4 w-4 text-indigo-400" />
+        <span className="text-xs font-medium text-white/60">Microphone (simulated)</span>
+        <span className="ml-auto h-2 w-2 rounded-full status-dot-live bg-indigo-400" aria-hidden="true" />
+        <span className="text-xs text-white/30">Streaming</span>
+      </div>
+
+      {/* Simulated source indicator — system audio */}
+      <div className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2 opacity-40">
+        <MonitorSpeaker className="h-4 w-4 text-white/40" />
+        <span className="text-xs font-medium text-white/40">System Audio (Tauri only)</span>
+      </div>
+    </div>
+  );
+}
+
 // ─── Transcript Item ──────────────────────────────────────────────────────────
 
 function TranscriptItem({ event }: { event: ModerationEvent }) {
@@ -135,7 +186,10 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
 const ConsolePage: React.FC = () => {
   const { events, latestEvent } = useModerationContext();
   const { activeSession, startSession, endSession } = useSessionContext();
-  const { currentStage, elapsedMs } = useProcessingStatus(activeSession?.id);
+  const { isDemoMode, demoSessionId } = useDemoContext();
+  const { currentStage, elapsedMs } = useProcessingStatus(
+    isDemoMode ? (demoSessionId ?? undefined) : activeSession?.id,
+  );
 
   const [manualText, setManualText] = useState('');
   const feedEndRef = useRef<HTMLDivElement>(null);
@@ -146,11 +200,11 @@ const ConsolePage: React.FC = () => {
   }, [events]);
 
   const handleSessionStart = async () => {
-    if (!activeSession) await startSession();
+    if (!isDemoMode && !activeSession) await startSession();
   };
 
   const handleSessionStop = async () => {
-    if (activeSession) await endSession(activeSession.id);
+    if (!isDemoMode && activeSession) await endSession(activeSession.id);
   };
 
   const handleAnalyzeText = () => {
@@ -159,8 +213,19 @@ const ConsolePage: React.FC = () => {
     setManualText('');
   };
 
+  // Determine if a session is "running" (real or demo)
+  const isSessionActive = isDemoMode ? true : !!activeSession;
+  const sessionLabel = isDemoMode
+    ? `● demo — ${demoSessionId?.slice(0, 8) ?? 'running'}`
+    : activeSession
+      ? `● active — ${activeSession.id.slice(0, 8)}`
+      : '○ no active session';
+
   return (
     <div className="flex flex-col">
+      {/* Demo mode banner */}
+      {isDemoMode && <DemoBanner />}
+
       {/* Risk Banner */}
       <RiskBanner event={latestEvent} />
 
@@ -173,21 +238,17 @@ const ConsolePage: React.FC = () => {
           <div className="border-b border-white/6 px-5 py-4">
             <div className="mb-3 flex items-center justify-between">
               <p className="text-xs font-medium tracking-widest text-white/40">LIVE CAPTURE</p>
-              <span className="text-xs text-white/25">
-                {activeSession
-                  ? `● active — ${activeSession.id.slice(0, 8)}`
-                  : '○ no active session'}
-              </span>
+              <span className="text-xs text-white/25">{sessionLabel}</span>
             </div>
 
             {/* Waveform visualizer */}
             <div className="mb-3 flex h-16 items-center justify-center rounded-lg border border-white/6 bg-white/3">
-              {activeSession ? (
+              {isSessionActive ? (
                 <div className="flex items-end gap-0.5 h-8">
                   {Array.from({ length: 28 }).map((_, i) => (
                     <div
                       key={i}
-                      className="waveform-bar w-1 rounded-sm bg-indigo-500/70"
+                      className={`waveform-bar w-1 rounded-sm ${isDemoMode ? 'bg-indigo-500/70' : 'bg-indigo-500/70'}`}
                       style={{
                         height: `${20 + Math.sin(i * 0.8) * 40}%`,
                         animationDuration: `${0.4 + (i % 5) * 0.1}s`,
@@ -201,11 +262,16 @@ const ConsolePage: React.FC = () => {
               )}
             </div>
 
-            {/* AudioSessionControls — source selection + start/pause/stop */}
-            <AudioSessionControls
-              onSessionStart={handleSessionStart}
-              onSessionStop={handleSessionStop}
-            />
+            {/* In demo mode: show the simulated-source indicator instead of real controls */}
+            {isDemoMode ? (
+              <DemoActiveSource />
+            ) : (
+              /* AudioSessionControls — source selection + start/pause/stop */
+              <AudioSessionControls
+                onSessionStart={handleSessionStart}
+                onSessionStop={handleSessionStop}
+              />
+            )}
           </div>
 
           {/* Processing Pipeline Strip */}
@@ -259,7 +325,16 @@ const ConsolePage: React.FC = () => {
             {events.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 <Shield className="h-8 w-8 text-white/10" />
-                <p className="text-sm text-white/25">Awaiting speech input…</p>
+                {isDemoMode ? (
+                  <div className="flex flex-col items-center gap-1">
+                    <p className="text-sm text-white/25">Demo is starting…</p>
+                    <p className="text-xs text-white/15">
+                      First utterance arrives in ~1 second
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-white/25">Awaiting speech input…</p>
+                )}
               </div>
             ) : (
               <div className="flex flex-col-reverse gap-0.5">

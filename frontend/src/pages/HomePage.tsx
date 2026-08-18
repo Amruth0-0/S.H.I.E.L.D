@@ -1,7 +1,8 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Shield, Mic, Zap, Brain } from 'lucide-react';
-import BallpitBackground from '../components/BallpitBackground';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, Shield, Mic, Zap, Brain, Play } from 'lucide-react';
+
+import { useDemoContext } from '../context/DemoContext';
 
 interface PipelineStep {
   index: string;
@@ -16,28 +17,28 @@ const PIPELINE: PipelineStep[] = [
     index: '01',
     icon: <Mic className="h-4 w-4" />,
     title: 'Capture',
-    description: 'Stream audio via WebRTC / browser mic',
+    description: 'Native OS audio via Tauri IPC (mic + system loopback)',
     color: 'text-indigo-400',
   },
   {
     index: '02',
     icon: <Brain className="h-4 w-4" />,
     title: 'Detect',
-    description: 'Speech emotion recognition (SER)',
+    description: 'Speech emotion recognition (SER) — 9 emotion classes',
     color: 'text-violet-400',
   },
   {
     index: '03',
     icon: <Zap className="h-4 w-4" />,
     title: 'Transcribe',
-    description: 'Whisper ASR for high-risk audio',
+    description: 'Whisper ASR for high-risk audio segments',
     color: 'text-blue-400',
   },
   {
     index: '04',
     icon: <Shield className="h-4 w-4" />,
     title: 'Decide',
-    description: 'Toxicity classification + decision engine',
+    description: 'Toxicity classification + decision engine (8 categories)',
     color: 'text-cyan-400',
   },
 ];
@@ -49,6 +50,14 @@ const STATS = [
 ];
 
 const HomePage: React.FC = () => {
+  const { startDemo, isDemoMode } = useDemoContext();
+  const navigate = useNavigate();
+
+  const handleTryDemo = () => {
+    startDemo();
+    navigate('/console');
+  };
+
   return (
     <div className="flex min-h-full flex-col">
       {/* Active Development Banner */}
@@ -58,13 +67,19 @@ const HomePage: React.FC = () => {
           <span className="text-xs font-medium tracking-widest text-white/50">
             ACTIVE DEVELOPMENT · V0.1
           </span>
+          {isDemoMode && (
+            <>
+              <span className="text-white/20">·</span>
+              <span className="text-xs font-semibold tracking-widest text-indigo-400 animate-pulse">
+                DEMO MODE ACTIVE
+              </span>
+            </>
+          )}
         </div>
       </div>
 
       {/* Hero Section */}
       <div className="relative flex flex-1 items-start">
-        {/* Ballpit animated background */}
-        <BallpitBackground />
 
         <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 gap-12 px-8 py-14 lg:grid-cols-2 lg:items-center">
           {/* Left — Hero copy */}
@@ -74,7 +89,7 @@ const HomePage: React.FC = () => {
               <br />
               Interaction Evaluation
               <br />
-              <span className="text-white/90">& Live Detection.</span>
+              <span className="text-white/90">&amp; Live Detection.</span>
             </h1>
 
             <p className="mt-6 max-w-md text-sm leading-relaxed text-white/50">
@@ -86,22 +101,46 @@ const HomePage: React.FC = () => {
               low latency.
             </p>
 
-            <div className="mt-8 flex items-center gap-3">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+              {/* Try Live Demo — primary CTA */}
+              <button
+                id="try-demo-button"
+                onClick={handleTryDemo}
+                className="group relative flex items-center gap-2 overflow-hidden rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/30 transition hover:bg-indigo-500"
+                aria-label="Try live demo mode"
+              >
+                {/* Animated shimmer */}
+                <span
+                  className="pointer-events-none absolute inset-0 -translate-x-full animate-[shimmer_2.5s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-white/15 to-transparent"
+                  aria-hidden="true"
+                />
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Try Live Demo
+              </button>
+
+              {/* Launch console — secondary */}
               <Link
                 to="/console"
                 id="launch-console-button"
-                className="flex items-center gap-2 rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500"
+                className="flex items-center gap-2 rounded-md border border-white/15 px-5 py-2.5 text-sm font-medium text-white/70 transition hover:border-white/30 hover:text-white"
               >
-                Launch Live Console
+                Launch Console
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
+
               <Link
                 to="/analytics"
-                className="rounded-md border border-white/15 px-5 py-2.5 text-sm font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+                className="hidden items-center rounded-md border border-white/10 px-5 py-2.5 text-sm font-medium text-white/50 transition hover:border-white/20 hover:text-white/70 sm:flex"
               >
-                View Analytics
+                Analytics
               </Link>
             </div>
+
+            {/* Demo callout */}
+            <p className="mt-3 text-xs text-white/30">
+              <span className="text-indigo-400">↑</span>{' '}
+              No backend required — runs entirely in the browser
+            </p>
 
             {/* Stats */}
             <div className="mt-10 flex items-center divide-x divide-white/10">
@@ -144,6 +183,16 @@ const HomePage: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            {/* Demo prompt inside card */}
+            <button
+              onClick={handleTryDemo}
+              className="group mt-1 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-indigo-500/30 bg-indigo-500/5 py-3 text-xs font-medium text-indigo-400/70 transition hover:border-indigo-500/50 hover:text-indigo-400"
+              id="demo-card-button"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              Watch the pipeline in action — Try Demo
+            </button>
           </div>
         </div>
       </div>
