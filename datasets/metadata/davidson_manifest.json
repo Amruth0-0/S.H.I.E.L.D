@@ -1,0 +1,72 @@
+[
+  {
+    "sample_id": "davidson_000000",
+    "source": "davidson",
+    "text": "this is absolutely unacceptable and disgusting behavior",
+    "shield_label": 1,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000001",
+    "source": "davidson",
+    "text": "you should be ashamed of yourself for spreading this garbage",
+    "shield_label": 1,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000002",
+    "source": "davidson",
+    "text": "i hate everything about you and your kind",
+    "shield_label": 1,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000003",
+    "source": "davidson",
+    "text": "this offensive content promotes violence against communities",
+    "shield_label": 1,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000004",
+    "source": "davidson",
+    "text": "people like you ruin everything go away",
+    "shield_label": 1,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000005",
+    "source": "davidson",
+    "text": "great discussion everyone contributed valuable perspectives",
+    "shield_label": 0,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000006",
+    "source": "davidson",
+    "text": "looking forward to the community event this weekend",
+    "shield_label": 0,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000007",
+    "source": "davidson",
+    "text": "the weather is lovely today perfect for a walk",
+    "shield_label": 0,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000008",
+    "source": "davidson",
+    "text": "thank you for sharing your thoughts very insightful",
+    "shield_label": 0,
+    "split": "unassigned"
+  },
+  {
+    "sample_id": "davidson_000009",
+    "source": "davidson",
+    "text": "i really enjoyed this article and learned a lot from it",
+    "shield_label": 0,
+    "split": "unassigned"
+  }
+]
