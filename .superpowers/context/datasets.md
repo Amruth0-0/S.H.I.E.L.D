@@ -37,7 +37,23 @@ The project currently contains three ML tasks.
 
 # Speech Emotion Recognition
 
-## Primary Datasets
+## Unified Emotion Taxonomy (7 Classes)
+
+All SER datasets are mapped to the following shared label set:
+
+| Index | Label     |
+|-------|-----------|
+| 0     | neutral   |
+| 1     | happy     |
+| 2     | sad       |
+| 3     | angry     |
+| 4     | fearful   |
+| 5     | disgust   |
+| 6     | surprised |
+
+---
+
+## Active Datasets
 
 ### RAVDESS
 
@@ -45,52 +61,68 @@ Purpose
 
 - Emotion recognition
 
-Emotions
+Native emotions → S.H.I.E.L.D. labels
 
-- Neutral
-- Calm
-- Happy
-- Sad
-- Angry
-- Fearful
-- Disgust
-- Surprised
+- Neutral (1) → neutral
+- Calm (2) → **neutral** (merged — TESS/IEMOCAP do not distinguish calm)
+- Happy (3) → happy
+- Sad (4) → sad
+- Angry (5) → angry
+- Fearful (6) → fearful
+- Disgust (7) → disgust
+- Surprised (8) → surprised
 
-Advantages
-
-- High quality recordings
-- Balanced classes
-- Widely used benchmark
+Source: https://zenodo.org/record/1188976
 
 ---
 
-### CREMA-D
+### TESS
 
 Purpose
 
-Speech emotion recognition using multiple speakers.
+- Emotion recognition with controlled studio recordings
 
-Advantages
+Native emotions → S.H.I.E.L.D. labels
 
-- Diverse speakers
-- Natural pronunciation
-- Large vocabulary
+- angry → angry
+- disgust → disgust
+- fear → fearful
+- happy → happy
+- neutral → neutral
+- ps (pleasant surprise) → surprised
+- sad → sad
+
+Source: University of Toronto
 
 ---
 
-### MELD
+### IEMOCAP
 
 Purpose
 
-Emotion recognition in conversations.
+- Dyadic conversational emotion recognition
 
-Advantages
+Native emotions → S.H.I.E.L.D. labels
 
-- Context-aware
-- Multi-speaker
-- Dialogue based
+- neu → neutral
+- hap → happy
+- exc (excited) → **happy** (merged)
+- sad → sad
+- ang → angry
+- fru (frustrated) → **angry** (merged)
+- fea → fearful
+- dis → disgust
+- sur → surprised
+- oth → neutral (fallback)
 
-Useful for future conversational emotion modeling.
+Source: USC SAIL Laboratory
+
+---
+
+### Future SER Datasets
+
+- CREMA-D — diverse speakers, natural pronunciation
+- MELD — dialogue-based, context-aware emotion recognition
 
 ---
 
@@ -112,43 +144,67 @@ Future improvements may include:
 
 # Toxicity Classification
 
-Potential datasets
+## Unified Toxicity Schema (Phase 1 — Binary)
+
+| Index | Label     |
+|-------|-----------|
+| 0     | non_toxic |
+| 1     | toxic     |
+
+## Active Datasets
+
+### Davidson et al. (2017)
+
+Label mapping: hate_speech (0) → toxic, offensive_language (1) → toxic, neither (2) → non_toxic
+
+Source: https://github.com/t-davidson/hate-speech-and-offensive-language
+
+### OLID
+
+Label mapping: OFF → toxic, NOT → non_toxic
+
+Source: https://sites.google.com/site/offensevalsharedtask/
+
+### Waseem & Hovy (2016)
+
+Label mapping: racism → toxic, sexism → toxic, neither → non_toxic
+
+Note: Davidson and Waseem are both Twitter-sourced. Cross-dataset deduplication is applied.
+
+Source: https://github.com/zeeraktalat/hatespeech
+
+## Future Datasets
 
 - Jigsaw Toxic Comment Classification
-- Hate Speech Detection datasets
-- GoEmotions (auxiliary)
 - Civil Comments
-
-Purpose
-
-Train transformer models capable of identifying:
-
-- Toxicity
-- Hate Speech
-- Harassment
-- Threats
-- Offensive Language
+- GoEmotions (auxiliary emotion signals)
 
 ---
 
 # Dataset Directory
 
-Recommended structure
+Implemented structure
 
 ```text
 datasets/
-
-raw/
-processed/
-external/
-
-ravdess/
-crema-d/
-meld/
-
-scripts/
-metadata/
+├── raw/
+│   ├── ravdess/
+│   ├── tess/
+│   ├── iemocap/
+│   ├── davidson/
+│   ├── olid/
+│   └── waseem/
+├── processed/
+│   ├── audio/
+│   └── text/
+├── features/
+│   ├── mfcc/     # (39, T) arrays
+│   ├── mel/      # (128, T) arrays
+│   └── chroma/   # (12, T) arrays
+└── metadata/     # JSON manifests
 ```
+
+See `datasets/README.md` for full documentation.
 
 ---
 
