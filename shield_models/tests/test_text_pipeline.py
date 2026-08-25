@@ -5,11 +5,11 @@ Unit tests for S.H.I.E.L.D. text preprocessing and tokenization.
 
 Covers:
   - Text cleaning pipeline stages
-  - Label mapping tables for Davidson, OLID, and Waseem datasets
+  - Jigsaw unified toxicity label mapping
   - Unified toxicity schema correctness
   - Deduplication logic
   - Class weight computation
-  - Emotion taxonomy mappings
+  - Emotion taxonomy mappings (RAVDESS + TESS only)
 
 Run with:
     python -m pytest shield_models/tests/test_text_pipeline.py -v
@@ -119,78 +119,72 @@ class TestTextPreprocessor:
         assert self.pp.clean_batch([]) == []
 
 
-# ─── Label mapping tests ──────────────────────────────────────────────────────
+# ─── Jigsaw label mapping tests ───────────────────────────────────────────────
 
 
-class TestLabelMappings:
-    """Tests for all dataset-specific label mapping functions."""
+class TestJigsawLabelMapping:
+    """Tests for the Jigsaw unified binary label mapping."""
 
     @pytest.fixture(autouse=True)
     def setup(self):
         from shield_models.preprocessing.text_preprocessing import (
             TextPreprocessor,
-            DAVIDSON_LABEL_MAP,
-            OLID_LABEL_MAP,
-            WASEEM_LABEL_MAP,
+            JIGSAW_TOXIC_COLUMNS,
             UNIFIED_LABEL_SCHEMA,
         )
         self.pp = TextPreprocessor
-        self.davidson_map = DAVIDSON_LABEL_MAP
-        self.olid_map = OLID_LABEL_MAP
-        self.waseem_map = WASEEM_LABEL_MAP
+        self.toxic_cols = JIGSAW_TOXIC_COLUMNS
         self.schema = UNIFIED_LABEL_SCHEMA
 
-    # ── Davidson ──────────────────────────────────────────────────────────────
+    def _make_row(self, **overrides):
+        """Helper: return a clean Jigsaw row with all columns set to 0."""
+        row = {col: 0 for col in self.toxic_cols}
+        row.update(overrides)
+        return row
 
-    def test_davidson_hate_speech_is_toxic(self):
-        assert self.pp.map_davidson_label(0) == 1
+    def test_all_zero_is_non_toxic(self):
+        """A row with all 6 columns = 0 should map to 0 (non-toxic)."""
+        assert self.pp.map_jigsaw_label(self._make_row()) == 0
 
-    def test_davidson_offensive_is_toxic(self):
-        assert self.pp.map_davidson_label(1) == 1
+    def test_toxic_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(toxic=1)) == 1
 
-    def test_davidson_neither_is_non_toxic(self):
-        assert self.pp.map_davidson_label(2) == 0
+    def test_severe_toxic_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(severe_toxic=1)) == 1
 
-    def test_davidson_all_classes_covered(self):
-        """All three Davidson classes must map to a value in the unified schema."""
+    def test_obscene_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(obscene=1)) == 1
+
+    def test_threat_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(threat=1)) == 1
+
+    def test_insult_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(insult=1)) == 1
+
+    def test_identity_hate_column_is_toxic(self):
+        assert self.pp.map_jigsaw_label(self._make_row(identity_hate=1)) == 1
+
+    def test_multiple_columns_set_is_toxic(self):
+        """Any combination of columns being 1 should result in toxic."""
+        row = self._make_row(toxic=1, obscene=1, insult=1)
+        assert self.pp.map_jigsaw_label(row) == 1
+
+    def test_result_always_in_unified_schema(self):
+        """map_jigsaw_label must always return a value in the unified schema."""
         valid_values = set(self.schema.values())
-        for raw_class in [0, 1, 2]:
-            mapped = self.pp.map_davidson_label(raw_class)
-            assert mapped in valid_values, f"Davidson class {raw_class} → {mapped} not in schema"
+        for col in self.toxic_cols:
+            mapped = self.pp.map_jigsaw_label(self._make_row(**{col: 1}))
+            assert mapped in valid_values, (
+                f"Column '{col}'=1 produced '{mapped}' which is not in schema"
+            )
 
-    # ── OLID ──────────────────────────────────────────────────────────────────
-
-    def test_olid_offensive_maps_to_toxic(self):
-        assert self.pp.map_olid_label("OFF") == 1
-
-    def test_olid_not_offensive_maps_to_non_toxic(self):
-        assert self.pp.map_olid_label("NOT") == 0
-
-    def test_olid_case_insensitive(self):
-        """OLID mapper should be case-insensitive."""
-        assert self.pp.map_olid_label("off") == 1
-        assert self.pp.map_olid_label("not") == 0
-
-    def test_olid_unknown_label_defaults_to_non_toxic(self):
-        assert self.pp.map_olid_label("UNKNOWN") == 0
-
-    # ── Waseem ────────────────────────────────────────────────────────────────
-
-    def test_waseem_racism_is_toxic(self):
-        assert self.pp.map_waseem_label("racism") == 1
-
-    def test_waseem_sexism_is_toxic(self):
-        assert self.pp.map_waseem_label("sexism") == 1
-
-    def test_waseem_neither_is_non_toxic(self):
-        assert self.pp.map_waseem_label("neither") == 0
-
-    def test_waseem_case_insensitive(self):
-        assert self.pp.map_waseem_label("Racism") == 1
-        assert self.pp.map_waseem_label("NEITHER") == 0
-
-    def test_waseem_unknown_defaults_to_non_toxic(self):
-        assert self.pp.map_waseem_label("random_label") == 0
+    def test_jigsaw_columns_list_complete(self):
+        """JIGSAW_TOXIC_COLUMNS must contain exactly the 6 expected columns."""
+        expected = {
+            "toxic", "severe_toxic", "obscene",
+            "threat", "insult", "identity_hate",
+        }
+        assert set(self.toxic_cols) == expected
 
 
 # ─── Deduplication tests ──────────────────────────────────────────────────────
@@ -272,20 +266,18 @@ class TestClassWeights:
 
 
 class TestEmotionTaxonomy:
-    """Tests for unified emotion label schema."""
+    """Tests for unified emotion label schema (RAVDESS + TESS only)."""
 
     @pytest.fixture(autouse=True)
     def setup(self):
         from shield_models.preprocessing.text_preprocessing import (
             RAVDESS_EMOTION_MAP,
             TESS_EMOTION_MAP,
-            IEMOCAP_EMOTION_MAP,
             SHIELD_EMOTION_LABELS,
             EMOTION_TO_INDEX,
         )
         self.ravdess = RAVDESS_EMOTION_MAP
         self.tess = TESS_EMOTION_MAP
-        self.iemocap = IEMOCAP_EMOTION_MAP
         self.shield_labels = SHIELD_EMOTION_LABELS
         self.emotion_to_index = EMOTION_TO_INDEX
 
@@ -303,24 +295,17 @@ class TestEmotionTaxonomy:
                 f"TESS code '{code}' → '{shield_emotion}' not in S.H.I.E.L.D. taxonomy"
             )
 
-    def test_all_iemocap_emotions_in_shield_taxonomy(self):
-        """Every IEMOCAP emotion code must map to a valid S.H.I.E.L.D. label."""
-        for code, shield_emotion in self.iemocap.items():
-            assert shield_emotion in self.shield_labels, (
-                f"IEMOCAP code '{code}' → '{shield_emotion}' not in S.H.I.E.L.D. taxonomy"
-            )
-
     def test_ravdess_calm_maps_to_neutral(self):
         """RAVDESS code 2 (calm) must map to neutral per the taxonomy specification."""
         assert self.ravdess[2] == "neutral"
 
-    def test_iemocap_excited_maps_to_happy(self):
-        """IEMOCAP 'exc' (excited) must map to happy."""
-        assert self.iemocap["exc"] == "happy"
+    def test_tess_ps_maps_to_surprised(self):
+        """TESS label 'ps' (pleasant surprise) must map to surprised."""
+        assert self.tess["ps"] == "surprised"
 
-    def test_iemocap_frustrated_maps_to_angry(self):
-        """IEMOCAP 'fru' (frustrated) must map to angry."""
-        assert self.iemocap["fru"] == "angry"
+    def test_tess_fear_maps_to_fearful(self):
+        """TESS label 'fear' must map to fearful to match S.H.I.E.L.D. taxonomy."""
+        assert self.tess["fear"] == "fearful"
 
     def test_emotion_to_index_length(self):
         """EMOTION_TO_INDEX should contain all 7 primary classes."""

@@ -66,7 +66,7 @@ def _make_text_manifest(n_samples: int = 20) -> List[Dict]:
         split = "train" if i < 14 else ("val" if i < 17 else "test")
         manifest.append({
             "sample_id": f"text_sample_{i:04d}",
-            "source": "davidson",
+            "source": "jigsaw",
             "text": f"This is mock text sample number {i} for testing.",
             "shield_label": label,
             "split": split,
