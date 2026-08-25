@@ -12,21 +12,11 @@ All raw dataset labels are mapped to:
   0 → non_toxic
   1 → toxic
 
-Dataset-specific label mappings
+Dataset-specific label mapping
 --------------------------------
-Davidson et al. (2017)
-  0 = hate_speech        → 1 (toxic)
-  1 = offensive_language → 1 (toxic)
-  2 = neither            → 0 (non_toxic)
-
-OLID — Offensive Language Identification Dataset
-  OFF → 1 (toxic)
-  NOT → 0 (non_toxic)
-
-Waseem & Hovy (2016)
-  racism  → 1 (toxic)
-  sexism  → 1 (toxic)
-  neither → 0 (non_toxic)
+Jigsaw Toxic Comment Classification Challenge
+  toxic = 1 if ANY of the 6 columns (toxic, severe_toxic, obscene,
+          threat, insult, identity_hate) is 1, else 0
 """
 
 from __future__ import annotations
@@ -64,23 +54,15 @@ UNIFIED_LABEL_SCHEMA: Dict[str, int] = {
     "non_toxic": 0,
 }
 
-# Per-dataset label maps → unified integer labels
-DAVIDSON_LABEL_MAP: Dict[int, int] = {
-    0: 1,  # hate_speech       → toxic
-    1: 1,  # offensive_language → toxic
-    2: 0,  # neither            → non_toxic
-}
-
-OLID_LABEL_MAP: Dict[str, int] = {
-    "OFF": 1,  # offensive → toxic
-    "NOT": 0,  # not offensive → non_toxic
-}
-
-WASEEM_LABEL_MAP: Dict[str, int] = {
-    "racism": 1,   # → toxic
-    "sexism": 1,   # → toxic
-    "neither": 0,  # → non_toxic
-}
+# Jigsaw label columns to consider for the unified binary label
+JIGSAW_TOXIC_COLUMNS: List[str] = [
+    "toxic",
+    "severe_toxic",
+    "obscene",
+    "threat",
+    "insult",
+    "identity_hate",
+]
 
 # Unified SER emotion taxonomy (7 primary classes)
 SHIELD_EMOTION_LABELS: List[str] = [
@@ -112,19 +94,6 @@ TESS_EMOTION_MAP: Dict[str, str] = {
     "neutral": "neutral",
     "ps": "surprised",    # pleasant surprise
     "sad": "sad",
-}
-
-IEMOCAP_EMOTION_MAP: Dict[str, str] = {
-    "neu": "neutral",
-    "hap": "happy",
-    "exc": "happy",      # excited → happy
-    "sad": "sad",
-    "ang": "angry",
-    "fru": "angry",      # frustrated → angry
-    "fea": "fearful",
-    "dis": "disgust",
-    "sur": "surprised",
-    "oth": "neutral",    # other → neutral (fallback)
 }
 
 EMOTION_TO_INDEX: Dict[str, int] = {
@@ -246,43 +215,22 @@ class TextPreprocessor:
         """Clean a list of text samples in a single pass."""
         return [self.clean(t) for t in texts]
 
-    # ── Label mapping ─────────────────────────────────────────────────────────
+    # ── Jigsaw label mapping ───────────────────────────────────────────────────
 
     @staticmethod
-    def map_davidson_label(raw_label: int) -> int:
-        """Map Davidson et al. 3-class label to unified binary label.
+    def map_jigsaw_label(row) -> int:
+        """Map a Jigsaw row's 6 binary columns to a unified binary label.
+
+        A sample is toxic (1) if ANY of the 6 toxicity columns is 1,
+        otherwise non-toxic (0).
 
         Args:
-            raw_label: 0 (hate_speech), 1 (offensive_language), or 2 (neither).
+            row: A dict or pandas Series containing the 6 Jigsaw label columns.
 
         Returns:
             1 (toxic) or 0 (non_toxic).
         """
-        return DAVIDSON_LABEL_MAP.get(int(raw_label), 0)
-
-    @staticmethod
-    def map_olid_label(raw_label: str) -> int:
-        """Map OLID binary label to unified binary label.
-
-        Args:
-            raw_label: ``'OFF'`` or ``'NOT'``.
-
-        Returns:
-            1 (toxic) or 0 (non_toxic).
-        """
-        return OLID_LABEL_MAP.get(str(raw_label).strip().upper(), 0)
-
-    @staticmethod
-    def map_waseem_label(raw_label: str) -> int:
-        """Map Waseem & Hovy label to unified binary label.
-
-        Args:
-            raw_label: ``'racism'``, ``'sexism'``, or ``'neither'``.
-
-        Returns:
-            1 (toxic) or 0 (non_toxic).
-        """
-        return WASEEM_LABEL_MAP.get(str(raw_label).strip().lower(), 0)
+        return int(any(row.get(col, 0) for col in JIGSAW_TOXIC_COLUMNS))
 
     # ── Deduplication ─────────────────────────────────────────────────────────
 
@@ -401,49 +349,47 @@ class TextPreprocessor:
 
     # ── DataFrame helpers ─────────────────────────────────────────────────────
 
-    def process_dataframe(
-        self,
-        df,
-        text_col: str,
-        label_col: str,
-        dataset_name: str,
-    ):
-        """Clean a DataFrame in-place and add a unified ``shield_label`` column.
+    def process_jigsaw_dataframe(self, df):
+        """Clean a Jigsaw DataFrame and add a unified ``shield_label`` column.
+
+        Combines the 6 Jigsaw toxicity columns into a single binary
+        ``shield_label``: 1 (toxic) if ANY column is 1, else 0 (non_toxic).
 
         Args:
-            df: Pandas DataFrame.
-            text_col: Column name containing raw text.
-            label_col: Column name containing raw labels.
-            dataset_name: One of ``'davidson'``, ``'olid'``, or ``'waseem'``.
+            df: Pandas DataFrame loaded from Jigsaw ``train.csv``.
 
         Returns:
             Cleaned DataFrame with ``cleaned_text`` and ``shield_label`` columns.
+
+        Raises:
+            ImportError: If pandas is not installed.
         """
         if not _PANDAS_AVAILABLE:
             raise ImportError("pandas is required for DataFrame processing.")
 
         df = df.copy()
-        df["cleaned_text"] = df[text_col].apply(self.clean)
 
-        # Drop invalid rows
+        # Drop rows with missing comment text
+        df = df.dropna(subset=["comment_text"])
+
+        # Clean text
+        df["cleaned_text"] = df["comment_text"].apply(self.clean)
+
+        # Drop rows that are too short after cleaning
         valid_mask = df["cleaned_text"].apply(self.is_valid)
         dropped = (~valid_mask).sum()
         if dropped:
-            logger.info("Dropped %d invalid rows from %s", dropped, dataset_name)
+            logger.info("Dropped %d invalid rows from Jigsaw dataset", dropped)
         df = df[valid_mask].reset_index(drop=True)
 
-        # Map labels
-        mapper = {
-            "davidson": self.map_davidson_label,
-            "olid": self.map_olid_label,
-            "waseem": self.map_waseem_label,
-        }.get(dataset_name.lower())
+        # Map 6 Jigsaw columns to single binary label
+        df["shield_label"] = df.apply(self.map_jigsaw_label, axis=1)
 
-        if mapper is None:
-            raise ValueError(
-                f"Unknown dataset '{dataset_name}'. "
-                "Supported: 'davidson', 'olid', 'waseem'."
-            )
+        # Drop duplicates by cleaned text
+        before = len(df)
+        df = df.drop_duplicates(subset=["cleaned_text"]).reset_index(drop=True)
+        logger.info(
+            "Removed %d duplicate rows from Jigsaw dataset", before - len(df)
+        )
 
-        df["shield_label"] = df[label_col].apply(mapper)
         return df

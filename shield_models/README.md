@@ -93,9 +93,10 @@ pp = TextPreprocessor()
 cleaned = pp.clean("Check @user this http://link.com 😊")
 # → "check this emoji"
 
-label = pp.map_davidson_label(0)    # → 1 (toxic)
-label = pp.map_olid_label("OFF")    # → 1 (toxic)
-label = pp.map_waseem_label("neither")  # → 0 (non_toxic)
+# Jigsaw row: any of the 6 toxicity columns being 1 → toxic
+row = {"toxic": 1, "severe_toxic": 0, "obscene": 0,
+       "threat": 0, "insult": 0, "identity_hate": 0}
+label = pp.map_jigsaw_label(row)    # → 1 (toxic)
 
 texts, labels = pp.deduplicate(texts, labels)
 weights = pp.compute_class_weights(labels)  # {0: 0.6, 1: 2.5}
@@ -172,15 +173,12 @@ for batch in train_loader:
 |-----------|----------|---------|-------|
 | RAVDESS   | 24       | 8 → 7   | `calm` merged into `neutral` |
 | TESS      | 2        | 7       | Fully aligned |
-| IEMOCAP   | 10       | 9 → 7   | `excited`→`happy`, `frustrated`→`angry` |
 
 ### Text — Toxicity Detection
 
-| Dataset   | Platform | Classes       | Phase 1 |
-|-----------|----------|---------------|---------|
-| Davidson  | Twitter  | 3 (hate/off/neither) | binary |
-| OLID      | Twitter  | 2 (OFF/NOT)   | binary |
-| Waseem    | Twitter  | 3 (race/sex/neither) | binary |
+| Dataset   | Platform | Labels | Phase 1 |
+|-----------|----------|--------|---------|
+| Jigsaw    | Wikipedia Comments | 6 binary columns → unified binary | binary |
 
 ---
 

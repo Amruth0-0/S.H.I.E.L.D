@@ -6,7 +6,7 @@ S.H.I.E.L.D. Dataset Manager
 Orchestrates the end-to-end dataset preparation workflow:
 
   1. Directory structure initialization
-  2. Dataset download helpers (with user guidance for gated datasets)
+  2. Dataset download helpers (with user guidance)
   3. Mock sample generation for offline/reproducible testing
   4. Audio quality checks and corrupted-file removal
   5. Cross-dataset deduplication
@@ -48,7 +48,6 @@ import numpy as np
 
 from shield_models.preprocessing.text_preprocessing import (
     EMOTION_TO_INDEX,
-    IEMOCAP_EMOTION_MAP,
     RAVDESS_EMOTION_MAP,
     SHIELD_EMOTION_LABELS,
     TESS_EMOTION_MAP,
@@ -66,10 +65,7 @@ TEST_RATIO: float = 0.15  # 1 - TRAIN_RATIO - VAL_RATIO
 EXPECTED_DIRS = [
     "datasets/raw/ravdess",
     "datasets/raw/tess",
-    "datasets/raw/iemocap",
-    "datasets/raw/davidson",
-    "datasets/raw/olid",
-    "datasets/raw/waseem",
+    "datasets/raw/jigsaw",
     "datasets/processed/audio",
     "datasets/processed/text",
     "datasets/features/mfcc",
@@ -140,32 +136,14 @@ AUDIO DATASETS
    Placement: datasets/raw/tess/
    Notes    : Extract both young and old actor subdirectories.
 
-3. IEMOCAP (Interactive Emotional Dyadic Motion Capture Database)
-   URL      : https://sail.usc.edu/iemocap/
-   License  : Academic / Request Required
-   Placement: datasets/raw/iemocap/
-   Notes    : Requires account creation and signed agreement.
-              Place "IEMOCAP_full_release.tar.gz" content in the directory.
-
-TEXT DATASETS
+TEXT DATASET
 ─────────────
-4. Davidson Hate Speech Dataset
-   URL      : https://github.com/t-davidson/hate-speech-and-offensive-language
-   License  : MIT
-   Placement: datasets/raw/davidson/davidson.csv
-   Notes    : Download "labeled_data.csv" and rename.
-
-5. OLID (Offensive Language Identification Dataset)
-   URL      : https://sites.google.com/site/offensevalsharedtask/
-   License  : CC BY 4.0
-   Placement: datasets/raw/olid/
-   Notes    : Place "olid-training-v1.0.tsv" and "testset-levela.tsv".
-
-6. Waseem & Hovy (2016) Hate Speech Dataset
-   URL      : https://github.com/zeeraktalat/hatespeech
-   License  : CC BY 4.0
-   Placement: datasets/raw/waseem/waseem.csv
-   Notes    : Tweet IDs only — use Twitter API (v2) to hydrate.
+3. Jigsaw Toxic Comment Classification Challenge
+   URL      : https://www.kaggle.com/c/jigsaw-toxic-comment-classification-challenge/data
+   License  : CC BY-SA 4.0
+   Placement: datasets/raw/jigsaw/train.csv
+   Notes    : Download from Kaggle (requires a Kaggle account).
+              Place "train.csv" in the directory.
 
 After downloading, run:
     python -m shield_models.preprocessing.dataset_manager --process-all
@@ -252,10 +230,13 @@ After downloading, run:
         self,
         n_samples_per_class: int = 50,
     ) -> Dict[str, List[Dict]]:
-        """Generate synthetic CSV records for offline text pipeline testing.
+        """Generate synthetic CSV records for offline Jigsaw text pipeline testing.
+
+        Creates mock records that mimic the Jigsaw CSV format (comment_text +
+        6 binary toxicity columns), saved to ``datasets/raw/jigsaw/``.
 
         Args:
-            n_samples_per_class: Samples per label class per dataset.
+            n_samples_per_class: Samples per toxicity class (toxic / non-toxic).
 
         Returns:
             Dictionary mapping dataset name to list of mock records.
@@ -275,59 +256,33 @@ After downloading, run:
             "Great discussion, everyone contributed valuable perspectives.",
         ]
 
-        results: Dict[str, List[Dict]] = {}
+        jigsaw_records = []
 
-        # Davidson mock
-        davidson_records = []
+        # Toxic samples — randomise which column(s) are set to 1
+        toxic_cols = ["toxic", "severe_toxic", "obscene", "threat", "insult", "identity_hate"]
         for i in range(n_samples_per_class):
-            davidson_records.append({
-                "tweet": random.choice(mock_toxic),
-                "class": random.choice([0, 1]),  # hate speech or offensive
-                "expected_shield": 1,
-            })
-        for i in range(n_samples_per_class):
-            davidson_records.append({
-                "tweet": random.choice(mock_clean),
-                "class": 2,  # neither
-                "expected_shield": 0,
-            })
-        results["davidson"] = davidson_records
+            col = random.choice(toxic_cols)
+            record = {
+                "id": f"mock_toxic_{i:06d}",
+                "comment_text": random.choice(mock_toxic),
+                "toxic": 0, "severe_toxic": 0, "obscene": 0,
+                "threat": 0, "insult": 0, "identity_hate": 0,
+            }
+            record[col] = 1
+            jigsaw_records.append(record)
 
-        # OLID mock
-        olid_records = []
+        # Non-toxic samples
         for i in range(n_samples_per_class):
-            olid_records.append({
-                "tweet": random.choice(mock_toxic),
-                "subtask_a": "OFF",
-                "expected_shield": 1,
+            jigsaw_records.append({
+                "id": f"mock_clean_{i:06d}",
+                "comment_text": random.choice(mock_clean),
+                "toxic": 0, "severe_toxic": 0, "obscene": 0,
+                "threat": 0, "insult": 0, "identity_hate": 0,
             })
-        for i in range(n_samples_per_class):
-            olid_records.append({
-                "tweet": random.choice(mock_clean),
-                "subtask_a": "NOT",
-                "expected_shield": 0,
-            })
-        results["olid"] = olid_records
 
-        # Waseem mock
-        waseem_records = []
-        for i in range(n_samples_per_class):
-            waseem_records.append({
-                "tweet": random.choice(mock_toxic),
-                "label": random.choice(["racism", "sexism"]),
-                "expected_shield": 1,
-            })
-        for i in range(n_samples_per_class):
-            waseem_records.append({
-                "tweet": random.choice(mock_clean),
-                "label": "neither",
-                "expected_shield": 0,
-            })
-        results["waseem"] = waseem_records
-
-        # Persist mock CSVs
+        results = {"jigsaw": jigsaw_records}
         self._save_mock_text_csvs(results)
-        logger.info("Generated mock text records for: %s", list(results.keys()))
+        logger.info("Generated %d mock Jigsaw records", len(jigsaw_records))
         return results
 
     def _save_mock_text_csvs(
@@ -524,16 +479,17 @@ After downloading, run:
         Stages:
           1. Initialize directory structure
           2. Generate mock audio samples and validate them
-          3. Generate mock text CSV datasets
+          3. Generate mock Jigsaw text CSV dataset
           4. Build audio manifest with speaker-separated splits
-          5. Process mock text with TextPreprocessor and save manifests
+          5. Process mock text with TextPreprocessor and save manifest
 
         Args:
             n_audio_per_emotion: Mock audio samples per emotion class.
             n_text_per_class: Mock text samples per toxicity class.
 
         Returns:
-            Dictionary with ``'audio_manifest'``, ``'text_stats'``, and ``'directories'`` keys.
+            Dictionary with ``'audio_manifest'``, ``'text_stats'``, and
+            ``'directories'`` keys.
         """
         logger.info("=== Starting S.H.I.E.L.D. Mock Data Pipeline ===")
 
@@ -547,26 +503,21 @@ After downloading, run:
         audio_manifest = self.speaker_separated_split(audio_manifest)
         self.save_manifest(audio_manifest, "audio_manifest")
 
-        # 3. Mock text
+        # 3. Mock Jigsaw text
         text_data = self.generate_mock_text_data(
             n_samples_per_class=n_text_per_class
         )
 
-        # 4. Process text and save manifests
+        # 4. Process text and save manifest
         preprocessor = TextPreprocessor()
         text_stats: Dict[str, Dict] = {}
 
         for dataset_name, records in text_data.items():
-            texts = [r.get("tweet", "") for r in records]
+            texts = [r.get("comment_text", "") for r in records]
             cleaned = preprocessor.clean_batch(texts)
 
-            # Get labels based on dataset
-            if dataset_name == "davidson":
-                labels = [preprocessor.map_davidson_label(r["class"]) for r in records]
-            elif dataset_name == "olid":
-                labels = [preprocessor.map_olid_label(r["subtask_a"]) for r in records]
-            else:  # waseem
-                labels = [preprocessor.map_waseem_label(r["label"]) for r in records]
+            # Build unified binary labels using the Jigsaw mapper
+            labels = [preprocessor.map_jigsaw_label(r) for r in records]
 
             # Dedup
             cleaned, labels = TextPreprocessor.deduplicate(cleaned, labels)
