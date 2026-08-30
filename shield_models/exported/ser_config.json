@@ -1,0 +1,11 @@
+{
+  "arch": "cnn_lstm",
+  "feature_type": "mfcc",
+  "lr": 0.001,
+  "batch_size": 32,
+  "hidden_dim": 256,
+  "dropout": 0.3,
+  "epochs": 50,
+  "patience": 10,
+  "note": "Sane defaults — run hyperparameter_search.py for tuned values."
+}

@@ -1,0 +1,9 @@
+{
+  "arch": "wav2vec2_mlp",
+  "wav2vec2_model": "facebook/wav2vec2-base",
+  "feature_type": "wav2vec2_embedding",
+  "best_val_accuracy": 0.8981481194496155,
+  "test_metrics": {
+    "accuracy": 0.8513889312744141
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "model": "distilbert-base-uncased",
+  "best_val_f1": 0.9086852534572627,
+  "test_metrics": {
+    "accuracy": 0.9688418577307466,
+    "f1_macro": 0.9134366801769549,
+    "confusion_matrix": [
+      [
+        21062,
+        334
+      ],
+      [
+        408,
+        2010
+      ]
+    ]
+  },
+  "training_config": {
+    "epochs": 5,
+    "lr": 2e-05,
+    "batch_size": 32,
+    "max_length": 128
+  }
+}
