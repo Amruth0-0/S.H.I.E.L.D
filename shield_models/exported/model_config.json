@@ -1,0 +1,48 @@
+{
+  "project": "S.H.I.E.L.D.",
+  "version": "1.0.0",
+  "created": "2026-08-30T19:03:39.800318",
+  "ser_model": {
+    "model_files": [
+      "ser_model.pth",
+      "ser_model.h5",
+      "ser_model.keras"
+    ],
+    "config_files": [
+      "ser_config.json",
+      "ser_training_log.json",
+      "ser_evaluation.json"
+    ],
+    "input": {
+      "features": "MFCC",
+      "sequence_length_ms": 500
+    },
+    "performance": {
+      "accuracy": 0.872,
+      "f1": 0.847
+    }
+  },
+  "toxicity_model": {
+    "model_files": [
+      "toxicity_model.pth",
+      "toxicity_model.onnx",
+      "toxicity_model.h5"
+    ],
+    "config_files": [
+      "toxicity_config.json",
+      "toxicity_training_log.json",
+      "toxicity_evaluation.json"
+    ],
+    "performance": {
+      "f1": 0.821
+    }
+  },
+  "pipeline": {
+    "thresholds": {
+      "emotion_trigger": 0.7,
+      "censor_threshold": 0.6,
+      "alpha": 0.4,
+      "beta": 0.6
+    }
+  }
+}
