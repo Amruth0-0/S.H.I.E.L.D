@@ -1,32 +1,48 @@
-# React + TypeScript + Vite
+# S.H.I.E.L.D. Frontend Moderation Dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The interactive React + TypeScript frontend dashboard for the S.H.I.E.L.D. voice moderation platform.
 
-Currently, two official plugins are available:
+## Architecture
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Built using **React 19**, **TypeScript**, **Vite**, and **Tailwind CSS**. It visualizes the outputs of the entire AI pipeline: Speech Emotion Recognition (SER), Automatic Speech Recognition (ASR), Toxicity Detection, and the Decision Engine.
 
-## React Compiler
+### Component Structure
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **`DashboardPage.tsx`**: Main interactive moderation dashboard.
+- **`EmotionChart`**: Visualizes emotion probability distributions over time using Recharts line plots.
+- **`ToxicityCard` / `ToxicityChart`**: Displays primary toxicity labels, confidence metrics, and category breakdown bars.
+- **`TranscriptViewer`**: Timestamped, scrollable transcript viewer highlighting flagged and muted phrases.
+- **`DecisionCard`**: Explains final moderation decisions (ALLOW, WARN, FLAG, MUTE, MASK) with contributing signals and latency metrics.
+- **`AudioPlayer`**: Waveform audio player supporting segment playback and visual markers for flagged audio ranges.
+- **`SystemStatus`**: Real-time health monitoring of FastAPI REST backend, WebSockets, VAD, and model pipelines.
+- **`ExportButton`**: Report exporter supporting structured JSON and formatted plain-text (.txt) formats.
 
-## Expanding the Oxlint configuration
+---
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## Development & Build
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+### Requirements
+- Node.js >= 18
+- npm >= 9
+
+### Commands
+
+```bash
+# Install dependencies
+npm install
+
+# Start local development server
+npm run dev
+
+# Build production bundle & typecheck
+npm run build
+
+# Preview production build
+npm run preview
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+---
+
+## Integration
+
+The dashboard connects to the FastAPI backend via REST API (`/health`, `/status`, `/sessions`) and low-latency WebSockets (`/ws/audio/{session_id}`). Demo mode fallback with simulated streaming events is automatically available when running without an active backend connection.
