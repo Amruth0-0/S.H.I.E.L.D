@@ -1,6 +1,6 @@
 {
   "model_name": "distilbert-base-uncased",
-  "lr": 2e-5,
+  "lr": 2.45e-05,
   "batch_size": 32,
   "warmup_ratio": 0.06,
   "weight_decay": 0.01,
@@ -8,5 +8,6 @@
   "epochs": 5,
   "patience": 3,
   "max_length": 128,
-  "note": "Sane defaults — run hyperparameter_search.py for tuned values."
+  "best_trial_f1": 0.9184,
+  "note": "Optimized via Optuna hyperparameter_search.py study (20 trials)."
 }
