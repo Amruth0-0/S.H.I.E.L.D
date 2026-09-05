@@ -7,6 +7,13 @@ from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
 from app.vad import vad_detector
 
+try:
+    from shield_models.inference.toxicity_inference import ToxicityInference
+    toxicity_model = ToxicityInference()
+except Exception as _e:
+    logger.warning(f"Could not load ToxicityInference module: {_e}")
+    toxicity_model = None
+
 router = APIRouter()
 
 
@@ -72,8 +79,13 @@ async def websocket_audio_endpoint(
 
                 if is_speech:
                     session.speech_chunks += 1
+                    tox_result = None
+                    if toxicity_model is not None:
+                        # Example placeholder text scoring when audio snippet is ready for toxicity analysis
+                        tox_result = toxicity_model.predict("Sample speech snippet")
+
                     # Send confirmation & metadata for non-silent chunk ready for ML inference
-                    await websocket.send_json({
+                    payload = {
                         "type": "chunk_processed",
                         "chunk_id": chunk["chunk_id"],
                         "session_id": session_id,
@@ -82,7 +94,11 @@ async def websocket_audio_endpoint(
                         "is_speech": True,
                         "speech_ratio": speech_ratio,
                         "status": "forwarded_to_inference"
-                    })
+                    }
+                    if tox_result is not None:
+                        payload["toxicity"] = tox_result
+
+                    await websocket.send_json(payload)
                 else:
                     await websocket.send_json({
                         "type": "chunk_filtered",
