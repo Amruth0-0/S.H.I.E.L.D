@@ -31,6 +31,12 @@ try:
 except ImportError:  # pragma: no cover
     _ORT_AVAILABLE = False
 
+try:
+    from transformers import AutoTokenizer
+    _TRANSFORMERS_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    _TRANSFORMERS_AVAILABLE = False
+
 
 TOXICITY_CENSOR_THRESHOLD = 0.60  # Default threshold for censoring decision
 
@@ -52,26 +58,40 @@ class ToxicityInference:
         model_path: Optional[Union[str, Path]] = None,
         censor_threshold: float = TOXICITY_CENSOR_THRESHOLD,
         use_onnx: bool = True,
+        tokenizer_name: str = "distilbert-base-uncased",
     ) -> None:
         self.censor_threshold = censor_threshold
         self.use_onnx = use_onnx
 
-        # Locate weights
+        # Locate weights prioritizing quantized INT8 and valid ONNX binaries (> 1 KB)
+        int8_onnx = Path("shield_models/exported/toxicity_model_int8.onnx")
         default_onnx = Path("shield_models/exported/toxicity_model.onnx")
+        fixed_onnx = Path("shield_models/exported/toxicity_model_fixed.onnx")
         default_pth = Path("shield_models/exported/toxicity_model.pth")
 
         if model_path is not None:
             self.model_path = Path(model_path)
-        elif default_onnx.exists():
+        elif int8_onnx.exists() and int8_onnx.stat().st_size > 1000:
+            self.model_path = int8_onnx
+        elif default_onnx.exists() and default_onnx.stat().st_size > 1000:
             self.model_path = default_onnx
-        elif default_pth.exists():
+        elif fixed_onnx.exists() and fixed_onnx.stat().st_size > 1000:
+            self.model_path = fixed_onnx
+        elif default_pth.exists() and default_pth.stat().st_size > 1000:
             self.model_path = default_pth
         else:
             self.model_path = default_onnx
 
         self._session: Optional[Any] = None
         self._pytorch_model: Optional[Any] = None
+        self._tokenizer: Optional[Any] = None
         self.is_mock_mode = False
+
+        if _TRANSFORMERS_AVAILABLE:
+            try:
+                self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to load tokenizer %s: %s", tokenizer_name, exc)
 
         self._initialize_backend()
 
@@ -143,10 +163,20 @@ class ToxicityInference:
         }
 
     def _run_inference(self, text: str) -> float:
-        """Run ONNX or PyTorch model inference."""
-        # Simple token representation: 128 tokens
-        input_ids = np.ones((1, 128), dtype=np.int64)
-        attention_mask = np.ones((1, 128), dtype=np.int64)
+        """Run ONNX or PyTorch model inference with real tokenization."""
+        if self._tokenizer is not None:
+            encoded = self._tokenizer(
+                text,
+                return_tensors="np",
+                padding="max_length",
+                max_length=128,
+                truncation=True,
+            )
+            input_ids = encoded["input_ids"].astype(np.int64)
+            attention_mask = encoded["attention_mask"].astype(np.int64)
+        else:
+            input_ids = np.ones((1, 128), dtype=np.int64)
+            attention_mask = np.ones((1, 128), dtype=np.int64)
 
         if self._session is not None:
             inputs = {}
