@@ -38,6 +38,25 @@ class Settings(BaseSettings):
     # Backpressure Management
     MAX_BUFFER_CHUNKS: int = 50   # Max chunks in queue before dropping oldest chunk
 
+    # ── Moderation Pipeline ────────────────────────────────────────────────────
+    # SER trigger: minimum emotion confidence to forward audio to ASR
+    PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
+    # Toxicity: minimum confidence to apply a non-allow action
+    PIPELINE_TOXICITY_THRESHOLD: float = 0.70
+    # Rolling context window sent to Whisper when SER triggers (seconds)
+    PIPELINE_ASR_WINDOW_SECONDS: float = 4.0
+    # Hard timeouts for each inference stage
+    PIPELINE_SER_TIMEOUT_SECONDS: float = 1.0
+    PIPELINE_ASR_TIMEOUT_SECONDS: float = 5.0
+    PIPELINE_TOXICITY_TIMEOUT_SECONDS: float = 2.0
+
+    # Fusion score weights  (must sum to 1.0)
+    PIPELINE_EMOTION_WEIGHT: float = 0.40
+    PIPELINE_TOXICITY_WEIGHT: float = 0.60
+
+    # Whisper model size: tiny | base | small | medium | large
+    WHISPER_MODEL_SIZE: str = "tiny"
+
     @property
     def bytes_per_sample(self) -> int:
         return self.SAMPLE_WIDTH * self.CHANNELS
