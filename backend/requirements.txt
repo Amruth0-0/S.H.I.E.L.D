@@ -52,3 +52,11 @@ wordcloud>=1.9.0
 
 tqdm>=4.66.0
 nltk>=3.8.0
+
+# ──────────────────────────────────────────────
+# Speech-to-Text (ASR)
+# ──────────────────────────────────────────────
+
+# Real Whisper ASR integration (used by WhisperASRService).
+# MockASRService does not require this — safe to omit in test environments.
+openai-whisper>=20231117

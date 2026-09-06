@@ -5,6 +5,7 @@ from app.logger import logger
 from app.websocket import router as websocket_router
 from routes.health import router as health_router
 from routes.status import router as status_router
+from routes.moderation import router as moderation_router
 
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,13 @@ from contextlib import asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
     logger.info(f"Audio Contract: {settings.SAMPLE_RATE}Hz {settings.CHANNELS}ch | Window: {settings.CHUNK_DURATION_MS}ms (Overlap: {settings.CHUNK_OVERLAP_MS}ms)")
+    logger.info(
+        f"Pipeline Config: SER threshold={settings.PIPELINE_SER_TRIGGER_THRESHOLD} | "
+        f"ASR window={settings.PIPELINE_ASR_WINDOW_SECONDS}s | "
+        f"Whisper={settings.WHISPER_MODEL_SIZE} | "
+        f"Fusion weights: emotion={settings.PIPELINE_EMOTION_WEIGHT}, "
+        f"toxicity={settings.PIPELINE_TOXICITY_WEIGHT}"
+    )
     yield
     logger.info(f"Shutting down {settings.PROJECT_NAME}...")
 
@@ -37,4 +45,5 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(status_router)
 app.include_router(websocket_router)
+app.include_router(moderation_router)
 
