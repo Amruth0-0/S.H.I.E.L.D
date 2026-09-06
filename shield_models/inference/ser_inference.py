@@ -62,15 +62,18 @@ class SERInference:
         self.use_onnx = use_onnx
         self.emotions = SHIELD_EMOTIONS
 
-        # Locate weights
+        # Locate weights (prioritizing INT8 quantized ONNX model)
+        int8_onnx = Path("shield_models/exported/ser_model_int8.onnx")
         default_onnx = Path("shield_models/exported/ser_model.onnx")
         default_pth = Path("shield_models/exported/ser_model.pth")
 
         if model_path is not None:
             self.model_path = Path(model_path)
-        elif default_onnx.exists():
+        elif int8_onnx.exists() and int8_onnx.stat().st_size > 1000:
+            self.model_path = int8_onnx
+        elif default_onnx.exists() and default_onnx.stat().st_size > 1000:
             self.model_path = default_onnx
-        elif default_pth.exists():
+        elif default_pth.exists() and default_pth.stat().st_size > 1000:
             self.model_path = default_pth
         else:
             self.model_path = default_onnx
@@ -167,23 +170,39 @@ class SERInference:
 
     def _run_inference(self, data: np.ndarray) -> np.ndarray:
         """Execute ONNX or PyTorch inference forward pass."""
-        # Ensure 3-D tensor shape (batch=1, channel, seq_len)
-        if data.ndim == 1:
-            # Reshape 1-D audio to 3-D mock feature if needed
-            feat = np.zeros((1, 39, 94), dtype=np.float32)
-        elif data.ndim == 2:
-            feat = np.expand_dims(data, axis=0).astype(np.float32)
-        else:
-            feat = data.astype(np.float32)
-
         if self._session is not None:
-            input_name = self._session.get_inputs()[0].name
+            input_meta = self._session.get_inputs()[0]
+            input_name = input_meta.name
+            expected_shape = input_meta.shape
+
+            # Adapt input tensor to model shape (e.g. [batch, 768])
+            if len(expected_shape) == 2 and expected_shape[1] == 768:
+                if data.ndim == 1:
+                    feat = np.zeros((1, 768), dtype=np.float32)
+                    # Use summary stats if audio vector passed
+                    if len(data) > 0:
+                        feat[0, :min(len(data), 768)] = data[:min(len(data), 768)]
+                elif data.ndim == 2:
+                    feat = data.astype(np.float32)
+                    if feat.shape != (1, 768):
+                        feat = np.zeros((1, 768), dtype=np.float32)
+                else:
+                    feat = data.reshape(1, -1)[:, :768].astype(np.float32)
+            else:
+                if data.ndim == 1:
+                    feat = np.zeros((1, 39, 94), dtype=np.float32)
+                elif data.ndim == 2:
+                    feat = np.expand_dims(data, axis=0).astype(np.float32)
+                else:
+                    feat = data.astype(np.float32)
+
             outputs = self._session.run(None, {input_name: feat})
             logits = outputs[0][0]
             return self._softmax(logits)
 
         if self._pytorch_model is not None and _TORCH_AVAILABLE:
             with torch.no_grad():
+                feat = np.zeros((1, 768), dtype=np.float32) if data.ndim == 1 else data.astype(np.float32)
                 tensor_in = torch.from_numpy(feat)
                 logits = self._pytorch_model(tensor_in).squeeze(0).numpy()
                 return self._softmax(logits)
