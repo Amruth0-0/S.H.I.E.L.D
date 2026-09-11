@@ -64,7 +64,7 @@ Purpose
 Native emotions → S.H.I.E.L.D. labels
 
 - Neutral (1) → neutral
-- Calm (2) → **neutral** (merged — TESS/IEMOCAP do not distinguish calm)
+- Calm (2) → **neutral** (merged — TESS does not distinguish calm)
 - Happy (3) → happy
 - Sad (4) → sad
 - Angry (5) → angry
@@ -96,35 +96,15 @@ Source: University of Toronto
 
 ---
 
-### IEMOCAP
-
-Purpose
-
-- Dyadic conversational emotion recognition
-
-Native emotions → S.H.I.E.L.D. labels
-
-- neu → neutral
-- hap → happy
-- exc (excited) → **happy** (merged)
-- sad → sad
-- ang → angry
-- fru (frustrated) → **angry** (merged)
-- fea → fearful
-- dis → disgust
-- sur → surprised
-- oth → neutral (fallback)
-
-Source: USC SAIL Laboratory
-
----
-
 ### Future SER Datasets
 
-- CREMA-D — diverse speakers, natural pronunciation
-- MELD — dialogue-based, context-aware emotion recognition
+- IEMOCAP — Dyadic conversational emotion recognition (USC SAIL Laboratory)
+- CREMA-D — Diverse speakers, natural pronunciation
+- MELD — Dialogue-based, context-aware emotion recognition
 
 ---
+
+
 
 # Speech-to-Text
 
@@ -153,29 +133,17 @@ Future improvements may include:
 
 ## Active Datasets
 
-### Davidson et al. (2017)
+### Jigsaw Toxic Comment Classification Challenge
 
-Label mapping: hate_speech (0) → toxic, offensive_language (1) → toxic, neither (2) → non_toxic
+Label mapping: ANY of (toxic, severe_toxic, obscene, threat, insult, identity_hate) = 1 → toxic, all zero → non_toxic
 
-Source: https://github.com/t-davidson/hate-speech-and-offensive-language
-
-### OLID
-
-Label mapping: OFF → toxic, NOT → non_toxic
-
-Source: https://sites.google.com/site/offensevalsharedtask/
-
-### Waseem & Hovy (2016)
-
-Label mapping: racism → toxic, sexism → toxic, neither → non_toxic
-
-Note: Davidson and Waseem are both Twitter-sourced. Cross-dataset deduplication is applied.
-
-Source: https://github.com/zeeraktalat/hatespeech
+Source: https://www.kaggle.com/c/jigsaw-toxic-comment-classification-challenge/data
 
 ## Future Datasets
 
-- Jigsaw Toxic Comment Classification
+- Davidson et al. (2017) — hate_speech/offensive_language → toxic, neither → non_toxic
+- OLID — OFF → toxic, NOT → non_toxic
+- Waseem & Hovy (2016) — racism/sexism → toxic, neither → non_toxic
 - Civil Comments
 - GoEmotions (auxiliary emotion signals)
 

@@ -1,0 +1,261 @@
+"""
+asr_service.py
+──────────────
+Automatic Speech Recognition (ASR) service interface and implementations.
+
+Contract
+────────
+Every implementation must subclass ASRService and implement transcribe().
+On timeout or internal error the service must return ASRResult with
+``success=False, fallback=True`` — the pipeline will then default to
+"flag_for_review" rather than crashing or silently allowing.
+
+Implementations
+───────────────
+- MockASRService     : Deterministic mock for testing.  No ML libraries needed.
+- WhisperASRService  : Real OpenAI Whisper integration, lazy-loaded on first call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Optional
+
+from app.logger import logger
+
+
+# ── Data contract ──────────────────────────────────────────────────────────────
+
+@dataclass
+class ASRResult:
+    """Structured output from the ASR transcription stage."""
+
+    transcript: str
+    """The transcribed text.  Empty string on failure."""
+
+    language: str = "en"
+    """Detected or assumed language code."""
+
+    latency_ms: float = 0.0
+    """Wall-clock transcription time in milliseconds."""
+
+    success: bool = True
+    """False when the service encountered an error or timed out."""
+
+    fallback: bool = False
+    """True when the result is a safe-fallback (not a real transcription)."""
+
+    error: Optional[str] = None
+    """Human-readable error description (only set when success=False)."""
+
+
+# ── Abstract base ──────────────────────────────────────────────────────────────
+
+class ASRService(ABC):
+    """Abstract ASR / Speech-to-Text interface.
+
+    Implementations must be safe for concurrent async calls.  Models must be
+    loaded once (or lazily on first call) — never per transcription request.
+    """
+
+    @abstractmethod
+    async def transcribe(
+        self,
+        pcm_bytes: bytes,
+        sample_rate: int,
+    ) -> ASRResult:
+        """Transcribe a PCM audio segment to text.
+
+        Args:
+            pcm_bytes: Raw 16-bit little-endian mono PCM audio bytes.
+            sample_rate: Audio sample rate in Hz.
+
+        Returns:
+            ASRResult.  On failure, returns a safe fallback result
+            (success=False, fallback=True) rather than raising.
+        """
+
+
+# ── Mock implementation ────────────────────────────────────────────────────────
+
+class MockASRService(ASRService):
+    """Deterministic mock ASR for testing and parallel development.
+
+    Args:
+        forced_transcript: Text returned by transcribe().
+        should_fail: When True the mock simulates an ASR timeout/failure and
+                     returns a fallback result (success=False, fallback=True).
+        simulated_latency_ms: Simulated async latency.
+    """
+
+    def __init__(
+        self,
+        forced_transcript: str = "This is a mock transcription.",
+        should_fail: bool = False,
+        simulated_latency_ms: float = 80.0,
+    ) -> None:
+        self._transcript = forced_transcript
+        self._should_fail = should_fail
+        self._latency_ms = simulated_latency_ms
+        logger.info(
+            f"[MockASRService] Initialised — "
+            f"should_fail={self._should_fail}, transcript='{self._transcript[:40]}...'"
+            if len(self._transcript) > 40
+            else f"[MockASRService] Initialised — should_fail={self._should_fail}"
+        )
+
+    async def transcribe(
+        self,
+        pcm_bytes: bytes,
+        sample_rate: int,
+    ) -> ASRResult:
+        """Return deterministic mock transcription."""
+        if not pcm_bytes:
+            logger.warning("[MockASRService] Received empty PCM bytes — returning empty transcript.")
+            return ASRResult(
+                transcript="",
+                success=True,
+                fallback=False,
+                latency_ms=0.0,
+            )
+
+        start = time.perf_counter()
+        await asyncio.sleep(self._latency_ms / 1000.0)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+
+        if self._should_fail:
+            logger.warning("[MockASRService] Simulated ASR failure — returning fallback result.")
+            return ASRResult(
+                transcript="",
+                success=False,
+                fallback=True,
+                latency_ms=round(elapsed_ms, 2),
+                error="Simulated ASR failure in MockASRService.",
+            )
+
+        logger.debug(
+            f"[MockASRService] transcribe — "
+            f"transcript='{self._transcript[:60]}', latency={elapsed_ms:.1f}ms"
+        )
+        return ASRResult(
+            transcript=self._transcript,
+            language="en",
+            latency_ms=round(elapsed_ms, 2),
+            success=True,
+            fallback=False,
+        )
+
+
+# ── Real Whisper implementation ────────────────────────────────────────────────
+
+class WhisperASRService(ASRService):
+    """Real Whisper ASR integration with lazy model loading.
+
+    The Whisper model is loaded on the first transcribe() call and then
+    reused for subsequent calls.  A threading.Lock guards model initialisation
+    so concurrent first-calls do not load the model twice.
+
+    Target latency: < 500 ms using whisper-tiny on CPU.
+    """
+
+    def __init__(self, model_size: str = "tiny") -> None:
+        self._model_size = model_size
+        self._model = None  # Lazy-loaded on first call
+        self._lock = asyncio.Lock()
+        logger.info(f"[WhisperASRService] Configured with model_size='{model_size}' (lazy load).")
+
+    async def _ensure_model_loaded(self) -> None:
+        """Load the Whisper model once, thread-safely."""
+        if self._model is not None:
+            return
+        async with self._lock:
+            if self._model is not None:  # Double-checked locking
+                return
+            try:
+                import whisper  # type: ignore[import]
+                logger.info(f"[WhisperASRService] Loading whisper '{self._model_size}' model…")
+                # whisper.load_model is blocking — run in a thread pool executor
+                loop = asyncio.get_event_loop()
+                self._model = await loop.run_in_executor(
+                    None, lambda: whisper.load_model(self._model_size)
+                )
+                logger.info("[WhisperASRService] Whisper model loaded successfully.")
+            except ImportError:
+                logger.error(
+                    "[WhisperASRService] openai-whisper is not installed. "
+                    "Run: pip install openai-whisper"
+                )
+                raise
+
+    async def transcribe(
+        self,
+        pcm_bytes: bytes,
+        sample_rate: int,
+    ) -> ASRResult:
+        """Transcribe PCM audio using OpenAI Whisper."""
+        if not pcm_bytes:
+            return ASRResult(transcript="", success=True, fallback=False, latency_ms=0.0)
+
+        start = time.perf_counter()
+        try:
+            await self._ensure_model_loaded()
+
+            import numpy as np  # noqa: PLC0415
+            import whisper       # type: ignore[import]  # noqa: PLC0415
+
+            # Convert raw PCM bytes to float32 numpy array normalised to [-1, 1]
+            audio_np = (
+                np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+            )
+
+            # Whisper expects 16 kHz audio; resample if necessary
+            if sample_rate != 16000:
+                import librosa  # type: ignore[import]  # noqa: PLC0415
+                audio_np = librosa.resample(audio_np, orig_sr=sample_rate, target_sr=16000)
+
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None, lambda: self._model.transcribe(audio_np, fp16=False)
+            )
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            transcript = result.get("text", "").strip()
+            language = result.get("language", "en")
+
+            logger.debug(
+                f"[WhisperASRService] transcribe — "
+                f"language={language}, "
+                f"transcript='{transcript[:60]}', "
+                f"latency={elapsed_ms:.1f}ms"
+            )
+            return ASRResult(
+                transcript=transcript,
+                language=language,
+                latency_ms=round(elapsed_ms, 2),
+                success=True,
+                fallback=False,
+            )
+
+        except asyncio.TimeoutError:
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            logger.error(f"[WhisperASRService] Transcription timed out after {elapsed_ms:.0f}ms.")
+            return ASRResult(
+                transcript="",
+                success=False,
+                fallback=True,
+                latency_ms=round(elapsed_ms, 2),
+                error="ASR timed out.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            logger.error(f"[WhisperASRService] Transcription error: {exc}")
+            return ASRResult(
+                transcript="",
+                success=False,
+                fallback=True,
+                latency_ms=round(elapsed_ms, 2),
+                error=str(exc),
+            )

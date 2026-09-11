@@ -279,17 +279,34 @@ The pipeline should prioritize low latency.
 
 Target:
 
-| Stage | Target Latency |
-|--------|----------------|
-| Audio Capture | < 20 ms |
-| Streaming | < 50 ms |
-| SER | < 150 ms |
-| Whisper | < 300 ms |
-| Toxicity | < 100 ms |
-| Decision Engine | < 20 ms |
-| Dashboard Update | < 50 ms |
+| Stage | Target Latency | Notes |
+|--------|----------------|-------|
+| Audio Capture | < 20 ms | — |
+| Streaming | < 50 ms | — |
+| SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk |
+| Whisper (tiny, CPU) | < 500 ms | Runs only when SER triggers |
+| Toxicity | < 80 ms (mock) / < 100 ms (real) | Runs only when ASR succeeds |
+| Decision Engine | < 20 ms | Pure logic, no IO |
+| Dashboard Update | < 50 ms | — |
+| **End-to-end (full path)** | **< 1 000 ms** | SER + ASR + Toxicity + Decision |
 
 These targets may evolve as the system matures.
+
+---
+
+# Rolling Audio Context Window
+
+When SER triggers on a 500 ms chunk, forwarding only that chunk to Whisper
+provides insufficient context for a coherent transcript.
+
+Instead, the pipeline collects the last N seconds of audio (default: 4 seconds,
+configurable via `PIPELINE_ASR_WINDOW_SECONDS`) from the session buffer and
+passes this window to ASR.
+
+This ensures the transcript covers the full utterance that triggered the alert,
+not just the final 500 ms fragment.
+
+The triggering chunk is always included as the final segment of the window.
 
 ---
 
@@ -299,21 +316,47 @@ Each stage should fail independently.
 
 Examples:
 
-If SER fails:
+If SER fails or times out:
 
-- Continue transcription.
-- Return unknown emotion.
+- Return neutral emotion, confidence 0.0.
+- Do not forward to ASR.
+- Decision engine returns allow (no signal to act on).
 
-If Whisper fails:
+If Whisper fails or times out:
 
-- Skip toxicity analysis.
-- Notify backend.
+- Return `ASRResult(success=False, fallback=True)`.
+- Decision engine defaults to `flag_for_review`.
+- Never silently allow or crash the pipeline.
 
-If Toxicity Model fails:
+If Toxicity Model fails or times out:
 
+- Return a safe fallback result (label=safe, confidence=0.0).
 - Continue displaying emotion results.
+- Decision engine produces a warn or allow outcome.
 
-The pipeline should degrade gracefully rather than terminating completely.
+The pipeline degrades gracefully rather than terminating completely.
+
+---
+
+# Audit Log
+
+Every moderation decision emits a structured audit log entry via Python's
+standard logging module.
+
+Fields included in every entry:
+
+- `session_id`
+- `action` (allow / warn / mask / mute / flag_for_review)
+- `emotion` and `emotion_confidence`
+- `toxicity` label and `toxicity_confidence`
+- `fusion_score`
+- `asr_fallback` flag
+- `total_latency_ms`
+- `timestamp`
+
+Audit entries are prefixed `[AUDIT]` and written to the structured log output.
+They feed the Logging & Audit stage in the system architecture and provide
+the raw data for false-positive analysis during Phase 1 evaluation.
 
 ---
 

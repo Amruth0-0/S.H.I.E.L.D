@@ -1,0 +1,299 @@
+"""
+moderation_pipeline.py
+──────────────────────
+Core orchestrator for the S.H.I.E.L.D. moderation pipeline.
+
+Processing flow
+───────────────
+                    pcm_bytes + session_id
+                            │
+                            ▼
+              SERInference.predict()   ← timeout: SER_TIMEOUT_SECONDS
+                            │
+                ┌───────────┴───────────┐
+           triggered=False          triggered=True
+                │                       │
+                ▼                       ▼
+          allow (fast-path)   Collect rolling buffer window
+                                        │
+                                        ▼
+                            ASRService.transcribe()  ← timeout: ASR_TIMEOUT_SECONDS
+                                        │
+                              ┌─────────┴──────────┐
+                         fallback=True        success=True
+                              │                    │
+                              ▼                    ▼
+                        flag_for_review  ToxicityInference.classify()
+                                                   │
+                                                   ▼
+                                          DecisionEngine.decide()
+                                                   │
+                                                   ▼
+                                          AuditLogger.log()
+                                                   │
+                                                   ▼
+                                          ModerationDecision
+
+Thread safety
+─────────────
+The pipeline is stateless per call.  Shared service instances (SERInference,
+ASRService, ToxicityInference) are injected at construction time.  Mocks are
+inherently stateless.  Real services guard model access internally.
+
+Rolling buffer
+──────────────
+When SER triggers, the pipeline collects ``config.asr_window_seconds`` of
+recent audio from the session's ``RollingAudioBuffer``.  This ensures Whisper
+receives enough context for a coherent transcript (rather than just the 500ms
+triggering chunk).
+
+Usage
+─────
+    pipeline = ModerationPipeline(
+        ser=MockSERInference(forced_emotion="angry", forced_confidence=0.91),
+        asr=MockASRService(forced_transcript="You're dead meat."),
+        toxicity=MockToxicityInference(forced_label="threat", forced_confidence=0.88),
+    )
+
+    decision = await pipeline.process(
+        pcm_bytes=chunk["pcm_data"],
+        session_id="session_abc",
+        sample_rate=16000,
+        audio_buffer=buffer,        # Optional; required for rolling window
+    )
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Optional
+
+from app.logger import logger
+from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
+from pipeline.ser_service import SERInference, MockSERInference, SERResult
+from pipeline.asr_service import ASRService, MockASRService, ASRResult
+from pipeline.toxicity_service import ToxicityInference, MockToxicityInference, ToxicityResult
+from pipeline.decision_engine import DecisionEngine, ModerationDecision, decision_engine
+
+
+class ModerationPipeline:
+    """Orchestrates SER → ASR → Toxicity → Decision Engine.
+
+    All service dependencies are injected, making the pipeline fully
+    testable without real ML models.
+
+    Args:
+        ser:      Speech Emotion Recognition implementation.
+        asr:      Automatic Speech Recognition implementation.
+        toxicity: Toxicity classification implementation.
+        engine:   Decision engine instance (defaults to the module singleton).
+        config:   Pipeline configuration (defaults to global settings).
+    """
+
+    def __init__(
+        self,
+        ser: Optional[SERInference] = None,
+        asr: Optional[ASRService] = None,
+        toxicity: Optional[ToxicityInference] = None,
+        engine: Optional[DecisionEngine] = None,
+        config: Optional[PipelineConfig] = None,
+    ) -> None:
+        self._ser = ser or MockSERInference()
+        self._asr = asr or MockASRService()
+        self._toxicity = toxicity or MockToxicityInference()
+        self._engine = engine or decision_engine
+        self._config = config or default_pipeline_config
+        logger.info(
+            f"[ModerationPipeline] Initialised — "
+            f"ser={type(self._ser).__name__}, "
+            f"asr={type(self._asr).__name__}, "
+            f"toxicity={type(self._toxicity).__name__}"
+        )
+
+    # ── Public API ─────────────────────────────────────────────────────────────
+
+    async def process(
+        self,
+        pcm_bytes: bytes,
+        session_id: str,
+        sample_rate: int = 16000,
+        rolling_pcm_window: Optional[bytes] = None,
+    ) -> ModerationDecision:
+        """Run the full moderation pipeline on a PCM audio segment.
+
+        Args:
+            pcm_bytes:         The triggering 500ms audio chunk.
+            session_id:        Active session identifier.
+            sample_rate:       Audio sample rate in Hz.
+            rolling_pcm_window: Pre-concatenated rolling context window bytes
+                               (last N seconds).  If None, ``pcm_bytes`` is
+                               used as-is for ASR.
+
+        Returns:
+            ModerationDecision with action, reason, and full audit trail.
+
+        Raises:
+            ValueError: When ``pcm_bytes`` is empty.
+        """
+        if not pcm_bytes:
+            raise ValueError("pcm_bytes must not be empty.")
+
+        pipeline_start = time.perf_counter()
+
+        # ── Stage 1: SER ───────────────────────────────────────────────────────
+        ser_result = await self._run_ser(pcm_bytes, sample_rate)
+
+        # ── Fast path: SER did not trigger ────────────────────────────────────
+        if not ser_result.triggered:
+            total_ms = (time.perf_counter() - pipeline_start) * 1000.0
+            logger.debug(
+                f"[ModerationPipeline] session={session_id} — "
+                f"SER not triggered (confidence={ser_result.confidence:.3f}). "
+                f"Fast-path allow in {total_ms:.1f}ms."
+            )
+            return self._engine.decide(
+                session_id=session_id,
+                ser_result=ser_result,
+                asr_result=None,
+                toxicity_result=None,
+                config=self._config,
+                total_latency_ms=total_ms,
+            )
+
+        # ── Stage 2: ASR ───────────────────────────────────────────────────────
+        # Use the rolling window for richer transcript context when available.
+        asr_audio = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        asr_result = await self._run_asr(asr_audio, sample_rate)
+
+        # ── ASR fallback path ──────────────────────────────────────────────────
+        if asr_result.fallback:
+            total_ms = (time.perf_counter() - pipeline_start) * 1000.0
+            logger.warning(
+                f"[ModerationPipeline] session={session_id} — "
+                f"ASR failed. Defaulting to flag_for_review."
+            )
+            return self._engine.decide(
+                session_id=session_id,
+                ser_result=ser_result,
+                asr_result=asr_result,
+                toxicity_result=None,
+                config=self._config,
+                total_latency_ms=total_ms,
+            )
+
+        # ── Stage 3: Toxicity ──────────────────────────────────────────────────
+        toxicity_result = await self._run_toxicity(asr_result.transcript)
+
+        # ── Stage 4: Decision engine ───────────────────────────────────────────
+        total_ms = (time.perf_counter() - pipeline_start) * 1000.0
+        logger.info(
+            f"[ModerationPipeline] session={session_id} — "
+            f"Pipeline complete in {total_ms:.1f}ms | "
+            f"SER={ser_result.emotion}({ser_result.confidence:.2f}) | "
+            f"ASR='{asr_result.transcript[:60]}' | "
+            f"Toxicity={toxicity_result.label}({toxicity_result.confidence:.2f})"
+        )
+
+        return self._engine.decide(
+            session_id=session_id,
+            ser_result=ser_result,
+            asr_result=asr_result,
+            toxicity_result=toxicity_result,
+            config=self._config,
+            total_latency_ms=total_ms,
+        )
+
+    # ── Private stage runners with timeout handling ────────────────────────────
+
+    async def _run_ser(self, pcm_bytes: bytes, sample_rate: int) -> SERResult:
+        """Run SER with a hard timeout; returns neutral on timeout."""
+        try:
+            return await asyncio.wait_for(
+                self._ser.predict(
+                    pcm_bytes,
+                    sample_rate,
+                    trigger_threshold=self._config.ser_trigger_threshold,
+                ),
+                timeout=self._config.ser_timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                f"[ModerationPipeline] SER timed out after "
+                f"{self._config.ser_timeout_seconds}s — returning neutral."
+            )
+            from pipeline.ser_service import SERResult as _SERResult  # noqa: PLC0415
+            return _SERResult(
+                emotion="neutral",
+                confidence=0.0,
+                triggered=False,
+                latency_ms=self._config.ser_timeout_seconds * 1000,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[ModerationPipeline] SER error: {exc}")
+            from pipeline.ser_service import SERResult as _SERResult  # noqa: PLC0415
+            return _SERResult(
+                emotion="neutral",
+                confidence=0.0,
+                triggered=False,
+                latency_ms=0.0,
+            )
+
+    async def _run_asr(self, pcm_bytes: bytes, sample_rate: int) -> ASRResult:
+        """Run ASR with a hard timeout; returns fallback on timeout."""
+        try:
+            return await asyncio.wait_for(
+                self._asr.transcribe(pcm_bytes, sample_rate),
+                timeout=self._config.asr_timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                f"[ModerationPipeline] ASR timed out after "
+                f"{self._config.asr_timeout_seconds}s — returning fallback."
+            )
+            from pipeline.asr_service import ASRResult as _ASRResult  # noqa: PLC0415
+            return _ASRResult(
+                transcript="",
+                success=False,
+                fallback=True,
+                latency_ms=self._config.asr_timeout_seconds * 1000,
+                error="ASR timed out.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[ModerationPipeline] ASR error: {exc}")
+            from pipeline.asr_service import ASRResult as _ASRResult  # noqa: PLC0415
+            return _ASRResult(
+                transcript="",
+                success=False,
+                fallback=True,
+                latency_ms=0.0,
+                error=str(exc),
+            )
+
+    async def _run_toxicity(self, text: str) -> ToxicityResult:
+        """Run toxicity classification with a hard timeout."""
+        try:
+            return await asyncio.wait_for(
+                self._toxicity.classify(text),
+                timeout=self._config.toxicity_timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                f"[ModerationPipeline] Toxicity timed out after "
+                f"{self._config.toxicity_timeout_seconds}s — returning safe fallback."
+            )
+            from pipeline.toxicity_service import ToxicityResult as _ToxResult  # noqa: PLC0415
+            return _ToxResult(
+                label="safe",
+                confidence=0.0,
+                latency_ms=self._config.toxicity_timeout_seconds * 1000,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[ModerationPipeline] Toxicity error: {exc}")
+            from pipeline.toxicity_service import ToxicityResult as _ToxResult  # noqa: PLC0415
+            return _ToxResult(label="safe", confidence=0.0, latency_ms=0.0)
+
+
+# ── Module-level default pipeline (mock services) ──────────────────────────────
+# This instance is used by the REST API until real model services are injected.
+default_pipeline = ModerationPipeline()

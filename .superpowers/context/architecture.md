@@ -329,6 +329,47 @@ The decision engine should remain independent of individual ML models.
 
 ---
 
+### Pipeline Module
+
+The `backend/pipeline/` package contains the moderation pipeline implementation.
+
+Directory layout:
+
+```text
+backend/pipeline/
+    __init__.py
+    pipeline_config.py      — All tunable thresholds and weights (reads from Settings)
+    ser_service.py          — SERInference ABC + MockSERInference + RealSERInference stub
+    asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
+    toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + Real stub
+    decision_engine.py      — Fusion score + rule table + audit log emission
+    moderation_pipeline.py  — Orchestrator (SER → ASR → Toxicity → Decision)
+```
+
+Mock-to-real model swap:
+
+All three ML services share a common ABC interface.  Injecting the real
+implementation into `ModerationPipeline` replaces the mock with zero
+orchestration code changes:
+
+```python
+# Mock (development)
+pipeline = ModerationPipeline(
+    ser=MockSERInference(),
+    asr=MockASRService(),
+    toxicity=MockToxicityInference(),
+)
+
+# Real (after Issue #2)
+pipeline = ModerationPipeline(
+    ser=RealSERInference(model_path="..."),
+    asr=WhisperASRService(model_size="tiny"),
+    toxicity=RealToxicityInference(model_path="..."),
+)
+```
+
+---
+
 # Machine Learning Architecture
 
 ```text
