@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
-import { Shield, Terminal, BarChart2, FolderOpen, Settings, Upload, FlaskConical, X } from 'lucide-react';
+import { Shield, Terminal, BarChart2, FolderOpen, Settings, Upload, FlaskConical, X, LayoutDashboard } from 'lucide-react';
 import OverlayToggle from '../OverlayToggle';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
 import { useDemoContext } from '../../context/DemoContext';
@@ -12,11 +12,12 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/console', label: 'Live Console', icon: <Terminal className="h-3.5 w-3.5" /> },
-  { to: '/upload',  label: 'Upload',       icon: <Upload   className="h-3.5 w-3.5" /> },
-  { to: '/analytics', label: 'Analytics',  icon: <BarChart2 className="h-3.5 w-3.5" /> },
-  { to: '/sessions',  label: 'Sessions',   icon: <FolderOpen className="h-3.5 w-3.5" /> },
-  { to: '/settings',  label: 'Settings',   icon: <Settings className="h-3.5 w-3.5" /> },
+  { to: '/console',   label: 'Live Console', icon: <Terminal         className="h-3.5 w-3.5" /> },
+  { to: '/dashboard', label: 'Dashboard',    icon: <LayoutDashboard  className="h-3.5 w-3.5" /> },
+  { to: '/upload',    label: 'Upload',       icon: <Upload           className="h-3.5 w-3.5" /> },
+  { to: '/analytics', label: 'Analytics',   icon: <BarChart2        className="h-3.5 w-3.5" /> },
+  { to: '/sessions',  label: 'Sessions',    icon: <FolderOpen       className="h-3.5 w-3.5" /> },
+  { to: '/settings',  label: 'Settings',    icon: <Settings         className="h-3.5 w-3.5" /> },
 ];
 
 const Navbar: React.FC = () => {
