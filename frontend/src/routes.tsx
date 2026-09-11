@@ -1,8 +1,9 @@
 import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
 import HomePage from './pages/HomePage';
 import ConsolePage from './pages/ConsolePage';
+import DashboardPage from './pages/DashboardPage';
 import UploadPage from './pages/UploadPage';
 import SessionsPage from './pages/SessionsPage';
 import SessionDetailPage from './pages/SessionDetailPage';
@@ -17,8 +18,11 @@ const AppRoutes: React.FC = () => {
         {/* Home / Landing */}
         <Route index element={<HomePage />} />
 
-        {/* Live Console (primary moderation view) */}
+        {/* Live Console (compact two-column moderation view) */}
         <Route path="console" element={<ConsolePage />} />
+
+        {/* Live Dashboard (feature-rich charts + tabs) */}
+        <Route path="dashboard" element={<DashboardPage />} />
 
         {/* Audio file upload */}
         <Route path="upload" element={<UploadPage />} />
@@ -32,9 +36,6 @@ const AppRoutes: React.FC = () => {
 
         {/* Settings */}
         <Route path="settings" element={<SettingsPage />} />
-
-        {/* Legacy redirect: /dashboard → / */}
-        <Route path="dashboard" element={<Navigate to="/" replace />} />
       </Route>
 
       {/* 404 */}

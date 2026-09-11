@@ -50,6 +50,26 @@ class WebSocketService {
     this._setStatus('disconnected');
   }
 
+  /**
+   * Reconnect to a new URL, preserving all event listeners.
+   *
+   * Used to switch to a session-scoped WebSocket endpoint after the REST API
+   * creates a session, e.g. `ws://localhost:8000/ws/audio/{sessionId}?token=...`
+   */
+  reconnect(url: string): void {
+    this._clearRetryTimer();
+    if (this.socket) {
+      // Close cleanly without triggering auto-reconnect logic
+      const prevMaxRetries = this.maxRetries;
+      this.retries = prevMaxRetries;
+      this.socket.close(1000, 'Reconnecting to new endpoint');
+      this.socket = null;
+    }
+    this.url = url;
+    this.retries = 0;
+    this._openSocket();
+  }
+
   // ─── Send ─────────────────────────────────────────────────────────────────
 
   send<T>(type: WsMessageType, payload: T): void {

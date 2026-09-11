@@ -1,131 +1,99 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
-import type { ToxicityResult, ToxicityPrediction } from '../../types';
+import { Zap } from 'lucide-react';
+import type { ToxicityPrediction } from '../../types';
+import { getToxicityColor, formatPercent } from '../../utils/formatters';
 
 interface ToxicityCardProps {
-  toxicity?: ToxicityResult | ToxicityPrediction;
+  toxicity?: ToxicityPrediction;
   className?: string;
 }
 
 /**
  * ToxicityCard
  *
- * Displays outputs from the toxicity classification model:
- * - Primary predicted toxicity label
- * - Confidence score percentage
- * - Binary toxic / safe status indicator
- * - Category probability breakdown bars
+ * Full-panel toxicity display card showing:
+ * - Confidence percentage (large, colour-coded)
+ * - Progress bar fill
+ * - Toxicity label and isToxic indicator
+ *
+ * Renders an empty placeholder when no toxicity data is available.
  */
-const ToxicityCard: React.FC<ToxicityCardProps> = ({
-  toxicity,
-  className = '',
-}) => {
+const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' }) => {
   if (!toxicity) {
     return (
-      <div className={`rounded-xl border border-white/6 bg-white/3 p-5 ${className}`}>
-        <h3 className="mb-3 text-sm font-semibold text-slate-300">Toxicity Analysis</h3>
-        <div className="flex flex-col items-center justify-center py-8 text-slate-500">
-          <ShieldAlert className="mb-2 h-8 w-8 text-slate-600" />
-          <p className="text-xs">No toxicity analysis available for this segment.</p>
-        </div>
+      <div
+        className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/2 py-10 ${className}`}
+      >
+        <Zap className="h-6 w-6 text-white/15" />
+        <p className="text-sm text-white/25">No toxicity data yet</p>
       </div>
     );
   }
 
-  const isToxic = 'isToxic' in toxicity && typeof toxicity.isToxic === 'boolean'
-    ? toxicity.isToxic
-    : toxicity.label !== 'safe' && toxicity.confidence > 0.5;
-  const label = toxicity.label;
-  const confidence = toxicity.confidence;
-  const score = 'score' in toxicity && typeof toxicity.score === 'number' ? toxicity.score : confidence;
-  const confidencePercent = Math.round(confidence * 100);
+  const pct = Math.round(toxicity.confidence * 100);
+  const barColorClass = getToxicityColor(toxicity.confidence);
 
-  // Simulated sub-category breakdown for granular explainability
-  const categories = [
-    { name: 'Profanity & Insult', score: isToxic ? Math.min(100, Math.round(score * 100)) : Math.round(score * 15) },
-    { name: 'Hate Speech', score: isToxic ? Math.round(score * 75) : Math.round(score * 10) },
-    { name: 'Threat & Harassment', score: isToxic ? Math.round(score * 60) : Math.round(score * 5) },
-    { name: 'Identity Attack', score: isToxic ? Math.round(score * 40) : Math.round(score * 2) },
-  ];
+  const scoreColor =
+    pct > 60 ? 'text-red-400' : pct > 30 ? 'text-amber-400' : 'text-emerald-400';
+
+  const statusLabel =
+    toxicity.isToxic === true || pct > 50
+      ? 'Toxic'
+      : toxicity.isToxic === false || pct <= 20
+        ? 'Clean'
+        : 'Borderline';
+
+  const statusColor =
+    statusLabel === 'Toxic'
+      ? 'border-red-500/25 bg-red-950/25 text-red-400'
+      : statusLabel === 'Clean'
+        ? 'border-emerald-500/25 bg-emerald-950/25 text-emerald-400'
+        : 'border-amber-500/25 bg-amber-950/25 text-amber-400';
 
   return (
-    <div className={`flex flex-col justify-between rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 ${className}`}>
-      {/* Header & Binary Indicator */}
-      <div>
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-300">Toxicity Analysis</h3>
-
-          {/* Binary Toxicity Indicator */}
-          <div
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-              isToxic
-                ? 'bg-red-500/20 text-red-300 ring-1 ring-red-500/40'
-                : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-            }`}
-          >
-            {isToxic ? (
-              <>
-                <AlertTriangle className="h-3.5 w-3.5" />
-                <span>Toxic</span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Clean</span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Primary Classification Label & Confidence */}
-        <div className="mt-4 flex items-baseline justify-between rounded-lg bg-slate-900/60 p-3.5 border border-slate-700/50">
-          <div>
-            <p className="text-xs text-slate-400 font-medium">Predicted Label</p>
-            <p className="mt-0.5 text-base font-bold text-slate-100">{label}</p>
-          </div>
-          <div className="text-right">
-            <p className="text-xs text-slate-400 font-medium">Confidence</p>
-            <p
-              className={`mt-0.5 text-lg font-extrabold ${
-                isToxic ? 'text-red-400' : 'text-emerald-400'
-              }`}
-            >
-              {confidencePercent}%
-            </p>
-          </div>
-        </div>
-
-        {/* Category Breakdown Progress Meters */}
-        <div className="mt-5 space-y-3">
-          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Category Breakdown
+    <div
+      role="region"
+      aria-label="Toxicity analysis"
+      className={`flex flex-col gap-4 rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 ${className}`}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-widest text-white/30">
+            Toxicity Score
           </p>
-          {categories.map((cat) => (
-            <div key={cat.name} className="space-y-1">
-              <div className="flex justify-between text-xs font-medium">
-                <span className="text-slate-300">{cat.name}</span>
-                <span className="text-slate-400 tabular-nums">{cat.score}%</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-700/60 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    cat.score > 70
-                      ? 'bg-red-500'
-                      : cat.score > 35
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${cat.score}%` }}
-                />
-              </div>
-            </div>
-          ))}
+          <p className={`mt-1 text-4xl font-black tabular-nums ${scoreColor}`}>
+            {pct}
+            <span className="text-xl font-semibold">%</span>
+          </p>
+        </div>
+        <div className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${statusColor}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${barColorClass}`} aria-hidden="true" />
+          {statusLabel}
         </div>
       </div>
 
-      {/* Footer Info */}
-      <div className="mt-5 border-t border-slate-700/50 pt-3 text-[11px] text-slate-400">
-        Evaluated by S.H.I.E.L.D. Toxicity Classifier v1.2 • Zero false-positive safety buffer active
+      {/* Progress bar */}
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/8">
+        <div
+          role="progressbar"
+          aria-valuenow={pct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`Toxicity ${formatPercent(toxicity.confidence)}`}
+          className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+
+      {/* Label row */}
+      <div className="flex items-center justify-between text-xs text-white/30">
+        <span className="capitalize">{toxicity.label.replace(/_/g, ' ')}</span>
+        {toxicity.score !== undefined && (
+          <span className="tabular-nums">
+            score: <span className="text-white/50">{toxicity.score.toFixed(3)}</span>
+          </span>
+        )}
       </div>
     </div>
   );
