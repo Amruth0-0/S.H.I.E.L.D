@@ -74,6 +74,8 @@ export const EMOTION_LABELS: Record<Emotion, string> = {
   happy: 'Happy',
   disgust: 'Disgust',
   surprise: 'Surprise',
+  contempt: 'Contempt',
+  excited: 'Excited',
 };
 
 export const EMOTION_COLORS: Record<Emotion, string> = {
@@ -84,6 +86,8 @@ export const EMOTION_COLORS: Record<Emotion, string> = {
   happy: '#34d399',
   disgust: '#f59e0b',
   surprise: '#fb923c',
+  contempt: '#6366f1',
+  excited: '#22d3ee',
 };
 
 export const EMOTION_EMOJI: Record<Emotion, string> = {
@@ -94,6 +98,8 @@ export const EMOTION_EMOJI: Record<Emotion, string> = {
   happy: '😊',
   disgust: '🤢',
   surprise: '😲',
+  contempt: '😒',
+  excited: '🤩',
 };
 
 // ─── Toxicity Helpers ─────────────────────────────────────────────────────────

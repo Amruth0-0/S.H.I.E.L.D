@@ -39,6 +39,8 @@ function buildEmotionChartPoint(event: ModerationEvent): EmotionChartPoint {
     neutral: 0,
     disgust: 0,
     surprise: 0,
+    contempt: 0,
+    excited: 0,
   };
   base[event.emotion.emotion] = event.emotion.confidence;
   return base;

@@ -9,7 +9,9 @@ export type Emotion =
   | 'sad'
   | 'happy'
   | 'disgust'
-  | 'surprise';
+  | 'surprise'
+  | 'contempt'
+  | 'excited';
 
 export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify';
 
@@ -129,6 +131,8 @@ export interface EmotionChartPoint {
   neutral: number;
   disgust: number;
   surprise: number;
+  contempt: number;
+  excited: number;
 }
 
 // ─── Native Audio / Tauri IPC ────────────────────────────────────────────────

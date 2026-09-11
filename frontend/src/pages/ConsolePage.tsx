@@ -6,6 +6,7 @@ import { useDemoContext } from '../context/DemoContext';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import AudioSessionControls from '../components/AudioSessionControls';
 import ProcessingPipeline from '../components/ProcessingPipeline';
+import { moderationApi } from '../services/api.service';
 import type { ModerationEvent } from '../types';
 import {
   formatTimestamp,
@@ -192,6 +193,8 @@ const ConsolePage: React.FC = () => {
   );
 
   const [manualText, setManualText] = useState('');
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const feedEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll transcript
@@ -207,10 +210,27 @@ const ConsolePage: React.FC = () => {
     if (!isDemoMode && activeSession) await endSession(activeSession.id);
   };
 
-  const handleAnalyzeText = () => {
-    if (!manualText.trim()) return;
-    // TODO: POST to backend /analyze endpoint
-    setManualText('');
+  const handleAnalyzeText = async () => {
+    const text = manualText.trim();
+    if (!text) return;
+
+    if (!activeSession) {
+      setAnalyzeError('Start a session before submitting text for analysis.');
+      return;
+    }
+
+    setIsAnalyzing(true);
+    setAnalyzeError(null);
+
+    const result = await moderationApi.analyzeText(activeSession.id, text);
+
+    setIsAnalyzing(false);
+
+    if (result.success) {
+      setManualText('');
+    } else {
+      setAnalyzeError(result.error.message);
+    }
   };
 
   // Determine if a session is "running" (real or demo)
@@ -299,17 +319,20 @@ const ConsolePage: React.FC = () => {
               rows={4}
               className="w-full resize-none rounded-lg border border-white/8 bg-white/4 px-3 py-2.5 text-sm text-white/80 placeholder:text-white/25 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30"
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAnalyzeText();
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void handleAnalyzeText();
               }}
             />
+            {analyzeError && (
+              <p className="mt-1.5 text-xs text-red-400">{analyzeError}</p>
+            )}
             <button
               id="analyze-text-button"
-              onClick={handleAnalyzeText}
-              disabled={!manualText.trim()}
+              onClick={() => void handleAnalyzeText()}
+              disabled={!manualText.trim() || isAnalyzing}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-white/10 py-2 text-xs font-medium text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:cursor-not-allowed disabled:opacity-30"
             >
-              <Send className="h-3.5 w-3.5" />
-              Analyze Text
+              <Send className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-pulse' : ''}`} />
+              {isAnalyzing ? 'Analyzing…' : 'Analyze Text'}
             </button>
           </div>
         </div>
