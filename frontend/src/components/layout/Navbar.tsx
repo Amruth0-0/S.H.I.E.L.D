@@ -2,7 +2,9 @@ import React from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import { Shield, Terminal, BarChart2, FolderOpen, Settings, Upload, FlaskConical, X, LayoutDashboard } from 'lucide-react';
 import OverlayToggle from '../OverlayToggle';
+import ConnectionStatusIndicator from '../ConnectionStatus';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
+import { useWebSocket } from '../../hooks/useWebSocket';
 import { useDemoContext } from '../../context/DemoContext';
 
 interface NavItem {
@@ -23,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
 const Navbar: React.FC = () => {
   const { isOnline, latencyMs, isChecking } = useHealthCheck();
   const { isDemoMode, stopDemo } = useDemoContext();
+  const { connectionStatus: wsStatus } = useWebSocket();
   const navigate = useNavigate();
 
   const handleExitDemo = () => {
@@ -92,6 +95,11 @@ const Navbar: React.FC = () => {
             <X className="h-3 w-3" />
             Exit Demo
           </button>
+        )}
+
+        {/* WebSocket connection status */}
+        {!isDemoMode && (
+          <ConnectionStatusIndicator status={wsStatus} />
         )}
 
         {/* Backend health dot */}

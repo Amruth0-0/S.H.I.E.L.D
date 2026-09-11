@@ -131,4 +131,24 @@ export const moderationApi = {
       return { success: false, error: { message: 'Unexpected error during upload.' } };
     }
   },
+
+  /**
+   * Submit plain text for moderation (manual test input on the Console page).
+   *
+   * Backend endpoint: POST /sessions/{sessionId}/analyze-text
+   * Body: { text: string }
+   *
+   * NOTE: This endpoint is planned for Issue #4 completion.  If the backend
+   * returns 404 the error is surfaced gracefully in the UI.
+   */
+  async analyzeText(
+    sessionId: string,
+    text: string,
+  ): Promise<ApiResponse<AudioUploadResult>> {
+    return request<AudioUploadResult>(`/sessions/${sessionId}/analyze-text`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    });
+  },
 };
+
