@@ -49,11 +49,11 @@ export function useAudioStream(): UseAudioStreamReturn {
       audioSource: nativeAudio.audioSource,
       error: nativeAudio.nativeError?.message ?? null,
       startStreaming: async (source: AudioSource = 'microphone') => {
-        // Ensure permission is granted before starting
-        if (nativeAudio.permissionState !== 'granted') {
-          await nativeAudio.requestPermission(source);
+        let perm = nativeAudio.permissionState;
+        if (perm !== 'granted') {
+          perm = await nativeAudio.requestPermission(source);
         }
-        if (nativeAudio.permissionState === 'granted') {
+        if (perm === 'granted') {
           await nativeAudio.startCapture(source);
         }
       },

@@ -35,7 +35,7 @@ import type {
  * Safe to call at any point — does not throw in browser contexts.
  */
 export function isTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI__' in window;
+  return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 }
 
 // ─── Tauri API lazy imports ───────────────────────────────────────────────────
