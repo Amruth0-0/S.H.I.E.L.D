@@ -54,26 +54,34 @@ Deliverables
 
 ---
 
-# Phase 2 — Core Intelligence
+# Phase 2 — Core Intelligence + Live Intercept
 
 Goals
 
-Improve moderation quality.
+Improve moderation quality and achieve genuine real-time prevention (not just detection).
 
 Features
 
-- Decision Engine
+- Rule-based Decision Engine (fusion score)
 - Confidence scoring
 - Emotion-aware moderation
 - Better toxicity detection
 - Session management
 - Real-time alerts
+- **Flagship: Client-side delay buffer for live audio intercept (Issue #7)**
 
 Deliverables
 
-- Rule-based decision engine
-- Unified moderation score
-- Improved inference pipeline
+- Rule-based decision engine with fusion scoring
+- Unified moderation score (SER + toxicity weighted combination)
+- Improved inference pipeline with per-stage latency instrumentation
+- Client-side playback delay buffer (Native Shell, Rust/cpal)
+- Audio intercept and substitution (silence / beep before playback)
+- Late-decision fallback handling and audit logging
+- Evaluation scripts: p50/p95/p99 latency, miss rate, false-mute rate, buffer trade-off table
+- Research paper evaluation data for live-intervention claim
+
+See `context/delay-buffer-intercept.md` for full design details.
 
 ---
 

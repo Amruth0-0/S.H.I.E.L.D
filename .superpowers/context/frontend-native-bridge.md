@@ -178,8 +178,35 @@ CSS targeting: `[data-overlay="true"]` on the root AppLayout `<div>`.
 
 ---
 
+# Live Intercept & Delay Buffer Settings
+
+The frontend provides operator controls for configuring client-side live interception in `src/pages/SettingsPage.tsx` and visualizes live intercept status in `src/pages/ConsolePage.tsx`:
+
+| Preference Key | Description | Default |
+|----------------|-------------|---------|
+| `shield_delay_seconds` | Playback delay window (seconds) | `2.0` |
+| `shield_intercept_mode` | Substitution mode (`silence` vs `beep`) | `silence` |
+| `shield_enable_intercept` | Toggle live prevention delay buffer | `true` |
+
+---
+
+# Testing Harness & Automation
+
+Frontend unit tests are run via **Vitest**:
+
+```bash
+npm run test
+```
+
+Test coverage includes:
+- `src/services/__tests__/nativeAudioBridge.test.ts` — verifies Tauri detection, permissions fallback, and error handling.
+- `src/hooks/__tests__/useNativeAudio.test.ts` — verifies custom hook state transitions, capture lifecycle, and pause/stop controls.
+
+---
+
 # Related Documents
 
 - `architecture.md` — overall system architecture including the Native Shell module
 - `context/repository.md` — repository structure
 - `context/tech-stack.md` — technology choices
+

@@ -360,7 +360,23 @@ the raw data for false-positive analysis during Phase 1 evaluation.
 
 ---
 
-# Future Improvements
+# Structured Latency Instrumentation (Phase 2)
+
+In addition to the `[AUDIT]` log, every decision now emits a `[LATENCY]` JSON
+log line via `pipeline/latency_logger.py`:
+
+```text
+[LATENCY] {"session_id": "...", "chunk_index": 42, "ser_latency_ms": 12.4,
+           "asr_latency_ms": 480.1, "toxicity_latency_ms": 95.3,
+           "total_latency_ms": 587.8, "action": "mute",
+           "pipeline_path": "full", "timestamp": 1700000000.0}
+```
+
+These records are parsed offline by `evaluation/latency_analysis.py` to compute
+p50/p95/p99 distributions and recommend a delay buffer length for the Native
+Shell intercept system.
+
+See `context/delay-buffer-intercept.md` for the full Phase 2 intercept design.
 
 Potential enhancements include:
 
