@@ -33,11 +33,16 @@ const BYTES_PER_CHUNK:  usize = FRAMES_PER_CHUNK * 2;              // 8 000 byte
 
 // ── Shared State ─────────────────────────────────────────────────────────────
 
+#[allow(dead_code)]
+pub struct SendStream(pub cpal::Stream);
+unsafe impl Send for SendStream {}
+unsafe impl Sync for SendStream {}
+
 /// Shared capture state injected via `app.manage()` in `main.rs`.
 /// Holds the active cpal Stream (if any) so `stop_audio_capture` can drop it.
 #[derive(Default)]
 pub struct CaptureState {
-    stream: Mutex<Option<Box<dyn StreamTrait + Send>>>,
+    stream: Mutex<Option<SendStream>>,
 }
 
 // ── Payload Types ─────────────────────────────────────────────────────────────
@@ -215,7 +220,7 @@ pub async fn start_audio_capture(
 
     // Store the stream so it stays alive (drop = stop).
     let mut guard = state.stream.lock().unwrap();
-    *guard = Some(Box::new(stream));
+    *guard = Some(SendStream(stream));
 
     log::info!("[capture] capture started for source={source}");
     Ok(())

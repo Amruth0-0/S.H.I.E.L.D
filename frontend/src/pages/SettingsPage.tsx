@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Save, CheckCircle, Server, Wifi, Brain, Mic,
   RefreshCw, FlaskConical, ChevronRight, AlertTriangle,
-  MonitorSpeaker, Settings2,
+  MonitorSpeaker, Settings2, Clock, ShieldAlert,
 } from 'lucide-react';
 import { useSystemStatus } from '../hooks/useSystemStatus';
 import { useDemoContext } from '../context/DemoContext';
@@ -315,6 +315,29 @@ const SettingsPage: React.FC = () => {
     localStorage.setItem('shield_auto_start', String(autoStart));
   };
 
+  // ── Delay Buffer & Live Intercept ───────────────────────────────────────────
+  const [delaySeconds, setDelaySeconds] = useState<number>(() => {
+    const val = localStorage.getItem('shield_delay_seconds');
+    return val ? parseFloat(val) : 2.0;
+  });
+  const [interceptMode, setInterceptMode] = useState<'silence' | 'beep'>(() => {
+    const val = localStorage.getItem('shield_intercept_mode');
+    return val === 'beep' ? 'beep' : 'silence';
+  });
+  const [enableInterceptBuffer, setEnableInterceptBuffer] = useState<boolean>(() => {
+    const val = localStorage.getItem('shield_enable_intercept');
+    return val === 'false' ? false : true;
+  });
+  const [delaySaved, setDelaySaved] = useState(false);
+
+  const saveDelayPrefs = () => {
+    localStorage.setItem('shield_delay_seconds', String(delaySeconds));
+    localStorage.setItem('shield_intercept_mode', interceptMode);
+    localStorage.setItem('shield_enable_intercept', String(enableInterceptBuffer));
+    setDelaySaved(true);
+    setTimeout(() => setDelaySaved(false), 2000);
+  };
+
   // ── Connection env ──────────────────────────────────────────────────────────
   const apiUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
   const wsUrl = import.meta.env.VITE_WS_URL ?? 'ws://localhost:8000/ws';
@@ -489,6 +512,103 @@ const SettingsPage: React.FC = () => {
           >
             <Save className="h-3.5 w-3.5" />
             Save Audio Preferences
+          </button>
+        </Section>
+
+        {/* ── Live Intercept & Delay Buffer ─────────────────────────────────── */}
+        <Section
+          icon={<Clock className="h-4 w-4" />}
+          title="Live Audio Intercept & Delay Buffer"
+          subtitle="Real-time prevention pipeline delay buffer configuration (Phase 2 Flagship)"
+        >
+          <div className="divide-y divide-white/4">
+            {/* Enable Intercept Buffer */}
+            <div className="flex items-center justify-between py-3">
+              <div className="flex items-start gap-3">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+                <div>
+                  <p className="text-sm font-medium text-white/70">Enable Intercept Buffer</p>
+                  <p className="text-xs text-white/30">
+                    Hold outgoing audio back in client-side ring buffer to replace flagged audio before playback
+                  </p>
+                </div>
+              </div>
+              <Toggle
+                id="toggle-enable-intercept"
+                enabled={enableInterceptBuffer}
+                onChange={setEnableInterceptBuffer}
+              />
+            </div>
+
+            {/* Delay Window Duration */}
+            <div className="flex items-center gap-6 py-4">
+              <div className="w-44 shrink-0">
+                <p className="text-sm font-bold text-indigo-300">Delay Window</p>
+                <p className="text-xs text-white/25">Pipeline latency buffer (seconds)</p>
+              </div>
+              <div className="relative flex-1">
+                <input
+                  type="range"
+                  min={0.5}
+                  max={5.0}
+                  step={0.25}
+                  value={delaySeconds}
+                  onChange={(e) => setDelaySeconds(parseFloat(e.target.value))}
+                  id="slider-delay-seconds"
+                  className="w-full cursor-pointer accent-indigo-500"
+                />
+              </div>
+              <div className="w-16 shrink-0 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-center font-mono text-sm font-bold text-indigo-300">
+                {delaySeconds.toFixed(2)}s
+              </div>
+            </div>
+
+            {/* Substitution Mode */}
+            <div className="flex items-center justify-between py-3">
+              <div>
+                <p className="text-sm font-medium text-white/70">Flagged Segment Action</p>
+                <p className="text-xs text-white/30">
+                  Choose how toxic speech segments are mutated before playback release
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  id="btn-intercept-silence"
+                  onClick={() => setInterceptMode('silence')}
+                  className={`rounded px-3 py-1 text-xs font-semibold transition ${
+                    interceptMode === 'silence'
+                      ? 'bg-indigo-600 text-white'
+                      : 'border border-white/10 bg-white/5 text-white/40 hover:text-white'
+                  }`}
+                >
+                  Silence
+                </button>
+                <button
+                  id="btn-intercept-beep"
+                  onClick={() => setInterceptMode('beep')}
+                  className={`rounded px-3 py-1 text-xs font-semibold transition ${
+                    interceptMode === 'beep'
+                      ? 'bg-amber-600 text-white'
+                      : 'border border-white/10 bg-white/5 text-white/40 hover:text-white'
+                  }`}
+                >
+                  1000Hz Beep
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            id="save-delay-prefs-button"
+            onClick={saveDelayPrefs}
+            className={`mt-4 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              delaySaved
+                ? 'bg-emerald-600 text-white'
+                : 'border border-white/10 bg-indigo-600/80 text-white hover:bg-indigo-600'
+            }`}
+          >
+            {delaySaved ? <CheckCircle className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+            {delaySaved ? 'Delay Preferences Saved!' : 'Save Delay Preferences'}
           </button>
         </Section>
 

@@ -10,7 +10,7 @@ tauri-build = { version = "2", features = [] }
 # ── Runtime ──────────────────────────────────────────────────────────────────
 [dependencies]
 # Tauri core — keep in sync with @tauri-apps/api 2.x on the frontend
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = [] }
 
 # Audio capture — cross-platform (WASAPI / Core Audio / ALSA / PulseAudio)
 cpal = "0.15"

@@ -13,6 +13,10 @@
 
 mod audio;
 mod permissions;
+mod config;
+mod delay_buffer;
+mod intercept;
+mod decision_sync;
 
 use tauri::Manager;
 

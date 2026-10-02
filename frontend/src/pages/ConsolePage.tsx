@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Shield, FlaskConical, Mic, MonitorSpeaker } from 'lucide-react';
+import { Send, Shield, FlaskConical, Mic, MonitorSpeaker, Clock } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
 import { useDemoContext } from '../context/DemoContext';
@@ -20,6 +20,11 @@ import {
 function RiskBanner({ event }: { event: ModerationEvent | null }) {
   const isHighRisk = event && (event.severity === 'flag' || event.severity === 'mute');
   const toxPct = event ? Math.round(event.toxicity.confidence * 100) : 0;
+
+  // Intercept buffer preferences
+  const delaySec = parseFloat(localStorage.getItem('shield_delay_seconds') ?? '2.0');
+  const interceptEnabled = localStorage.getItem('shield_enable_intercept') !== 'false';
+  const interceptMode = localStorage.getItem('shield_intercept_mode') === 'beep' ? 'BEEP' : 'SILENCE';
 
   return (
     <div
@@ -57,7 +62,25 @@ function RiskBanner({ event }: { event: ModerationEvent | null }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-8 text-right">
+      <div className="flex items-center gap-6 text-right">
+        {/* Live Intercept Status Badge */}
+        <div className="flex items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-950/40 px-3 py-1.5 text-left">
+          <Clock className="h-4 w-4 text-indigo-400" />
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold tracking-widest text-indigo-300 uppercase">
+                {interceptEnabled ? 'INTERCEPT ACTIVE' : 'PASSTHROUGH'}
+              </span>
+              {interceptEnabled && (
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 status-dot-live" />
+              )}
+            </div>
+            <p className="text-xs font-mono text-indigo-200">
+              {interceptEnabled ? `${delaySec.toFixed(1)}s Delay (${interceptMode})` : 'No Delay Buffer'}
+            </p>
+          </div>
+        </div>
+
         <div>
           <p className="text-xs font-medium tracking-widest text-white/30">TOXICITY</p>
           <p

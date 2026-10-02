@@ -20,7 +20,7 @@ interface UseNativeAudioReturn {
   permissionState: NativePermissionState;
   audioSource: AudioSource;
   nativeError: NativeAudioError | null;
-  requestPermission: (source: AudioSource) => Promise<void>;
+  requestPermission: (source: AudioSource) => Promise<NativePermissionState>;
   startCapture: (source: AudioSource) => Promise<void>;
   pauseCapture: () => void;
   stopCapture: () => Promise<void>;
@@ -57,7 +57,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
 
   // ─── Request Permission ─────────────────────────────────────────────────
 
-  const requestPermission = useCallback(async (source: AudioSource) => {
+  const requestPermission = useCallback(async (source: AudioSource): Promise<NativePermissionState> => {
     setStatus('requesting_permission');
     setNativeError(null);
 
@@ -83,6 +83,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
       });
       setStatus('error');
     }
+    return state;
   }, []);
 
   // ─── Start Capture ──────────────────────────────────────────────────────
