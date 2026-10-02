@@ -1,0 +1,170 @@
+#![allow(dead_code)]
+//! Decision synchroniser — matches backend moderation decisions to buffered audio.
+//!
+//! When the backend emits a moderation decision for a chunk that is still in the
+//! delay buffer, the interceptor substitutes that chunk before it is released.
+//! When the decision arrives after the chunk has already left the buffer (late
+//! decision), the event is logged distinctly and the fallback strategy applied.
+//!
+//! # Fallback Strategy (Late Decisions)
+//! When a decision arrives too late to intercept, S.H.I.E.L.D. drops to
+//! Phase 1 post-hoc mode for that segment: the decision is logged with
+//! outcome=`late` and no audio substitution is attempted. This is the
+//! documented fallback — it preserves audio quality for false-positives
+//! while still producing an audit record for every flagged segment.
+
+use std::collections::HashMap;
+use crate::intercept::SubstitutionKind;
+
+/// A moderation decision from the backend for a specific chunk.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct ModerationDecisionEvent {
+    /// Chunk index this decision applies to (matches DelayBuffer::write_cursor at capture time).
+    pub chunk_index: u64,
+    /// Moderation action: "allow" | "warn" | "mask" | "mute" | "flag_for_review"
+    pub action: String,
+    /// Unix timestamp (seconds) when the decision was produced by the backend.
+    pub decision_timestamp: f64,
+    /// Unix timestamp (seconds) when the chunk was captured.
+    pub capture_timestamp: f64,
+}
+
+/// The result of attempting to register a moderation decision.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterceptOutcome {
+    /// Decision arrived in time — chunk substituted before playback.
+    Intercepted,
+    /// Decision arrived in time — action was allow/warn, no substitution needed.
+    PassThrough,
+    /// Decision arrived after chunk left the buffer — Phase 1 post-hoc fallback.
+    Late,
+    /// Chunk index not found in pending map (already processed or unknown).
+    NotFound,
+}
+
+/// Coordinates intercept decisions for buffered audio.
+#[allow(dead_code)]
+pub struct DecisionSync {
+    /// Maps chunk_index → SubstitutionKind for pending decisions.
+    pending: HashMap<u64, SubstitutionKind>,
+    /// Count of on-time intercepts.
+    pub intercept_count: u64,
+    /// Count of pass-through (allow/warn) decisions.
+    pub pass_through_count: u64,
+    /// Count of late decisions (missed intercept window).
+    pub late_count: u64,
+    /// Count of chunks released without a decision (timed out waiting).
+    pub no_decision_count: u64,
+}
+
+impl Default for DecisionSync {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DecisionSync {
+    /// Creates a new, empty DecisionSync.
+    pub fn new() -> Self {
+        Self {
+            pending: HashMap::new(),
+            intercept_count: 0,
+            pass_through_count: 0,
+            late_count: 0,
+            no_decision_count: 0,
+        }
+    }
+
+    /// Registers a new decision event.
+    pub fn register_decision(&mut self, event: ModerationDecisionEvent, read_cursor: u64) -> InterceptOutcome {
+        if event.chunk_index < read_cursor {
+            let latency_ms = (event.decision_timestamp - event.capture_timestamp) * 1000.0;
+            log::warn!(
+                "[LATE_DECISION] chunk_index={} action={} latency_ms={:.1} capture_ts={:.3} decision_ts={:.3}",
+                event.chunk_index,
+                event.action,
+                latency_ms,
+                event.capture_timestamp,
+                event.decision_timestamp
+            );
+            self.late_count += 1;
+            return InterceptOutcome::Late;
+        }
+
+        match event.action.as_str() {
+            "mute" => {
+                self.pending.insert(event.chunk_index, SubstitutionKind::Silence);
+                InterceptOutcome::Intercepted
+            }
+            "mask" => {
+                self.pending.insert(event.chunk_index, SubstitutionKind::Beep);
+                InterceptOutcome::Intercepted
+            }
+            _ => {
+                self.pass_through_count += 1;
+                InterceptOutcome::PassThrough
+            }
+        }
+    }
+
+    /// Retrieves and removes the substitution for the given chunk index.
+    pub fn consume_pending(&mut self, chunk_index: u64) -> Option<SubstitutionKind> {
+        if let Some(kind) = self.pending.remove(&chunk_index) {
+            self.intercept_count += 1;
+            Some(kind)
+        } else {
+            self.no_decision_count += 1;
+            None
+        }
+    }
+
+    /// Returns the current statistics of the sync operation.
+    pub fn stats(&self) -> DecisionSyncStats {
+        DecisionSyncStats {
+            intercept_count: self.intercept_count,
+            pass_through_count: self.pass_through_count,
+            late_count: self.late_count,
+            no_decision_count: self.no_decision_count,
+            miss_rate: self.calculate_miss_rate(),
+            false_mute_rate: 0.0,
+        }
+    }
+
+    fn calculate_miss_rate(&self) -> f64 {
+        let total = self.intercept_count + self.late_count + self.no_decision_count;
+        if total == 0 {
+            0.0
+        } else {
+            self.late_count as f64 / total as f64
+        }
+    }
+}
+
+/// Statistics collected by the DecisionSync module.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct DecisionSyncStats {
+    pub intercept_count: u64,
+    pub pass_through_count: u64,
+    pub late_count: u64,
+    pub no_decision_count: u64,
+    /// Derived: late_count / (intercept_count + late_count + no_decision_count) — miss rate
+    pub miss_rate: f64,
+    /// Derived: pass_through_count for chunks that were substituted despite safe content
+    /// This field is informational (set to 0.0 — requires ground-truth labels to compute).
+    pub false_mute_rate: f64,
+}
+
+impl DecisionSyncStats {
+    /// Returns the computed miss rate.
+    pub fn miss_rate(&self) -> f64 {
+        let total = self.intercept_count + self.late_count + self.no_decision_count;
+        if total == 0 {
+            0.0
+        } else {
+            self.late_count as f64 / total as f64
+        }
+    }
+}
