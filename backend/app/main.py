@@ -6,13 +6,19 @@ from app.websocket import router as websocket_router
 from routes.health import router as health_router
 from routes.status import router as status_router
 from routes.moderation import router as moderation_router
+from auth.routes import router as auth_router
+from history.routes import router as history_router
 
 from contextlib import asynccontextmanager
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
-    logger.info(f"Audio Contract: {settings.SAMPLE_RATE}Hz {settings.CHANNELS}ch | Window: {settings.CHUNK_DURATION_MS}ms (Overlap: {settings.CHUNK_OVERLAP_MS}ms)")
+    logger.info(
+        f"Audio Contract: {settings.SAMPLE_RATE}Hz {settings.CHANNELS}ch | "
+        f"Window: {settings.CHUNK_DURATION_MS}ms (Overlap: {settings.CHUNK_OVERLAP_MS}ms)"
+    )
     logger.info(
         f"Pipeline Config: SER threshold={settings.PIPELINE_SER_TRIGGER_THRESHOLD} | "
         f"ASR window={settings.PIPELINE_ASR_WINDOW_SECONDS}s | "
@@ -20,8 +26,17 @@ async def lifespan(app: FastAPI):
         f"Fusion weights: emotion={settings.PIPELINE_EMOTION_WEIGHT}, "
         f"toxicity={settings.PIPELINE_TOXICITY_WEIGHT}"
     )
+
+    # Initialise the database (create tables on first run for SQLite desktop mode).
+    # In PostgreSQL / cloud mode, apply migrations with: alembic upgrade head
+    from db.session import init_db
+    await init_db()
+    logger.info(f"[DB] Persistence layer ready — {settings.async_database_url.split('?')[0]}")
+
     yield
+
     logger.info(f"Shutting down {settings.PROJECT_NAME}...")
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -41,9 +56,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include Routers
+# ── Routers ────────────────────────────────────────────────────────────────────
 app.include_router(health_router)
 app.include_router(status_router)
 app.include_router(websocket_router)
 app.include_router(moderation_router)
-
+app.include_router(auth_router)
+app.include_router(history_router)
