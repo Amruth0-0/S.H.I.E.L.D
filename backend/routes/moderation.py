@@ -1,27 +1,28 @@
 """
-moderation.py
-─────────────
+routes/moderation.py
+────────────────────
 REST API routes for the S.H.I.E.L.D. moderation pipeline.
 
 Endpoints
 ─────────
-POST /moderate/audio            Run the full moderation pipeline on an audio segment.
-GET  /moderation/{session_id}   Retrieve the last stored moderation result for a session.
+POST /moderation/audio            Run the full moderation pipeline on an audio segment.
+GET  /moderation/{session_id}     Retrieve the last stored moderation result for a session.
 
 Design
 ──────
 Routes follow the thin-controller pattern:
   - Validate input (Pydantic schemas)
   - Call the ModerationPipeline service
+  - Persist decision + audit log transactionally via db/crud.py
   - Return structured JSON responses
 
 No business logic lives inside routes.
 
-Storage
-───────
-Results are stored in an in-memory dict keyed by session_id.  This is
-sufficient for Phase 1 development.  A persistent store (Redis / DB) can be
-dropped in behind the same interface later.
+Storage (Phase 2)
+─────────────────
+Results are now persisted to the database using persist_moderation_event(),
+which atomically writes a Decision row and an AuditLogEntry in a single
+transaction. The in-memory result store from Phase 1 is removed.
 """
 
 from __future__ import annotations
@@ -30,18 +31,17 @@ import base64
 import time
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logger import logger
+from db.session import get_db
+from db import crud
 from pipeline.moderation_pipeline import ModerationPipeline, default_pipeline
 from pipeline.decision_engine import ModerationDecision
 
 router = APIRouter(prefix="/moderation", tags=["Moderation"])
-
-# ── In-memory result store ─────────────────────────────────────────────────────
-# Maps session_id → most recent ModerationDecision for that session.
-_result_store: dict[str, ModerationDecision] = {}
 
 
 # ── Request / Response schemas ─────────────────────────────────────────────────
@@ -166,8 +166,8 @@ def _decision_to_response_data(decision: ModerationDecision) -> ModerationResult
     summary="Moderate an audio segment",
     description=(
         "Accepts a base64-encoded PCM audio segment, runs it through the "
-        "SER → ASR → Toxicity → Decision pipeline, and returns a structured "
-        "moderation decision."
+        "SER → ASR → Toxicity → Decision pipeline, persists the decision and "
+        "audit log entry to the database, and returns a structured moderation decision."
     ),
     responses={
         200: {"description": "Moderation decision returned successfully."},
@@ -178,6 +178,7 @@ def _decision_to_response_data(decision: ModerationDecision) -> ModerationResult
 )
 async def moderate_audio(
     request: AudioModerationRequest,
+    db: AsyncSession = Depends(get_db),
 ) -> ModerationResponse:
     """Run the full moderation pipeline on a PCM audio segment."""
     pipeline = default_pipeline
@@ -217,8 +218,18 @@ async def moderate_audio(
             detail="Internal pipeline error. Please try again.",
         )
 
-    # Persist latest result for retrieval
-    _result_store[request.session_id] = decision
+    # Persist decision + audit entry transactionally
+    try:
+        # Ensure session record exists (create if not registered via WebSocket)
+        session_record = await crud.get_session_record(db, request.session_id)
+        if session_record is None:
+            await crud.create_session_record(db, session_id=request.session_id)
+
+        await crud.persist_moderation_event(db, decision)
+    except Exception as exc:
+        logger.error(f"[POST /moderation/audio] DB persistence error: {exc}")
+        # Non-fatal: return the result even if persistence fails
+        # so the real-time pipeline is not blocked by DB issues.
 
     return ModerationResponse(data=_decision_to_response_data(decision))
 
@@ -227,18 +238,42 @@ async def moderate_audio(
     "/{session_id}",
     response_model=ModerationResponse,
     summary="Get last moderation result for a session",
-    description="Retrieves the most recently stored moderation decision for the given session ID.",
+    description="Retrieves the most recently stored moderation decision for the given session ID from the database.",
     responses={
         200: {"description": "Last moderation result returned."},
         404: {"description": "No moderation result found for this session."},
     },
 )
-async def get_moderation_result(session_id: str) -> ModerationResponse:
-    """Return the last stored moderation decision for a session."""
-    decision = _result_store.get(session_id)
-    if decision is None:
+async def get_moderation_result(
+    session_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> ModerationResponse:
+    """Return the last stored moderation decision for a session from DB."""
+    decision_row = await crud.get_last_decision_for_session(db, session_id)
+    if decision_row is None:
         raise HTTPException(
             status_code=404,
             detail=f"No moderation result found for session '{session_id}'.",
         )
+
+    # Reconstruct a ModerationDecision-like object from the DB row
+    decision = ModerationDecision(
+        action=decision_row.action,
+        reason=decision_row.reason,
+        fusion_score=decision_row.fusion_score,
+        emotion=decision_row.emotion,
+        emotion_confidence=decision_row.emotion_confidence,
+        ser_triggered=decision_row.ser_triggered,
+        transcript=decision_row.transcript,
+        asr_success=decision_row.asr_success,
+        asr_fallback=decision_row.asr_fallback,
+        toxicity_label=decision_row.toxicity_label,
+        toxicity_confidence=decision_row.toxicity_confidence,
+        session_id=decision_row.session_id,
+        timestamp=decision_row.timestamp,
+        ser_latency_ms=decision_row.ser_latency_ms,
+        asr_latency_ms=decision_row.asr_latency_ms,
+        toxicity_latency_ms=decision_row.toxicity_latency_ms,
+        total_latency_ms=decision_row.total_latency_ms,
+    )
     return ModerationResponse(data=_decision_to_response_data(decision))

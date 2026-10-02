@@ -1,3 +1,20 @@
+"""
+app/websocket.py
+────────────────
+WebSocket endpoint for real-time PCM audio streaming.
+
+Changes from Phase 1
+────────────────────
+- Token validation now accepts both:
+    a) Legacy static secret (AUTH_SECRET_TOKEN) — backwards-compatible.
+    b) JWT access token (preferred for Phase 2 auth) — via verify_websocket_token().
+  If either matches, the connection is accepted.
+- Session creation is persisted to the database via db/crud.create_session_record().
+- Session close/stats are persisted to the database on disconnect.
+- user_id is extracted from JWT claims if available and linked to the session row.
+- DB calls are wrapped in background coroutines so they never block the audio stream.
+"""
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 from typing import Optional
 from app.config import settings
@@ -6,6 +23,7 @@ from app.session_manager import session_manager
 from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
 from app.vad import vad_detector
+from auth.jwt_handler import verify_websocket_token
 
 try:
     from shield_models.inference.toxicity_inference import ToxicityInference
@@ -15,6 +33,87 @@ except Exception as _e:
     toxicity_model = None
 
 router = APIRouter()
+
+
+def _validate_ws_token(token: Optional[str]) -> tuple[bool, Optional[dict]]:
+    """
+    Validate a WebSocket token.
+
+    Accepts either:
+    1. A valid JWT access token (Phase 2 preferred path).
+    2. The legacy static AUTH_SECRET_TOKEN (Phase 1 backwards-compat path).
+
+    Returns (is_valid, jwt_claims_or_None).
+    """
+    # Try JWT first
+    claims = verify_websocket_token(token)
+    if claims is not None:
+        return True, claims
+
+    # Fall back to static secret
+    if session_manager.validate_token(token):
+        return True, None
+
+    return False, None
+
+
+async def _persist_session_open(session_id: str, user_id: Optional[int]) -> None:
+    """Persist session creation to DB — called as fire-and-forget background task."""
+    try:
+        from db.session import AsyncSessionLocal
+        from db import crud as db_crud
+        async with AsyncSessionLocal() as db:
+            existing = await db_crud.get_session_record(db, session_id)
+            if existing is None:
+                await db_crud.create_session_record(db, session_id=session_id, user_id=user_id)
+                await db_crud.create_audit_entry(
+                    db,
+                    event_type="session_created",
+                    session_id=session_id,
+                    payload={"session_id": session_id, "user_id": user_id},
+                )
+            await db.commit()
+    except Exception as exc:
+        logger.error(f"[WS] Failed to persist session record for '{session_id}': {exc}")
+
+
+async def _persist_session_close(
+    session_id: str,
+    bytes_received: int,
+    chunks_produced: int,
+    speech_chunks: int,
+    dropped_chunks: int,
+) -> None:
+    """Persist session final stats and audit log — called as fire-and-forget background task."""
+    try:
+        from db.session import AsyncSessionLocal
+        from db import crud as db_crud
+        async with AsyncSessionLocal() as db:
+            await db_crud.update_session_stats(
+                db,
+                session_id=session_id,
+                bytes_received=bytes_received,
+                chunks_produced=chunks_produced,
+                speech_chunks=speech_chunks,
+                dropped_chunks=dropped_chunks,
+                is_active=False,
+            )
+            await db_crud.close_session_record(db, session_id)
+            await db_crud.create_audit_entry(
+                db,
+                event_type="session_ended",
+                session_id=session_id,
+                payload={
+                    "session_id": session_id,
+                    "bytes_received": bytes_received,
+                    "chunks_produced": chunks_produced,
+                    "speech_chunks": speech_chunks,
+                    "dropped_chunks": dropped_chunks,
+                },
+            )
+            await db.commit()
+    except Exception as exc:
+        logger.error(f"[WS] Failed to persist session end stats for '{session_id}': {exc}")
 
 
 @router.websocket("/ws/audio/{session_id}")
@@ -27,19 +126,33 @@ async def websocket_audio_endpoint(
     WebSocket endpoint for real-time PCM audio streaming.
     Accepts raw 16kHz 16-bit mono PCM binary frames directly from client/native shell.
     """
-    # 1. Validate Authentication Token
-    if not session_manager.validate_token(token):
+    import asyncio
+
+    # 1. Validate Authentication Token (JWT or legacy static secret)
+    is_valid, jwt_claims = _validate_ws_token(token)
+    if not is_valid:
         logger.warning(f"Rejecting unauthorized WebSocket connection for session_id: {session_id}")
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized: Invalid token")
         return
 
     await websocket.accept()
 
-    # 2. Register Session
+    # 2. Register Session in memory
     session = session_manager.create_session(session_id, token)
     if not session:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session creation failed")
         return
+
+    # 3. Extract user_id from JWT claims if available
+    user_id: Optional[int] = None
+    if jwt_claims and "sub" in jwt_claims:
+        try:
+            user_id = int(jwt_claims["sub"])
+        except (ValueError, TypeError):
+            pass
+
+    # 4. Persist session record to database (fire-and-forget)
+    asyncio.create_task(_persist_session_open(session_id, user_id))
 
     buffer = RollingAudioBuffer(session_id=session_id)
     chunker = AudioChunker(session_id=session_id)
@@ -57,7 +170,7 @@ async def websocket_audio_endpoint(
         })
 
         while True:
-            # 3. Receive binary PCM audio payload
+            # 5. Receive binary PCM audio payload
             data = await websocket.receive_bytes()
             if not data:
                 continue
@@ -65,23 +178,23 @@ async def websocket_audio_endpoint(
             # Update session metrics
             session.bytes_received += len(data)
 
-            # 4. Append to Rolling Buffer
+            # 6. Append to Rolling Buffer
             buffer.append(data)
 
-            # 5. Extract fixed 500ms / 250ms overlap chunks
+            # 7. Extract fixed 500ms / 250ms overlap chunks
             new_chunks = chunker.process_buffer(buffer)
 
             for chunk in new_chunks:
                 session.chunks_produced += 1
 
-                # 6. Apply Voice Activity Detection (VAD)
+                # 8. Apply Voice Activity Detection (VAD)
                 is_speech, speech_ratio = vad_detector.is_speech_chunk(chunk["pcm_data"])
 
                 if is_speech:
                     session.speech_chunks += 1
                     tox_result = None
                     if toxicity_model is not None:
-                        # Example placeholder text scoring when audio snippet is ready for toxicity analysis
+                        # Placeholder text scoring when audio snippet ready for toxicity analysis
                         tox_result = toxicity_model.predict("Sample speech snippet")
 
                     # Send confirmation & metadata for non-silent chunk ready for ML inference
@@ -121,4 +234,12 @@ async def websocket_audio_endpoint(
         logger.error(f"Error in WebSocket streaming loop [session_id='{session_id}']: {e}")
     finally:
         buffer.clear()
+        # Persist final session statistics (fire-and-forget — does not block cleanup)
+        asyncio.create_task(_persist_session_close(
+            session_id=session_id,
+            bytes_received=session.bytes_received,
+            chunks_produced=session.chunks_produced,
+            speech_chunks=session.speech_chunks,
+            dropped_chunks=session.dropped_chunks,
+        ))
         session_manager.remove_session(session_id)

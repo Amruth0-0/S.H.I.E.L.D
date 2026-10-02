@@ -370,6 +370,90 @@ pipeline = ModerationPipeline(
 
 ---
 
+### Persistence Module (Phase 2)
+
+The `backend/db/` package implements the relational persistence layer added in Phase 2.
+
+Directory layout:
+
+```text
+backend/db/
+    __init__.py
+    models.py       — SQLAlchemy 2.x ORM models (User, Session, AudioSegment, Decision, AuditLogEntry)
+    session.py      — Async engine, AsyncSessionLocal factory, get_db() FastAPI dependency, init_db()
+    crud.py         — All async CRUD operations and persist_moderation_event() transactional helper
+```
+
+Key design properties:
+
+- Uses SQLAlchemy 2.x `AsyncSession` so DB writes never block the real-time WebSocket audio pipeline.
+- Default driver: `aiosqlite` (SQLite, zero-config desktop mode).
+- Cloud driver: `asyncpg` (PostgreSQL, set `DATABASE_URL` env var).
+- Cascade deletes: deleting a Session row removes all its decisions, audit entries, and audio segments atomically.
+- PRAGMA `foreign_keys=ON` is set per-connection for SQLite to enforce cascade behaviour.
+- Raw PCM audio is NOT stored — only derived scores, transcripts, and decision metadata.
+
+Migration workflow (PostgreSQL / cloud):
+
+```bash
+alembic upgrade head
+```
+
+SQLite desktop mode auto-creates tables via `init_db()` on application startup.
+
+---
+
+### Authentication Module (Phase 2)
+
+The `backend/auth/` package implements JWT-based user authentication.
+
+Directory layout:
+
+```text
+backend/auth/
+    __init__.py
+    password.py     — bcrypt hash_password() / verify_password()
+    jwt_handler.py  — create_access_token(), create_refresh_token(), decode_token(), FastAPI dependencies
+    routes.py       — POST /auth/register, POST /auth/login, POST /auth/refresh
+```
+
+Token strategy:
+
+- Access token: 60-minute lifetime, used to authenticate all API calls.
+- Refresh token: 7-day lifetime, used to obtain a new access token.
+- Both signed with HS256 using `JWT_SECRET_KEY` from application settings.
+- WebSocket connections accept the access token as `?token=` query parameter, extending the Phase 1 static-secret pattern.
+- Legacy `AUTH_SECRET_TOKEN` static secret remains supported for backwards compatibility.
+
+See `backend/docs/retention_and_auth_policy.md` for the full auth scope decision and data retention policy.
+
+---
+
+### History Query Module (Phase 2)
+
+The `backend/history/` package exposes the retrieval API consumed by the analytics dashboard.
+
+Directory layout:
+
+```text
+backend/history/
+    __init__.py
+    routes.py       — GET/DELETE /history/sessions and /history/sessions/{id}/decisions
+```
+
+Endpoints:
+
+```http
+GET    /history/sessions                         — Paginated session list
+GET    /history/sessions/{session_id}            — Session metadata
+GET    /history/sessions/{session_id}/decisions  — Paginated decisions
+DELETE /history/sessions/{session_id}            — Purge session (cascade)
+```
+
+All endpoints require a valid JWT Bearer token. Pagination uses `limit` / `offset` query parameters.
+
+---
+
 # Machine Learning Architecture
 
 ```text
