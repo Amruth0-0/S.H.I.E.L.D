@@ -19,8 +19,27 @@ class Settings(BaseSettings):
     PORT: int = 8000
     CORS_ORIGINS: List[str] = ["*"]
 
-    # Authentication
+    # Authentication & JWT
     AUTH_SECRET_TOKEN: str = os.getenv("AUTH_SECRET_TOKEN", "shield_secret")
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "shield_jwt_secret_key_change_in_production")
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # Database Persistence
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./shield.db")
+
+    @property
+    def async_database_url(self) -> str:
+        url = self.DATABASE_URL
+        if url.startswith("sqlite://") and not url.startswith("sqlite+aiosqlite://"):
+            return url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        if url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
+            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        if url.startswith("postgres://") and not url.startswith("postgresql+asyncpg://"):
+            return url.replace("postgres://", "postgresql+asyncpg://", 1)
+        return url
+
 
     # Audio Contract Specifications
     SAMPLE_RATE: int = 16000  # 16 kHz
