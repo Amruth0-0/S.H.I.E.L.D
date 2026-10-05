@@ -1,12 +1,16 @@
 import React from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
+import ProtectedRoute from './components/Auth/ProtectedRoute';
+import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import ConsolePage from './pages/ConsolePage';
 import DashboardPage from './pages/DashboardPage';
 import UploadPage from './pages/UploadPage';
 import SessionsPage from './pages/SessionsPage';
 import SessionDetailPage from './pages/SessionDetailPage';
+import HistoryPage from './pages/HistoryPage';
+import HistoryDetailPage from './pages/HistoryDetailPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import SettingsPage from './pages/SettingsPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -14,29 +18,42 @@ import NotFoundPage from './pages/NotFoundPage';
 const AppRoutes: React.FC = () => {
   return (
     <Routes>
-      <Route element={<AppLayout />}>
-        {/* Home / Landing */}
-        <Route index element={<HomePage />} />
+      {/* ── Public routes ─────────────────────────────────────────────── */}
+      <Route path="/login" element={<LoginPage />} />
 
-        {/* Live Console (compact two-column moderation view) */}
-        <Route path="console" element={<ConsolePage />} />
+      {/* ── Protected routes (require authentication) ─────────────────── */}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          {/* Home / Landing */}
+          <Route index element={<HomePage />} />
 
-        {/* Live Dashboard (feature-rich charts + tabs) */}
-        <Route path="dashboard" element={<DashboardPage />} />
+          {/* Live Console (compact two-column moderation view) */}
+          <Route path="console" element={<ConsolePage />} />
 
-        {/* Audio file upload */}
-        <Route path="upload" element={<UploadPage />} />
+          {/* Live Dashboard (feature-rich charts + tabs) */}
+          <Route path="dashboard" element={<DashboardPage />} />
 
-        {/* Sessions */}
-        <Route path="sessions" element={<SessionsPage />} />
-        <Route path="sessions/:id" element={<SessionDetailPage />} />
+          {/* Audio file upload */}
+          <Route path="upload" element={<UploadPage />} />
 
-        {/* Analytics */}
-        <Route path="analytics" element={<AnalyticsPage />} />
+          {/* Legacy sessions routes (kept for backward compat) */}
+          <Route path="sessions" element={<SessionsPage />} />
+          <Route path="sessions/:id" element={<SessionDetailPage />} />
 
-        {/* Settings */}
-        <Route path="settings" element={<SettingsPage />} />
+          {/* History browser (new — backed by /history API with auth) */}
+          <Route path="history" element={<HistoryPage />} />
+          <Route path="history/:id" element={<HistoryDetailPage />} />
+
+          {/* Analytics */}
+          <Route path="analytics" element={<AnalyticsPage />} />
+
+          {/* Settings */}
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
       </Route>
+
+      {/* Redirect /register → /login (combined page handles both modes) */}
+      <Route path="/register" element={<Navigate to="/login" replace />} />
 
       {/* 404 */}
       <Route path="*" element={<NotFoundPage />} />
@@ -45,3 +62,4 @@ const AppRoutes: React.FC = () => {
 };
 
 export default AppRoutes;
+

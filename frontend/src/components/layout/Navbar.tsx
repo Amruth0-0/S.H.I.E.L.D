@@ -1,11 +1,15 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
-import { Shield, Terminal, BarChart2, FolderOpen, Settings, Upload, FlaskConical, X, LayoutDashboard } from 'lucide-react';
+import {
+  Shield, Terminal, BarChart2, History, Settings, Upload,
+  FlaskConical, X, LayoutDashboard, LogOut, User, ChevronDown,
+} from 'lucide-react';
 import OverlayToggle from '../OverlayToggle';
 import ConnectionStatusIndicator from '../ConnectionStatus';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { useDemoContext } from '../../context/DemoContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface NavItem {
   to: string;
@@ -14,18 +18,84 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/console',   label: 'Live Console', icon: <Terminal         className="h-3.5 w-3.5" /> },
-  { to: '/dashboard', label: 'Dashboard',    icon: <LayoutDashboard  className="h-3.5 w-3.5" /> },
-  { to: '/upload',    label: 'Upload',       icon: <Upload           className="h-3.5 w-3.5" /> },
-  { to: '/analytics', label: 'Analytics',   icon: <BarChart2        className="h-3.5 w-3.5" /> },
-  { to: '/sessions',  label: 'Sessions',    icon: <FolderOpen       className="h-3.5 w-3.5" /> },
-  { to: '/settings',  label: 'Settings',    icon: <Settings         className="h-3.5 w-3.5" /> },
+  { to: '/console',   label: 'Live Console', icon: <Terminal        className="h-3.5 w-3.5" /> },
+  { to: '/dashboard', label: 'Dashboard',    icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
+  { to: '/upload',    label: 'Upload',       icon: <Upload          className="h-3.5 w-3.5" /> },
+  { to: '/history',   label: 'History',      icon: <History         className="h-3.5 w-3.5" /> },
+  { to: '/analytics', label: 'Analytics',    icon: <BarChart2       className="h-3.5 w-3.5" /> },
+  { to: '/settings',  label: 'Settings',     icon: <Settings        className="h-3.5 w-3.5" /> },
 ];
+
+// ── User menu ─────────────────────────────────────────────────────────────────
+
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  const handleLogout = () => {
+    setOpen(false);
+    logout();
+    navigate('/login');
+  };
+
+  if (!user) return null;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        id="user-menu-button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="User menu"
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/4 px-2.5 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/80"
+      >
+        <User className="h-3 w-3" />
+        <span className="max-w-[80px] truncate font-medium">{user.username}</span>
+        <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          id="user-menu-dropdown"
+          className="absolute right-0 top-full z-50 mt-1 min-w-[160px] rounded-lg border border-white/10 bg-[#0d0d0d] py-1 shadow-2xl"
+          role="menu"
+        >
+          <div className="border-b border-white/6 px-3 py-2">
+            <p className="text-xs font-semibold text-white">{user.username}</p>
+            <p className="text-[10px] font-medium uppercase tracking-wider text-white/30">{user.role}</p>
+          </div>
+          <button
+            id="logout-button"
+            role="menuitem"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-2 px-3 py-2 text-xs text-white/50 transition hover:bg-white/5 hover:text-red-400"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Navbar ────────────────────────────────────────────────────────────────────
 
 const Navbar: React.FC = () => {
   const { isOnline, latencyMs, isChecking } = useHealthCheck();
   const { isDemoMode, stopDemo } = useDemoContext();
   const { connectionStatus: wsStatus } = useWebSocket();
+  const { status: authStatus } = useAuth();
   const navigate = useNavigate();
 
   const handleExitDemo = () => {
@@ -35,7 +105,7 @@ const Navbar: React.FC = () => {
 
   return (
     <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-black px-5">
-      {/* Brand — clicking logo returns to home/landing */}
+      {/* Brand */}
       <Link
         to="/"
         className="flex items-center gap-2 text-white no-underline"
@@ -49,7 +119,6 @@ const Navbar: React.FC = () => {
         <span className="text-xs text-white/15">·</span>
         <span className="text-xs font-medium tracking-widest text-white/35">SECOPS</span>
 
-        {/* Demo mode badge */}
         {isDemoMode && (
           <span className="ml-1 flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold tracking-widest text-indigo-400">
             <FlaskConical className="h-2.5 w-2.5" />
@@ -81,9 +150,8 @@ const Navbar: React.FC = () => {
         </ul>
       </nav>
 
-      {/* Right side — health indicator + demo exit + overlay toggle */}
+      {/* Right side */}
       <div className="flex items-center gap-2">
-        {/* Exit Demo button — only visible during demo mode */}
         {isDemoMode && (
           <button
             id="exit-demo-button"
@@ -97,12 +165,9 @@ const Navbar: React.FC = () => {
           </button>
         )}
 
-        {/* WebSocket connection status */}
-        {!isDemoMode && (
-          <ConnectionStatusIndicator status={wsStatus} />
-        )}
+        {!isDemoMode && <ConnectionStatusIndicator status={wsStatus} />}
 
-        {/* Backend health dot */}
+        {/* Backend health */}
         <div
           title={
             isDemoMode
@@ -129,19 +194,17 @@ const Navbar: React.FC = () => {
             aria-hidden="true"
           />
           {latencyMs != null && isOnline && !isDemoMode && (
-            <span className="hidden text-xs tabular-nums text-white/20 lg:block">
-              {latencyMs}ms
-            </span>
+            <span className="hidden text-xs tabular-nums text-white/20 lg:block">{latencyMs}ms</span>
           )}
           {isDemoMode && (
-            <span className="hidden text-xs tabular-nums text-indigo-400/50 lg:block">
-              demo
-            </span>
+            <span className="hidden text-xs tabular-nums text-indigo-400/50 lg:block">demo</span>
           )}
         </div>
 
-        {/* Overlay mode toggle — only visible in Tauri */}
         <OverlayToggle />
+
+        {/* User menu — only when authenticated */}
+        {authStatus === 'authenticated' && <UserMenu />}
       </div>
     </header>
   );
