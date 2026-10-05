@@ -24,8 +24,14 @@ export function useSessions() {
     setIsLoading(false);
 
     if (result.success) {
-      setSessions(result.data);
-      const active = result.data.find((s) => s.status === 'active') ?? null;
+      const rawData = result.data as any;
+      const sessionsList: Session[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.sessions)
+          ? rawData.sessions
+          : [];
+      setSessions(sessionsList);
+      const active = sessionsList.find((s) => s.status === 'active' || (s as any).is_active) ?? null;
       setActiveSession(active);
     } else {
       setError(result.error.message);

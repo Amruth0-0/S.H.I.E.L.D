@@ -35,6 +35,29 @@ except Exception as _e:
 router = APIRouter()
 
 
+@router.websocket("/ws")
+async def generic_websocket_endpoint(websocket: WebSocket):
+    """
+    Generic WebSocket endpoint for health / control signals on app mount.
+    Once a session is created, the client reconnects to /ws/audio/{session_id}.
+    """
+    await websocket.accept()
+    logger.info("[WS] Client connected to generic /ws endpoint")
+    try:
+        await websocket.send_json({
+            "type": "connection_established",
+            "message": "S.H.I.E.L.D. WebSocket Service Ready"
+        })
+        while True:
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        logger.info("[WS] Client disconnected from generic /ws endpoint")
+    except Exception as e:
+        logger.debug(f"[WS] Generic endpoint exception: {e}")
+
+
 def _validate_ws_token(token: Optional[str]) -> tuple[bool, Optional[dict]]:
     """
     Validate a WebSocket token.
