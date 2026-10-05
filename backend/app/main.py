@@ -8,6 +8,7 @@ from routes.status import router as status_router
 from routes.moderation import router as moderation_router
 from auth.routes import router as auth_router
 from history.routes import router as history_router
+from analytics.routes import router as analytics_router
 
 from contextlib import asynccontextmanager
 
@@ -63,3 +64,4 @@ app.include_router(websocket_router)
 app.include_router(moderation_router)
 app.include_router(auth_router)
 app.include_router(history_router)
+app.include_router(analytics_router)

@@ -454,6 +454,75 @@ All endpoints require a valid JWT Bearer token. Pagination uses `limit` / `offse
 
 ---
 
+### Analytics API Module (Phase 2)
+
+The `backend/analytics/` package exposes the aggregation and evaluation pipeline via REST endpoints consumed by the dashboard and the research reporting workflow.
+
+Directory layout:
+
+```text
+backend/analytics/
+    __init__.py
+    routes.py       — GET /analytics/trends/* and /analytics/fp-fn/* and /analytics/bias/*
+```
+
+Endpoints:
+
+```http
+GET    /analytics/trends/daily           — Daily decision counts by action type
+GET    /analytics/trends/weekly          — Weekly decision counts by action type
+GET    /analytics/trends/totals          — Aggregate action distribution
+GET    /analytics/sessions/summary       — Per-session average scores and action distribution
+GET    /analytics/fp-fn/rates            — FP/FN rates from reviewed decisions
+POST   /analytics/fp-fn/reviews          — Submit a human review for a decision
+GET    /analytics/bias/report            — Dialect-based disparity evaluation
+GET    /analytics/bias/annotated         — Decisions annotated with dialect proxy scores
+```
+
+Analytics routes delegate heavy computation to the `shield_analytics` package via
+`asyncio.run_in_executor` so the FastAPI event loop is never blocked.
+
+All endpoints require a valid JWT Bearer token (consistent with history routes).
+
+---
+
+### Analytics Package (Phase 2)
+
+The `shield_analytics/` package (at the repository root) implements the analytics
+and reporting pipeline independently of the FastAPI runtime.
+
+Directory layout:
+
+```text
+shield_analytics/
+    aggregation/
+        trend_aggregator.py     — Daily/weekly action counts with in-process cache
+        session_summary.py      — Per-session average scores and action distribution
+    evaluation/
+        fp_fn_tracker.py        — Human-review workflow; FP/FN rate + Wilson CIs
+        bias_evaluation.py      — Dialect proxy + AAVE/SAE disparity metrics
+    reporting/
+        report_generator.py     — Composes all sub-modules into AnalyticsReport
+        export.py               — CSV, PNG/SVG figure, and Markdown report export
+    notebooks/
+        bias_analysis_runner.py — CLI/notebook runner for standalone bias analysis
+```
+
+Key design properties:
+
+- Uses synchronous SQLAlchemy (`create_engine`) for pandas `read_sql` compatibility
+  and notebook use — no async dependency.
+- The `decision_reviews` table is created lazily by `FPFNTracker` on first use;
+  no migration is required.
+- Dialect proxy is text-only (no external model); it measures dialect features,
+  not speaker demographics.
+- All bias metrics are explicitly labelled as "dialect-based" throughout the code,
+  API responses, and Markdown report output.
+- Inconclusive results (insufficient partition size, no reviews) are reported
+  honestly rather than suppressed.
+
+---
+
 # Machine Learning Architecture
 
 ```text
