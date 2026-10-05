@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
 import { DemoProvider } from './context/DemoContext';
 import { SessionProvider } from './context/SessionContext';
 import { ModerationProvider } from './context/ModerationContext';
@@ -8,13 +9,16 @@ import AppRoutes from './routes';
 const App: React.FC = () => {
   return (
     <BrowserRouter>
-      <DemoProvider>
-        <SessionProvider>
-          <ModerationProvider>
-            <AppRoutes />
-          </ModerationProvider>
-        </SessionProvider>
-      </DemoProvider>
+      {/* AuthProvider must wrap everything so Navbar and ProtectedRoute can access auth state */}
+      <AuthProvider>
+        <DemoProvider>
+          <SessionProvider>
+            <ModerationProvider>
+              <AppRoutes />
+            </ModerationProvider>
+          </SessionProvider>
+        </DemoProvider>
+      </AuthProvider>
     </BrowserRouter>
   );
 };
