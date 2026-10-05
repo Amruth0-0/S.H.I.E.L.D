@@ -33,10 +33,26 @@ class WebSocketService {
   // ─── Connection ──────────────────────────────────────────────────────────
 
   connect(options: WebSocketServiceOptions): void {
+    // Already connected / connecting to the same URL — no-op
+    if (
+      this.socket &&
+      this.url === options.url &&
+      (this.socket.readyState === WebSocket.CONNECTING || this.socket.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
+    // A retry backoff is in-flight for the same URL — do not interrupt it or reset retries
+    if (this.retryTimer !== null && this.url === options.url) {
+      return;
+    }
+    const isNewUrl = this.url !== options.url;
     this.url = options.url;
     this.maxRetries = options.maxRetries ?? DEFAULT_OPTIONS.maxRetries;
     this.retryDelayMs = options.retryDelayMs ?? DEFAULT_OPTIONS.retryDelayMs;
-    this.retries = 0;
+    // Only reset the retry counter when switching to a different URL
+    if (isNewUrl) {
+      this.retries = 0;
+    }
     this._openSocket();
   }
 
@@ -44,8 +60,13 @@ class WebSocketService {
     this._clearRetryTimer();
     this.retries = this.maxRetries; // prevent auto-reconnect
     if (this.socket) {
-      this.socket.close(1000, 'Client disconnected');
+      const prevSocket = this.socket;
       this.socket = null;
+      prevSocket.onopen = null;
+      prevSocket.onmessage = null;
+      prevSocket.onclose = null;
+      prevSocket.onerror = null;
+      prevSocket.close(1000, 'Client disconnected');
     }
     this._setStatus('disconnected');
   }
@@ -57,13 +78,22 @@ class WebSocketService {
    * creates a session, e.g. `ws://localhost:8000/ws/audio/{sessionId}?token=...`
    */
   reconnect(url: string): void {
+    if (
+      this.url === url &&
+      this.socket &&
+      (this.socket.readyState === WebSocket.CONNECTING || this.socket.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
     this._clearRetryTimer();
     if (this.socket) {
-      // Close cleanly without triggering auto-reconnect logic
-      const prevMaxRetries = this.maxRetries;
-      this.retries = prevMaxRetries;
-      this.socket.close(1000, 'Reconnecting to new endpoint');
+      const prevSocket = this.socket;
       this.socket = null;
+      prevSocket.onopen = null;
+      prevSocket.onmessage = null;
+      prevSocket.onclose = null;
+      prevSocket.onerror = null;
+      prevSocket.close(1000, 'Reconnecting to new endpoint');
     }
     this.url = url;
     this.retries = 0;
@@ -118,11 +148,13 @@ class WebSocketService {
     this.socket = socket;
 
     socket.onopen = () => {
+      if (this.socket !== socket) return;
       this.retries = 0;
       this._setStatus('connected');
     };
 
     socket.onmessage = (event: MessageEvent) => {
+      if (this.socket !== socket) return;
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data) as WsMessage;
@@ -135,6 +167,7 @@ class WebSocketService {
     };
 
     socket.onclose = (event: CloseEvent) => {
+      if (this.socket !== socket) return;
       this.socket = null;
       if (event.code === 1000) {
         // Clean close — do not reconnect
@@ -146,6 +179,7 @@ class WebSocketService {
     };
 
     socket.onerror = () => {
+      if (this.socket !== socket) return;
       this._setStatus('error');
     };
   }
@@ -158,7 +192,10 @@ class WebSocketService {
     const delay = this.retryDelayMs * Math.pow(2, this.retries);
     this.retries++;
     console.info(`[WebSocketService] Reconnecting in ${delay}ms (attempt ${this.retries})`);
-    this.retryTimer = setTimeout(() => this._openSocket(), delay);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null; // clear before opening so connect() guard doesn't block after this fires
+      this._openSocket();
+    }, delay);
   }
 
   private _clearRetryTimer(): void {

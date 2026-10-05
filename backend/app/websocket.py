@@ -49,9 +49,14 @@ async def generic_websocket_endpoint(websocket: WebSocket):
             "message": "S.H.I.E.L.D. WebSocket Service Ready"
         })
         while True:
-            data = await websocket.receive_text()
-            if data == "ping":
-                await websocket.send_json({"type": "pong"})
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            if "text" in message and message["text"]:
+                if message["text"] == "ping":
+                    await websocket.send_json({"type": "pong"})
+            elif "bytes" in message and message["bytes"]:
+                logger.debug(f"[WS] Received {len(message['bytes'])} binary bytes on generic /ws endpoint — ignoring.")
     except WebSocketDisconnect:
         logger.info("[WS] Client disconnected from generic /ws endpoint")
     except Exception as e:
@@ -193,8 +198,17 @@ async def websocket_audio_endpoint(
         })
 
         while True:
-            # 5. Receive binary PCM audio payload
-            data = await websocket.receive_bytes()
+            # 5. Receive WebSocket frame (handling both text control & binary PCM data)
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+
+            if "text" in message and message["text"]:
+                if message["text"] == "ping":
+                    await websocket.send_json({"type": "pong"})
+                continue
+
+            data = message.get("bytes")
             if not data:
                 continue
 
