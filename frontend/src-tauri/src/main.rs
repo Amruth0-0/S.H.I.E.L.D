@@ -33,6 +33,8 @@ fn main() {
             audio::capture::stop_audio_capture,
             // Decision feedback from the webview into the delay/intercept pipeline
             audio::capture::register_moderation_decision,
+            // Reset delay/decision pipeline on a new backend session
+            audio::capture::reset_playback,
             // Device enumeration
             audio::devices::get_audio_devices,
             // OS-level permission request

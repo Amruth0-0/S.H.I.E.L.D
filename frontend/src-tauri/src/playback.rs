@@ -71,6 +71,14 @@ impl PlaybackPipeline {
     pub fn stats(&self) -> crate::decision_sync::DecisionSyncStats {
         self.decision_sync.stats()
     }
+
+    /// Resets the delay buffer and decision synchroniser to a clean
+    /// state, realigning shell-side chunk indices with a fresh backend
+    /// streaming session (see `DelayBuffer::reset`).
+    pub fn reset(&mut self) {
+        self.delay_buffer.reset();
+        self.decision_sync.reset();
+    }
 }
 
 /// Shared ring of released samples consumed by the cpal output stream.
@@ -98,5 +106,10 @@ impl PlaybackSink {
             }
         }
         out
+    }
+
+    /// Discards all queued samples (used on backend session reset).
+    pub fn reset(&mut self) {
+        self.samples.clear();
     }
 }

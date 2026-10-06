@@ -43,5 +43,20 @@ export function startChunkDecisionBridge(): Unsubscribe {
       void invokeRegisterDecision(e);
     }
   };
-  return wsService.on<ChunkProcessedEvent>('chunk_processed', handler);
+  const resetHandler = () => {
+    // New backend streaming session ⇒ server chunk indices restarted at 0.
+    // Reset the native delay/decision pipeline so shell cursors stay
+    // aligned with the server's chunk index space across reconnects.
+    if (isTauri()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('reset_playback'))
+        .catch((err) => console.warn('[ChunkDecisionBridge] reset_playback failed:', err));
+    }
+  };
+  const unsubA = wsService.on<ChunkProcessedEvent>('chunk_processed', handler);
+  const unsubB = wsService.on('connection_established', resetHandler);
+  return () => {
+    unsubA();
+    unsubB();
+  };
 }

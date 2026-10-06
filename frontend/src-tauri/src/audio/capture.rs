@@ -319,6 +319,28 @@ pub async fn stop_audio_capture(state: State<'_, CaptureState>) -> Result<(), St
     Ok(())
 }
 
+/// Reset the delay-buffer / decision-sync pipeline and the playback sink.
+///
+/// The backend resets its per-connection `AudioChunker` (and its
+/// 250 ms/500 ms index space) on every new WebSocket session. The shell
+/// side must do the equivalent reset, otherwise the shell's 250 ms
+/// `write_cursor` drifts from the backend's indices and every moderation
+/// decision would apply to the wrong chunk. Called by the webview when it
+/// receives `connection_established` from `/ws/audio/{session_id}`.
+#[tauri::command]
+pub async fn reset_playback(state: State<'_, CaptureState>) -> Result<(), String> {
+    {
+        let guard = state.playback.lock().unwrap();
+        if let Some(playback) = guard.as_ref() {
+            let mut pb = playback.lock().unwrap();
+            pb.reset();
+        }
+    }
+    state.sink.lock().unwrap().reset();
+    log::info!("[capture] playback pipeline reset (new backend session)");
+    Ok(())
+}
+
 /// Register a backend moderation decision against the live playback pipeline.
 ///
 /// The React layer forwards `action` values from the WebSocket decision feed

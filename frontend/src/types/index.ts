@@ -93,7 +93,8 @@ export type WsMessageType =
   | 'ping'
   | 'pong'
   | 'chunk_processed'
-  | 'chunk_filtered';
+  | 'chunk_filtered'
+  | 'connection_established';
 
 export interface WsMessage<T = unknown> {
   type: WsMessageType;

@@ -53,6 +53,8 @@ Native Shell (Rust / cpal)
 
 The `write_cursor` counter increments with every captured chunk.  The backend receives the same chunk over WebSocket and returns a decision tagged with the same `chunk_index`.  `DecisionSync` uses this index to substitute the still-buffered chunk before `read_cursor` advances past it.
 
+**Session reset rule:** the backend recreates its chunk index space (`AudioChunker.chunk_counter`, counters, indices) on every new `/ws/audio/{session_id}` connection, while the shell's `write_cursor` spans the lifetime of `start_audio_capture`.  To keep the two index spaces aligned, the webview invokes the `reset_playback` IPC command on `connection_established`, which calls `DelayBuffer::reset`, `DecisionSync::reset`, and `PlaybackSink::reset` — discarding pre-reconnect audio and rewinding every cursor to 0.
+
 ---
 
 # Native Shell Modules

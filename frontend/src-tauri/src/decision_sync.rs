@@ -136,6 +136,19 @@ impl DecisionSync {
         }
     }
 
+    /// Drops all pending substitutions and zeroes the statistics.
+    ///
+    /// Called on backend session reset (WS reconnect): index-space resets
+    /// on both sides, so stale pending substitutions from the previous
+    /// session would reference chunks that no longer exist.
+    pub fn reset(&mut self) {
+        self.pending.clear();
+        self.intercept_count = 0;
+        self.pass_through_count = 0;
+        self.late_count = 0;
+        self.no_decision_count = 0;
+    }
+
     /// Returns the current statistics of the sync operation.
     pub fn stats(&self) -> DecisionSyncStats {
         DecisionSyncStats {

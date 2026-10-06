@@ -64,6 +64,20 @@ impl DelayBuffer {
         self.write_cursor
     }
 
+    /// Clears all buffered state and rewinds both cursors to zero.
+    ///
+    /// Called when the backend starts a new streaming session (fresh
+    /// AudioChunker on the server): resetting here keeps the shell's
+    /// 250 ms write cursor aligned with the server's 500 ms window
+    /// indices (`start_chunk_idx = 2*(k-1)`), which would otherwise
+    /// drift on WS reconnect.
+    pub fn reset(&mut self) {
+        self.chunks.clear();
+        self.buffered_bytes = 0;
+        self.write_cursor = 0;
+        self.read_cursor = 0;
+    }
+
     /// Returns the current read cursor (total chunks released).
     pub fn read_cursor(&self) -> u64 {
         self.read_cursor
