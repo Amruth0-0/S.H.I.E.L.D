@@ -126,6 +126,59 @@ fn test_decision_sync_allow_passthrough() {
 }
 
 #[test]
+fn test_decision_sync_overlap_never_downgrades() {
+    let mut sync = DecisionSync::new();
+    // mute registered first → Silence pending
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 7,
+        action: "mute".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 3);
+    // overlapping "mask" must not downgrade Silence → Beep
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 7,
+        action: "mask".to_string(),
+        decision_timestamp: 1.6,
+        capture_timestamp: 0.0,
+    }, 3);
+    assert_eq!(sync.consume_pending(7), Some(SubstitutionKind::Silence));
+
+    // mask first, then mute → mute upgrades Beep → Silence
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 8,
+        action: "mask".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 3);
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 8,
+        action: "mute".to_string(),
+        decision_timestamp: 1.6,
+        capture_timestamp: 0.0,
+    }, 3);
+    assert_eq!(sync.consume_pending(8), Some(SubstitutionKind::Silence));
+
+    // mute then allow/warn/flag_for_review → still Silence
+    for action in ["allow", "warn", "flag_for_review"] {
+        sync.register_decision(ModerationDecisionEvent {
+            chunk_index: 9,
+            action: "mute".to_string(),
+            decision_timestamp: 1.5,
+            capture_timestamp: 0.0,
+        }, 3);
+        let outcome = sync.register_decision(ModerationDecisionEvent {
+            chunk_index: 9,
+            action: action.to_string(),
+            decision_timestamp: 1.6,
+            capture_timestamp: 0.0,
+        }, 3);
+        assert_eq!(outcome, InterceptOutcome::PassThrough);
+        assert_eq!(sync.consume_pending(9), Some(SubstitutionKind::Silence));
+    }
+}
+
+#[test]
 fn test_decision_sync_stats_miss_rate() {
     let mut sync = DecisionSync::new();
     // 2 late decisions

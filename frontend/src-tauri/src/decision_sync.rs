@@ -95,12 +95,28 @@ impl DecisionSync {
 
         match event.action.as_str() {
             "mute" => {
+                // Mute is the strongest action — it always (re)applies.
                 self.pending.insert(event.chunk_index, SubstitutionKind::Silence);
                 InterceptOutcome::Intercepted
             }
             "mask" => {
-                self.pending.insert(event.chunk_index, SubstitutionKind::Beep);
+                // Never downgrade: keep Silence if a mute is already pending
+                // for the same chunk.
+                let downgrade_from_silence = matches!(
+                    self.pending.get(&event.chunk_index),
+                    Some(SubstitutionKind::Silence)
+                );
+                if !downgrade_from_silence {
+                    self.pending.insert(event.chunk_index, SubstitutionKind::Beep);
+                }
                 InterceptOutcome::Intercepted
+            }
+            // "allow", "warn", "flag_for_review" all map to pass-through.
+            // A pass-through decision never replaces a pending
+            // substitution — earlier mute/mask for the same chunk stands.
+            "allow" | "warn" | "flag_for_review" => {
+                self.pass_through_count += 1;
+                InterceptOutcome::PassThrough
             }
             _ => {
                 self.pass_through_count += 1;

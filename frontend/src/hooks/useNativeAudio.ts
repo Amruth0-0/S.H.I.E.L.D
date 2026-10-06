@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
 import { wsService } from '../services/websocket.service';
+import { startChunkDecisionBridge } from '../services/chunkDecisionBridge';
 import type {
   AudioSource,
   NativeAudioError,
@@ -46,11 +47,14 @@ export function useNativeAudio(): UseNativeAudioReturn {
   // Track whether we're paused in-memory (native shell keeps capturing;
   // we just stop forwarding chunks to the WebSocket).
   const isPausedRef = useRef(false);
+  // Disconnects the WebSocket → native-shell decision bridge.
+  const decisionBridgeRef = useRef<(() => void) | null>(null);
 
   // ─── Cleanup on unmount ─────────────────────────────────────────────────
 
   useEffect(() => {
     return () => {
+      decisionBridgeRef.current?.();
       nativeAudioBridge.stopCapture().catch(() => {});
     };
   }, []);
@@ -93,6 +97,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
     setAudioSource(source);
     setNativeError(null);
     isPausedRef.current = false;
+    decisionBridgeRef.current?.();
+    decisionBridgeRef.current = startChunkDecisionBridge();
 
     await nativeAudioBridge.startCapture(
       source,
@@ -125,6 +131,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
 
   const stopCapture = useCallback(async () => {
     await nativeAudioBridge.stopCapture();
+    decisionBridgeRef.current?.();
+    decisionBridgeRef.current = null;
     isPausedRef.current = false;
     setStatus('idle');
     setNativeError(null);

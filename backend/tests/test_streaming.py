@@ -159,3 +159,5 @@ def test_websocket_audio_streaming():
         assert msg1["type"] in ("chunk_processed", "chunk_filtered")
         assert msg1["session_id"] == session_id
         assert msg1["start_ms"] == 0.0
+        if msg1["type"] == "chunk_processed":
+            assert msg1["action"] in ("allow", "warn", "mask", "mute", "flag_for_review")

@@ -32,6 +32,8 @@ except Exception as _e:
     logger.warning(f"Could not load ToxicityInference module: {_e}")
     toxicity_model = None
 
+from pipeline.moderation_pipeline import default_pipeline
+
 router = APIRouter()
 
 
@@ -234,6 +236,21 @@ async def websocket_audio_endpoint(
                         # Placeholder text scoring when audio snippet ready for toxicity analysis
                         tox_result = toxicity_model.predict("Sample speech snippet")
 
+                    # Run the moderation pipeline so the webview receives a
+                    # real decision (action) for this chunk over the WS.
+                    decision_action = None
+                    try:
+                        decision = await default_pipeline.process(
+                            pcm_bytes=chunk["pcm_data"],
+                            session_id=session_id,
+                            sample_rate=settings.SAMPLE_RATE,
+                            start_chunk_idx=chunk.get("start_chunk_idx", 0),
+                            end_chunk_idx=chunk.get("end_chunk_idx", 0),
+                        )
+                        decision_action = decision.action
+                    except Exception as exc:
+                        logger.error(f"[WS] moderation pipeline error: {exc}")
+
                     # Send confirmation & metadata for non-silent chunk ready for ML inference
                     payload = {
                         "type": "chunk_processed",
@@ -247,6 +264,8 @@ async def websocket_audio_endpoint(
                         "speech_ratio": speech_ratio,
                         "status": "forwarded_to_inference"
                     }
+                    if decision_action is not None:
+                        payload["action"] = decision_action
                     if tox_result is not None:
                         payload["toxicity"] = tox_result
 

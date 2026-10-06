@@ -17,6 +17,7 @@ mod config;
 mod delay_buffer;
 mod intercept;
 mod decision_sync;
+mod playback;
 
 use tauri::Manager;
 
@@ -30,6 +31,8 @@ fn main() {
             // Audio capture lifecycle
             audio::capture::start_audio_capture,
             audio::capture::stop_audio_capture,
+            // Decision feedback from the webview into the delay/intercept pipeline
+            audio::capture::register_moderation_decision,
             // Device enumeration
             audio::devices::get_audio_devices,
             // OS-level permission request
