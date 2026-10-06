@@ -70,6 +70,7 @@ import time
 from typing import Optional
 
 from app.logger import logger
+from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, MockSERInference, SERResult
 from pipeline.asr_service import ASRService, MockASRService, ASRResult
@@ -140,6 +141,20 @@ class ModerationPipeline:
         """
         if not pcm_bytes:
             raise ValueError("pcm_bytes must not be empty.")
+
+        # Clamp chunk indices to the audio actually held by this stage so a
+        # decision can never be attributed to chunks with no underlying audio.
+        _held = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        _chunk_bytes = max(
+            1,
+            settings.SAMPLE_RATE
+            * settings.bytes_per_sample
+            * settings.CHUNK_DURATION_MS
+            // 1000,
+        )
+        _held_chunks = max(1, len(_held) // _chunk_bytes)
+        start_chunk_idx = max(0, min(start_chunk_idx, _held_chunks - 1))
+        end_chunk_idx = max(start_chunk_idx, min(end_chunk_idx, _held_chunks - 1))
 
         pipeline_start = time.perf_counter()
 

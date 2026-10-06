@@ -85,6 +85,37 @@ def _build_pipeline(
 
 # ── Unit-level pipeline tests (async) ─────────────────────────────────────────
 
+class TestChunkIndexClamp:
+    """start_chunk_idx / end_chunk_idx must be clamped to held audio."""
+
+    @pytest.mark.asyncio
+    async def test_negative_start_chunk_idx_clamped_to_zero(self):
+        pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
+        decision = await pipeline.process(
+            _make_pcm(),
+            session_id="clamp_neg",
+            sample_rate=16000,
+            start_chunk_idx=-5,
+            end_chunk_idx=3,
+        )
+        assert decision.start_chunk_idx == 0
+        assert decision.end_chunk_idx >= decision.start_chunk_idx
+
+    @pytest.mark.asyncio
+    async def test_start_chunk_idx_clamped_to_held_audio(self):
+        pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
+        # One 500 ms chunk of audio → only one chunk index can be held.
+        decision = await pipeline.process(
+            _make_pcm(duration_seconds=0.5),
+            session_id="clamp_held",
+            sample_rate=16000,
+            start_chunk_idx=42,
+            end_chunk_idx=99,
+        )
+        assert decision.start_chunk_idx == 0
+        assert decision.end_chunk_idx == 0
+
+
 class TestPipelineNormalSpeech:
     """Low emotion score — pipeline should fast-path to 'allow'."""
 

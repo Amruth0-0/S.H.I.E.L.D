@@ -71,6 +71,22 @@ def test_audio_chunker_overlapping_windows():
         assert len(c["pcm_data"]) == settings.chunk_bytes
 
 
+def test_early_session_chunk_indices_non_negative():
+    """First chunk of a fresh session must carry clamped, non-negative indices."""
+    buffer = RollingAudioBuffer(session_id="early_session")
+    chunker = AudioChunker(session_id="early_session")
+
+    buffer.append(b"\x01\x00" * 16000)  # 1 second of audio
+    chunks = chunker.process_buffer(buffer)
+
+    assert chunks, "expected at least one chunk"
+    first = chunks[0]
+    assert first["start_chunk_idx"] == 0
+    assert first["end_chunk_idx"] == 1
+    assert first["start_chunk_idx"] >= 0
+    assert first["end_chunk_idx"] >= first["start_chunk_idx"]
+
+
 def test_audio_buffer_backpressure_drop():
     """Verify that buffer drops oldest chunk when queue maxlen is reached."""
     max_test_chunks = 3

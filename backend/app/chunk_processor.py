@@ -36,6 +36,11 @@ class AudioChunker:
 
             self.chunk_counter += 1
 
+            # Chunk indices are session-scoped; clamp defensively to >= 0 so an
+            # early-session chunk can never produce a negative index.
+            start_chunk_idx = max(0, 2 * (self.chunk_counter - 1))
+            end_chunk_idx = start_chunk_idx + 1
+
             chunk_meta = {
                 "chunk_id": f"{self.session_id}_{self.chunk_counter:06d}",
                 "session_id": self.session_id,
@@ -44,8 +49,8 @@ class AudioChunker:
                 "sample_count": sample_count,
                 "start_ms": start_ms,
                 "end_ms": end_ms,
-                "start_chunk_idx": 2 * (self.chunk_counter - 1),
-                "end_chunk_idx": 2 * (self.chunk_counter - 1) + 1,
+                "start_chunk_idx": start_chunk_idx,
+                "end_chunk_idx": end_chunk_idx,
                 "is_overlap": self.chunk_counter > 1,
             }
 
