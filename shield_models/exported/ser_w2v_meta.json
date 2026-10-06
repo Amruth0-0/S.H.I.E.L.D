@@ -1,0 +1,21 @@
+{
+  "labels": [
+    "neutral",
+    "happy",
+    "sad",
+    "angry",
+    "fearful",
+    "disgust",
+    "surprised"
+  ],
+  "temperature": {
+    "clean": 0.6141032576560974,
+    "degraded": 1.0
+  },
+  "anger_threshold": 0.4,
+  "backbone": "facebook/wav2vec2-base",
+  "layer": 3,
+  "pooling": "mean+std",
+  "embedding_dim": 1536,
+  "final_model": "aug"
+}
