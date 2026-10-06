@@ -44,6 +44,8 @@ class AudioChunker:
                 "sample_count": sample_count,
                 "start_ms": start_ms,
                 "end_ms": end_ms,
+                "start_chunk_idx": 2 * (self.chunk_counter - 1),
+                "end_chunk_idx": 2 * (self.chunk_counter - 1) + 1,
                 "is_overlap": self.chunk_counter > 1,
             }
 

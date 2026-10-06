@@ -96,6 +96,8 @@ class ModerationDecision:
     asr_latency_ms: float = 0.0
     toxicity_latency_ms: float = 0.0
     total_latency_ms: float = 0.0
+    start_chunk_idx: int = 0
+    end_chunk_idx: int = 0
 
 
 # ── Decision engine ────────────────────────────────────────────────────────────
@@ -129,6 +131,8 @@ class DecisionEngine:
         toxicity_result: Optional[ToxicityResult],
         config: PipelineConfig = default_pipeline_config,
         total_latency_ms: float = 0.0,
+        start_chunk_idx: int = 0,
+        end_chunk_idx: int = 0,
     ) -> ModerationDecision:
         """Combine model outputs into a single moderation decision.
 
@@ -182,6 +186,8 @@ class DecisionEngine:
             asr_latency_ms=round(asr_result.latency_ms, 2) if asr_result else 0.0,
             toxicity_latency_ms=round(toxicity_result.latency_ms, 2) if toxicity_result else 0.0,
             total_latency_ms=round(total_latency_ms, 2),
+            start_chunk_idx=start_chunk_idx,
+            end_chunk_idx=end_chunk_idx,
         )
 
         self._emit_audit_log(decision)

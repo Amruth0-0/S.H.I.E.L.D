@@ -241,6 +241,8 @@ async def websocket_audio_endpoint(
                         "session_id": session_id,
                         "start_ms": chunk["start_ms"],
                         "end_ms": chunk["end_ms"],
+                        "start_chunk_idx": chunk.get("start_chunk_idx", 0),
+                        "end_chunk_idx": chunk.get("end_chunk_idx", 0),
                         "is_speech": True,
                         "speech_ratio": speech_ratio,
                         "status": "forwarded_to_inference"

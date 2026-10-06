@@ -119,6 +119,8 @@ class ModerationPipeline:
         session_id: str,
         sample_rate: int = 16000,
         rolling_pcm_window: Optional[bytes] = None,
+        start_chunk_idx: int = 0,
+        end_chunk_idx: int = 0,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -159,6 +161,8 @@ class ModerationPipeline:
                 toxicity_result=None,
                 config=self._config,
                 total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
             )
 
         # ── Stage 2: ASR ───────────────────────────────────────────────────────
@@ -180,6 +184,8 @@ class ModerationPipeline:
                 toxicity_result=None,
                 config=self._config,
                 total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
             )
 
         # ── Stage 3: Toxicity ──────────────────────────────────────────────────
@@ -202,6 +208,8 @@ class ModerationPipeline:
             toxicity_result=toxicity_result,
             config=self._config,
             total_latency_ms=total_ms,
+            start_chunk_idx=start_chunk_idx,
+            end_chunk_idx=end_chunk_idx,
         )
 
     # ── Private stage runners with timeout handling ────────────────────────────

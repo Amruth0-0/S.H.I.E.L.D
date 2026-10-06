@@ -37,6 +37,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -164,6 +165,8 @@ class Decision(Base):
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     fusion_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    start_chunk_idx: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    end_chunk_idx: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
     # SER inputs
     emotion: Mapped[str] = mapped_column(String(64), nullable=False, default="neutral")
