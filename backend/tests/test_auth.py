@@ -104,16 +104,23 @@ async def client():
 @pytest.mark.asyncio
 class TestAuthEndpoints:
     async def test_register_success(self, client: AsyncClient):
+        import uuid
+        unique_user = f"testuser_{uuid.uuid4().hex[:8]}"
         resp = await client.post("/auth/register", json={
-            "username": "testuser_auth",
+            "username": unique_user,
             "password": "securepassword1"
         })
         assert resp.status_code == 201
         body = resp.json()
         assert body["success"] is True
-        assert body["user"]["username"] == "testuser_auth"
+        assert body["user"]["username"] == unique_user
 
     async def test_register_duplicate_username(self, client: AsyncClient):
+        # Ensure the user exists, then registering it again must conflict.
+        await client.post("/auth/register", json={
+            "username": "testuser_auth",
+            "password": "securepassword1"
+        })
         resp = await client.post("/auth/register", json={
             "username": "testuser_auth",
             "password": "anotherpassword"
@@ -121,6 +128,10 @@ class TestAuthEndpoints:
         assert resp.status_code == 409
 
     async def test_login_success(self, client: AsyncClient):
+        await client.post("/auth/register", json={
+            "username": "testuser_auth",
+            "password": "securepassword1"
+        })
         resp = await client.post("/auth/login", json={
             "username": "testuser_auth",
             "password": "securepassword1"
