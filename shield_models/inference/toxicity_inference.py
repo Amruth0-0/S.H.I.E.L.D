@@ -139,7 +139,7 @@ class ToxicityInference:
             Dict containing:
               - ``'toxicity_score'``: Float score between 0.0 (non-toxic) and 1.0 (highly toxic).
               - ``'censor_flag'``: True if toxicity_score >= censor_threshold.
-              - ``'label'``: String 'toxic' or 'non_toxic'.
+              - ``'label'``: String 'toxic' or 'safe'.
               - ``'latency_ms'``: Inference duration in milliseconds.
         """
         start_time = time.perf_counter()
@@ -153,7 +153,7 @@ class ToxicityInference:
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
         censor_flag = bool(score >= self.censor_threshold)
-        label = "toxic" if score >= 0.50 else "non_toxic"
+        label = "toxic" if score >= 0.50 else "safe"
 
         return {
             "toxicity_score": round(float(score), 4),
@@ -207,7 +207,7 @@ class ToxicityInference:
 
     def _mock_predict(self, text: str) -> float:
         """Deterministic mock toxicity calculation based on toxic keywords and string hashing."""
-        toxic_keywords = ["hate", "disgusting", "garbage", "kill", "die", "attack", "toxic", "threat", "violence"]
+        toxic_keywords = ["hate", "disgusting", "garbage", "kill", "kil", "die", "attack", "toxic", "threat", "violence", "trash", "ugly"]
         low_text = text.lower()
 
         # If explicit toxic keyword present
