@@ -85,7 +85,7 @@ class TestFusionScore:
 
     def test_zero_confidence_gives_zero_score(self):
         ser = _make_ser(confidence=0.0)
-        tox = _make_tox(label="safe", confidence=0.0)
+        tox = _make_tox(label="safe", confidence=1.0)  # perfectly safe
         d = _decide(ser, _make_asr(), tox)
         assert d.fusion_score == pytest.approx(0.0, abs=1e-4)
 
@@ -96,7 +96,7 @@ class TestFusionScore:
             toxicity_weight=0.6,
         )
         ser = _make_ser(confidence=1.0, trigger_threshold=0.0)
-        tox = _make_tox(confidence=1.0)
+        tox = _make_tox(label="toxic", confidence=1.0)
         d = _decide(ser, _make_asr(), tox, config=config)
         # 0.4 × 1.0 + 0.6 × 1.0 = 1.0
         assert d.fusion_score == pytest.approx(1.0, abs=1e-4)
@@ -108,7 +108,7 @@ class TestFusionScore:
             toxicity_weight=0.6,
         )
         ser = _make_ser(confidence=0.80, trigger_threshold=0.0)
-        tox = _make_tox(confidence=0.90)
+        tox = _make_tox(label="toxic", confidence=0.90)
         d = _decide(ser, _make_asr(), tox, config=config)
         expected = 0.4 * 0.80 + 0.6 * 0.90  # = 0.86
         assert d.fusion_score == pytest.approx(expected, abs=1e-4)
@@ -131,9 +131,42 @@ class TestFusionScore:
             toxicity_weight=0.9,
         )
         ser = _make_ser(confidence=1.0, trigger_threshold=0.0)
-        tox = _make_tox(confidence=1.0)
+        tox = _make_tox(label="toxic", confidence=1.0)
         d = _decide(ser, _make_asr(), tox, config=config)
         assert d.fusion_score <= 1.0
+
+
+class TestProbToxicInFusion:
+    """Fusion must use P(toxic) whatever the predicted label."""
+
+    def test_safe_label_uses_complement(self):
+        config = PipelineConfig(
+            ser_trigger_threshold=0.0, emotion_weight=0.4, toxicity_weight=0.6
+        )
+        ser = _make_ser(confidence=0.0, trigger_threshold=0.0)
+        tox = _make_tox(label="safe", confidence=0.90)
+        d = _decide(ser, _make_asr(), tox, config=config)
+        # P(toxic) = 1 - 0.90 = 0.10 → 0.6 × 0.10 = 0.06
+        assert d.fusion_score == pytest.approx(0.6 * 0.10, abs=1e-4)
+
+    def test_toxic_label_uses_confidence_directly(self):
+        config = PipelineConfig(
+            ser_trigger_threshold=0.0, emotion_weight=0.4, toxicity_weight=0.6
+        )
+        ser = _make_ser(confidence=0.0, trigger_threshold=0.0)
+        tox = _make_tox(label="hate_speech", confidence=0.90)
+        d = _decide(ser, _make_asr(), tox, config=config)
+        assert d.fusion_score == pytest.approx(0.6 * 0.90, abs=1e-4)
+
+    def test_safe_low_confidence_is_high_p_toxic(self):
+        config = PipelineConfig(
+            ser_trigger_threshold=0.0, emotion_weight=0.4, toxicity_weight=0.6
+        )
+        ser = _make_ser(confidence=0.0, trigger_threshold=0.0)
+        tox = _make_tox(label="safe", confidence=0.10)
+        d = _decide(ser, _make_asr(), tox, config=config)
+        # P(toxic) = 1 - 0.10 = 0.90 → 0.6 × 0.90
+        assert d.fusion_score == pytest.approx(0.6 * 0.90, abs=1e-4)
 
 
 # ── Decision rules ─────────────────────────────────────────────────────────────

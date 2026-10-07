@@ -59,6 +59,21 @@ ModerationAction = str  # "allow" | "warn" | "mask" | "mute" | "flag_for_review"
 
 ALLOWED_ACTIONS = ("allow", "warn", "mask", "mute", "flag_for_review")
 
+_SAFE_LABELS = {"safe", "non-toxic", "non_toxic", "neither", "neutral"}
+
+
+def _prob_toxic(toxicity_result: ToxicityResult) -> float:
+    """Return P(toxic) whatever the predicted label.
+
+    A high-confidence ``safe`` prediction means the probability the content
+    is toxic is *low*, so the toxicity term must be ``1 - confidence``; for
+    directly toxic labels the reported confidence already is P(toxic).
+    """
+    label = toxicity_result.label.strip().lower()
+    if label in _SAFE_LABELS:
+        return max(0.0, min(1.0, 1.0 - toxicity_result.confidence))
+    return max(0.0, min(1.0, toxicity_result.confidence))
+
 
 @dataclass
 class ModerationDecision:
@@ -212,7 +227,7 @@ class DecisionEngine:
         """
         emotion_term = config.emotion_weight * ser_result.confidence
         toxicity_term = (
-            config.toxicity_weight * toxicity_result.confidence
+            config.toxicity_weight * _prob_toxic(toxicity_result)
             if toxicity_result is not None
             else 0.0
         )
