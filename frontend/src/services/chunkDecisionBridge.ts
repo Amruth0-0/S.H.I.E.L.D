@@ -4,9 +4,15 @@
  * Bridges the backend WebSocket decision feed into the native shell.
  *
  * The backend emits `chunk_processed` messages that carry a moderation
- * `action` for the acknowledged chunk. This service forwards those decisions
+ * `action` for the inclusive shell-slot range
+ * `[start_chunk_idx, end_chunk_idx]`. This service forwards those decisions
  * into the native shell's `register_moderation_decision` IPC command so the
  * delay-buffer / intercept pipeline can act on them before playback.
+ *
+ * Index contract: the indices are the shell's own `seq`s (0-based, never
+ * rewound), echoed back by the backend from the binary frame header. A WS
+ * reconnect therefore needs no shell reset — the backend keeps using the
+ * absolute seqs it receives.
  */
 
 import { wsService } from './websocket.service';
@@ -15,16 +21,41 @@ import type { ChunkProcessedEvent } from '../types';
 
 type Unsubscribe = () => void;
 
+/** How many recent seq → capture-time entries to keep (~2 min at 4 Hz). */
+const CAPTURE_TS_HISTORY = 512;
+const captureTimestamps = new Map<number, number>();
+
+/**
+ * Record when shell slot `seq` was captured (Unix seconds, from the
+ * `audio_chunk` event's `capture_ts`). Used so late-decision latency in the
+ * shell is measured from real capture time.
+ */
+export function recordCaptureTimestamp(seq: number, captureTs: number): void {
+  captureTimestamps.set(seq, captureTs);
+  if (captureTimestamps.size > CAPTURE_TS_HISTORY) {
+    // Maps iterate in insertion order → the first key is the oldest.
+    const oldest = captureTimestamps.keys().next().value;
+    if (oldest !== undefined) captureTimestamps.delete(oldest);
+  }
+}
+
+/** Capture time of `seq`, or `undefined` if it is no longer (or never was) known. */
+export function captureTimestampFor(seq: number): number | undefined {
+  return captureTimestamps.get(seq);
+}
+
 async function invokeRegisterDecision(event: ChunkProcessedEvent): Promise<void> {
   if (!isTauri()) return;
+  const decisionTimestamp = Date.now() / 1000;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('register_moderation_decision', {
       chunkIndex: event.start_chunk_idx,
       endChunkIdx: event.end_chunk_idx,
       action: event.action ?? 'allow',
-      decisionTimestamp: Date.now() / 1000,
-      captureTimestamp: Date.now() / 1000,
+      decisionTimestamp,
+      // Unknown capture time → report zero latency rather than a bogus one.
+      captureTimestamp: captureTimestampFor(event.start_chunk_idx) ?? decisionTimestamp,
     });
   } catch (err) {
     console.warn('[ChunkDecisionBridge] register_moderation_decision failed:', err);
@@ -44,20 +75,5 @@ export function startChunkDecisionBridge(): Unsubscribe {
       void invokeRegisterDecision(e);
     }
   };
-  const resetHandler = () => {
-    // New backend streaming session ⇒ server chunk indices restarted at 0.
-    // Reset the native delay/decision pipeline so shell cursors stay
-    // aligned with the server's chunk index space across reconnects.
-    if (isTauri()) {
-      void import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke('reset_playback'))
-        .catch((err) => console.warn('[ChunkDecisionBridge] reset_playback failed:', err));
-    }
-  };
-  const unsubA = wsService.on<ChunkProcessedEvent>('chunk_processed', handler);
-  const unsubB = wsService.on('connection_established', resetHandler);
-  return () => {
-    unsubA();
-    unsubB();
-  };
+  return wsService.on<ChunkProcessedEvent>('chunk_processed', handler);
 }

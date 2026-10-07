@@ -15,9 +15,11 @@
  *   - start_audio_capture(source: AudioSource)       → void
  *   - stop_audio_capture()                           → void
  *   - get_audio_devices()                            → string[]
+ *   - register_moderation_decision / set_playback_config — see
+ *     chunkDecisionBridge.ts and playbackConfig.ts
  *
  * Expected Tauri events emitted by the native shell:
- *   - audio_chunk   → { data: number[], timestamp: string }
+ *   - audio_chunk   → AudioChunkPayload
  *   - capture_error → { code: NativeAudioErrorCode, message: string }
  */
 
@@ -61,9 +63,10 @@ async function tauriListen<T>(
 
 export interface AudioChunkPayload {
   data: number[];       // raw PCM bytes as an array (matches Tauri serialization)
-  timestamp: string;    // ISO 8601
+  timestamp: string;    // Unix seconds (legacy string form)
   source: AudioSource;
-  seq: number;          // shell 250 ms frame counter (uint32)
+  seq: number;          // 0-based shell slot index == DelayBuffer slot (never rewound)
+  capture_ts: number;   // Unix seconds (ms precision) the chunk entered the delay buffer
 }
 
 // ─── Callback Types ───────────────────────────────────────────────────────────

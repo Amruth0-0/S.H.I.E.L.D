@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
 import { wsService } from '../services/websocket.service';
-import { startChunkDecisionBridge } from '../services/chunkDecisionBridge';
+import {
+  recordCaptureTimestamp,
+  startChunkDecisionBridge,
+} from '../services/chunkDecisionBridge';
+import { applyPlaybackConfig, loadPlaybackPrefs } from '../services/playbackConfig';
 import type {
   AudioSource,
   NativeAudioError,
@@ -99,11 +103,18 @@ export function useNativeAudio(): UseNativeAudioReturn {
     isPausedRef.current = false;
     decisionBridgeRef.current?.();
     decisionBridgeRef.current = startChunkDecisionBridge();
+    // Make sure the shell runs with the saved delay/intercept settings.
+    await applyPlaybackConfig(loadPlaybackPrefs()).catch((err) =>
+      console.warn('[useNativeAudio] set_playback_config failed:', err),
+    );
 
     await nativeAudioBridge.startCapture(
       source,
       // onChunk — forward PCM bytes to WebSocket
       (chunk) => {
+        // The chunk is in the shell's delay buffer whether or not we
+        // forward it, so always record its capture time.
+        recordCaptureTimestamp(chunk.seq, chunk.capture_ts);
         if (isPausedRef.current) return;
         if (wsService.status === 'connected') {
           // Binary frame = [uint32 LE seq][PCM payload] (see backend wire contract)
