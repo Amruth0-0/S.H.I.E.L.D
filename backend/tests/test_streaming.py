@@ -71,6 +71,39 @@ def test_audio_chunker_overlapping_windows():
         assert len(c["pcm_data"]) == settings.chunk_bytes
 
 
+def test_chunker_shell_index_range_250ms_stride():
+    """Window k must span shell indices (k-1, k): (0,1), (1,2), (2,3)."""
+    buffer = RollingAudioBuffer(session_id="stride_test")
+    chunker = AudioChunker(session_id="stride_test")
+
+    buffer.append(b"\x01\x00" * 16000)  # 1 second
+    for seq in range(4):
+        chunker.register_frame(seq)
+
+    chunks = chunker.process_buffer(buffer)
+
+    assert len(chunks) == 3
+    assert (chunks[0]["start_chunk_idx"], chunks[0]["end_chunk_idx"]) == (0, 1)
+    assert (chunks[1]["start_chunk_idx"], chunks[1]["end_chunk_idx"]) == (1, 2)
+    assert (chunks[2]["start_chunk_idx"], chunks[2]["end_chunk_idx"]) == (2, 3)
+
+
+def test_early_session_chunk_indices_non_negative():
+    """First chunk of a fresh session must carry clamped, non-negative indices."""
+    buffer = RollingAudioBuffer(session_id="early_session")
+    chunker = AudioChunker(session_id="early_session")
+
+    buffer.append(b"\x01\x00" * 16000)  # 1 second of audio
+    chunks = chunker.process_buffer(buffer)
+
+    assert chunks, "expected at least one chunk"
+    first = chunks[0]
+    assert first["start_chunk_idx"] == 0
+    assert first["end_chunk_idx"] == 1
+    assert first["start_chunk_idx"] >= 0
+    assert first["end_chunk_idx"] >= first["start_chunk_idx"]
+
+
 def test_audio_buffer_backpressure_drop():
     """Verify that buffer drops oldest chunk when queue maxlen is reached."""
     max_test_chunks = 3
@@ -134,12 +167,19 @@ def test_websocket_audio_streaming():
         t = np.linspace(0, 1.0, 16000, False)
         tone_pcm = (np.sin(2 * np.pi * 440 * t) * 20000).astype(np.int16).tobytes()
 
-        # Send in 2 chunks of 16,000 bytes
-        ws.send_bytes(tone_pcm[:16000])
-        ws.send_bytes(tone_pcm[16000:])
+        # Send 1 second of tone audio (32,000 bytes) as 4 × 250 ms frames,
+        # each prefixed with its uint32-LE shell seq per the wire contract.
+        import struct
+
+        tone = tone_pcm
+        for i in range(4):
+            frame = struct.pack("<I", i) + tone[i * 8000 : (i + 1) * 8000]
+            ws.send_bytes(frame)
 
         # Should receive chunk processing response messages
         msg1 = ws.receive_json()
         assert msg1["type"] in ("chunk_processed", "chunk_filtered")
         assert msg1["session_id"] == session_id
         assert msg1["start_ms"] == 0.0
+        if msg1["type"] == "chunk_processed":
+            assert msg1["action"] in ("allow", "warn", "mask", "mute", "flag_for_review")

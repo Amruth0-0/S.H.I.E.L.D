@@ -63,6 +63,7 @@ export interface AudioChunkPayload {
   data: number[];       // raw PCM bytes as an array (matches Tauri serialization)
   timestamp: string;    // ISO 8601
   source: AudioSource;
+  seq: number;          // shell 250 ms frame counter (uint32)
 }
 
 // ─── Callback Types ───────────────────────────────────────────────────────────

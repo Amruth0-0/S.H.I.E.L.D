@@ -16,6 +16,8 @@ from typing import Any, Dict, Optional, Union
 
 import numpy as np
 
+from shield_models.pipeline.thresholds import load_thresholds
+
 logger = logging.getLogger(__name__)
 
 # ─── Optional Heavy Imports (Graceful Fallback) ───────────────────────────────
@@ -57,10 +59,19 @@ class SERInference:
         model_path: Optional[Union[str, Path]] = None,
         trigger_threshold: float = EMOTION_TRIGGER_THRESHOLD,
         use_onnx: bool = True,
+        thresholds_path: Optional[Union[str, Path]] = None,
     ) -> None:
         self.trigger_threshold = trigger_threshold
         self.use_onnx = use_onnx
         self.emotions = SHIELD_EMOTIONS
+
+        # Calibrated inference thresholds (T=1.0 fallback when missing).
+        self.thresholds = load_thresholds(
+            thresholds_path
+            if thresholds_path is not None
+            else Path("shield_models/exported/thresholds.json")
+        )
+        self.temperature = self.thresholds["ser_temperature"]
 
         # Locate weights (prioritizing INT8 quantized ONNX model)
         int8_onnx = Path("shield_models/exported/ser_model_int8.onnx")
@@ -198,14 +209,14 @@ class SERInference:
 
             outputs = self._session.run(None, {input_name: feat})
             logits = outputs[0][0]
-            return self._softmax(logits)
+            return self._softmax(logits / self.temperature)
 
         if self._pytorch_model is not None and _TORCH_AVAILABLE:
             with torch.no_grad():
                 feat = np.zeros((1, 768), dtype=np.float32) if data.ndim == 1 else data.astype(np.float32)
                 tensor_in = torch.from_numpy(feat)
                 logits = self._pytorch_model(tensor_in).squeeze(0).numpy()
-                return self._softmax(logits)
+                return self._softmax(logits / self.temperature)
 
         return self._mock_predict_probs(data)
 
@@ -214,7 +225,7 @@ class SERInference:
         seed = int(np.sum(np.abs(data)) * 1000) % 10000 if len(data) > 0 else 42
         rng = np.random.RandomState(seed)
         logits = rng.randn(len(self.emotions))
-        return self._softmax(logits)
+        return self._softmax(logits / self.temperature)
 
     @staticmethod
     def _softmax(logits: np.ndarray) -> np.ndarray:

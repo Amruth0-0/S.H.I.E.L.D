@@ -18,11 +18,22 @@
 //! # IPC Events emitted
 //! - `audio_chunk`   → `AudioChunkPayload`
 //! - `capture_error` → `CaptureErrorPayload`
+//!
+//! # Binary Frame Contract (native shell → backend)
+//! Each binary PCM frame sent over the webview WebSocket is prefixed with a
+//! little-endian uint32 sequence number (`seq`) identifying the 250 ms shell
+//! chunk — the webview packs it in before forwarding to the backend.
+//!
+//!   | uint32 seq LE (4 B) | 16 kHz i16 mono PCM payload |
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
+
+use crate::config::DelayBufferConfig;
+use crate::decision_sync::ModerationDecisionEvent;
+use crate::playback::{PlaybackPipeline, PlaybackSink};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -43,6 +54,9 @@ unsafe impl Sync for SendStream {}
 #[derive(Default)]
 pub struct CaptureState {
     stream: Mutex<Option<SendStream>>,
+    output_stream: Mutex<Option<SendStream>>,
+    playback: Mutex<Option<Arc<Mutex<PlaybackPipeline>>>>,
+    sink: Arc<Mutex<PlaybackSink>>,
 }
 
 // ── Payload Types ─────────────────────────────────────────────────────────────
@@ -56,6 +70,8 @@ pub struct AudioChunkPayload {
     data:      Vec<u8>,
     timestamp: String,  // ISO 8601
     source:    String,  // "microphone" | "system_audio"
+    /// Monotonic 1-based shell chunk index (250 ms frame counter).
+    seq:       u64,
 }
 
 /// Emitted when a non-recoverable capture error occurs.
@@ -170,7 +186,23 @@ pub async fn start_audio_capture(
     let app_cb   = app.clone();
     let source_cb = source.clone();
 
+    // Playback pipeline: DelayBuffer → DecisionSync → Interceptor.
+    let playback = Arc::new(Mutex::new(PlaybackPipeline::new(
+        DelayBufferConfig::default(),
+        TARGET_SAMPLE_RATE,
+        128,
+    )));
+    let playback_cb = Arc::clone(&playback);
+    let sink_cb = Arc::clone(&state.sink);
+    {
+        let mut guard = state.playback.lock().unwrap();
+        *guard = Some(Arc::clone(&playback));
+    }
+
     let err_app = app.clone();
+    // Shell-side 250 ms frame counter — included in every `audio_chunk`
+    // payload so the webview can embed it in the binary WS frames.
+    let mut chunk_seq: u64 = 0;
     let stream = device
         .build_input_stream(
             &config,
@@ -190,15 +222,26 @@ pub async fn start_audio_capture(
                         .collect();
 
                     debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
+                    chunk_seq += 1;
 
                     let _ = app_cb.emit(
                         "audio_chunk",
                         AudioChunkPayload {
-                            data:      bytes,
+                            data:      bytes.clone(),
                             timestamp: now_iso(),
                             source:    source_cb.clone(),
+                            seq:       chunk_seq,
                         },
                     );
+
+                    // Wire the release path: push through the DelayBuffer;
+                    // DecisionSync + Interceptor may substitute the chunk
+                    // before it reaches the playback sink.
+                    if let Ok(mut playback) = playback_cb.lock() {
+                        if let Some(processed) = playback.on_captured_chunk(bytes) {
+                            sink_cb.lock().unwrap().push_chunk(&processed);
+                        }
+                    }
                 }
             },
             // ── Error callback ─────────────────────────────────────────────
@@ -218,9 +261,56 @@ pub async fn start_audio_capture(
         e.to_string()
     })?;
 
-    // Store the stream so it stays alive (drop = stop).
+    // Store the input stream so it stays alive (drop = stop).
     let mut guard = state.stream.lock().unwrap();
     *guard = Some(SendStream(stream));
+
+    // ── Output stream: plays back delay-buffered, intercepted audio ───────────
+    // Non-fatal if no output device exists (headless); capture still works.
+    if let Some(out_device) = host.default_output_device() {
+        let out_config = out_device
+            .supported_output_configs()
+            .map_err(|e| e.to_string())?
+            .find(|c| {
+                c.channels() == 1
+                    && c.min_sample_rate().0 <= TARGET_SAMPLE_RATE
+                    && c.max_sample_rate().0 >= TARGET_SAMPLE_RATE
+            })
+            .map(|c| c.with_sample_rate(cpal::SampleRate(TARGET_SAMPLE_RATE)).into())
+            .unwrap_or_else(|| {
+                out_device
+                    .default_output_config()
+                    .expect("no default output config")
+                    .into()
+            });
+        let sink_out = Arc::clone(&state.sink);
+        match out_device.build_output_stream(
+            &out_config,
+            move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                let mut sink = sink_out.lock().unwrap();
+                let drained = sink.drain(data.len());
+                for (dst, src) in data.iter_mut().zip(drained.iter()) {
+                    *dst = *src;
+                }
+            },
+            move |err| {
+                log::error!("[capture] output stream error: {err}");
+            },
+            None,
+        ) {
+            Ok(out_stream) => {
+                if let Err(e) = out_stream.play() {
+                    log::warn!("[capture] could not start output stream: {e}");
+                } else {
+                    let mut out_guard = state.output_stream.lock().unwrap();
+                    *out_guard = Some(SendStream(out_stream));
+                }
+            }
+            Err(e) => log::warn!("[capture] output stream unavailable: {e}"),
+        }
+    } else {
+        log::warn!("[capture] no default output device — playback disabled");
+    }
 
     log::info!("[capture] capture started for source={source}");
     Ok(())
@@ -234,5 +324,71 @@ pub async fn stop_audio_capture(state: State<'_, CaptureState>) -> Result<(), St
     if let Some(s) = guard.take() {
         drop(s); // cpal streams stop when dropped
     }
+    let mut out_guard = state.output_stream.lock().unwrap();
+    if let Some(s) = out_guard.take() {
+        drop(s);
+    }
+    let mut pb = state.playback.lock().unwrap();
+    *pb = None;
     Ok(())
+}
+
+/// Reset the delay-buffer / decision-sync pipeline and the playback sink.
+///
+/// The backend resets its per-connection `AudioChunker` (and its
+/// 250 ms/500 ms index space) on every new WebSocket session. The shell
+/// side must do the equivalent reset, otherwise the shell's 250 ms
+/// `write_cursor` drifts from the backend's indices and every moderation
+/// decision would apply to the wrong chunk. Called by the webview when it
+/// receives `connection_established` from `/ws/audio/{session_id}`.
+#[tauri::command]
+pub async fn reset_playback(state: State<'_, CaptureState>) -> Result<(), String> {
+    {
+        let guard = state.playback.lock().unwrap();
+        if let Some(playback) = guard.as_ref() {
+            let mut pb = playback.lock().unwrap();
+            pb.reset();
+        }
+    }
+    state.sink.lock().unwrap().reset();
+    log::info!("[capture] playback pipeline reset (new backend session)");
+    Ok(())
+}
+
+/// Register a backend moderation decision against the live playback pipeline.
+///
+/// The React layer forwards `action` values from the WebSocket decision feed
+/// here; the playback pipeline substitutes (or passes through) the affected
+/// buffered chunk before playback.
+#[tauri::command]
+pub async fn register_moderation_decision(
+    chunk_index: u64,
+    end_chunk_idx: u64,
+    action: String,
+    decision_timestamp: f64,
+    capture_timestamp: f64,
+    state: State<'_, CaptureState>,
+) -> Result<String, String> {
+    let playback_guard = state.playback.lock().unwrap();
+    let playback = playback_guard
+        .as_ref()
+        .ok_or_else(|| "playback_not_started".to_string())?;
+    let mut pb = playback.lock().unwrap();
+    let read_cursor = pb.read_cursor();
+    let start = chunk_index.min(end_chunk_idx);
+    let end = chunk_index.max(end_chunk_idx);
+    let mut outcomes = Vec::new();
+    for idx in start..=end {
+        let outcome = pb.register_decision(
+            ModerationDecisionEvent {
+                chunk_index: idx,
+                action: action.clone(),
+                decision_timestamp,
+                capture_timestamp,
+            },
+            read_cursor,
+        );
+        outcomes.push(format!("{idx}:{outcome:?}"));
+    }
+    Ok(outcomes.join(", "))
 }

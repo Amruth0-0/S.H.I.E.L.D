@@ -126,6 +126,105 @@ fn test_decision_sync_allow_passthrough() {
 }
 
 #[test]
+fn test_decision_sync_overlap_never_downgrades() {
+    let mut sync = DecisionSync::new();
+    // mute registered first → Silence pending
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 7,
+        action: "mute".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 3);
+    // overlapping "mask" must not downgrade Silence → Beep
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 7,
+        action: "mask".to_string(),
+        decision_timestamp: 1.6,
+        capture_timestamp: 0.0,
+    }, 3);
+    assert_eq!(sync.consume_pending(7), Some(SubstitutionKind::Silence));
+
+    // mask first, then mute → mute upgrades Beep → Silence
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 8,
+        action: "mask".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 3);
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 8,
+        action: "mute".to_string(),
+        decision_timestamp: 1.6,
+        capture_timestamp: 0.0,
+    }, 3);
+    assert_eq!(sync.consume_pending(8), Some(SubstitutionKind::Silence));
+
+    // mute then allow/warn/flag_for_review → still Silence
+    for action in ["allow", "warn", "flag_for_review"] {
+        sync.register_decision(ModerationDecisionEvent {
+            chunk_index: 9,
+            action: "mute".to_string(),
+            decision_timestamp: 1.5,
+            capture_timestamp: 0.0,
+        }, 3);
+        let outcome = sync.register_decision(ModerationDecisionEvent {
+            chunk_index: 9,
+            action: action.to_string(),
+            decision_timestamp: 1.6,
+            capture_timestamp: 0.0,
+        }, 3);
+        assert_eq!(outcome, InterceptOutcome::PassThrough);
+        assert_eq!(sync.consume_pending(9), Some(SubstitutionKind::Silence));
+    }
+}
+
+#[test]
+fn test_delay_buffer_reset_rewinds_cursors() {
+    let mut buffer = DelayBuffer::new(DelayBufferConfig::default());
+    let chunk = vec![0u8; 8000];
+    for _ in 0..10 {
+        buffer.push_chunk(chunk.clone());
+    }
+    assert!(buffer.write_cursor() > 0);
+    assert!(buffer.read_cursor() > 0);
+    assert!(buffer.buffered_chunks() > 0);
+
+    buffer.reset();
+    assert_eq!(buffer.write_cursor(), 0);
+    assert_eq!(buffer.read_cursor(), 0);
+    assert_eq!(buffer.buffered_chunks(), 0);
+}
+
+#[test]
+fn test_decision_sync_reset_clears_pending_and_counts() {
+    let mut sync = DecisionSync::new();
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 3,
+        action: "mute".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 0);
+    // Second decision → late (chunk 0 < read_cursor after a consume below)
+    sync.register_decision(ModerationDecisionEvent {
+        chunk_index: 0,
+        action: "mute".to_string(),
+        decision_timestamp: 1.5,
+        capture_timestamp: 0.0,
+    }, 5);
+    assert!(sync.consume_pending(3).is_some()); // pending existed
+    assert!(sync.stats().intercept_count > 0);
+
+    sync.reset();
+    let stats = sync.stats();
+    assert_eq!(stats.intercept_count, 0);
+    assert_eq!(stats.pass_through_count, 0);
+    assert_eq!(stats.late_count, 0);
+    assert_eq!(stats.no_decision_count, 0);
+    // Pending map empty: same index now resolves as no_decision
+    assert!(sync.consume_pending(3).is_none());
+}
+
+#[test]
 fn test_decision_sync_stats_miss_rate() {
     let mut sync = DecisionSync::new();
     // 2 late decisions

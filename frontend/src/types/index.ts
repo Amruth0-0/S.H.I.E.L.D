@@ -13,7 +13,7 @@ export type Emotion =
   | 'contempt'
   | 'excited';
 
-export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify';
+export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify' | 'flag_for_review';
 
 export type SessionStatus = 'active' | 'inactive' | 'flagged';
 
@@ -91,11 +91,30 @@ export type WsMessageType =
   | 'processing_status'
   | 'error'
   | 'ping'
-  | 'pong';
+  | 'pong'
+  | 'chunk_processed'
+  | 'chunk_filtered'
+  | 'connection_established';
 
 export interface WsMessage<T = unknown> {
   type: WsMessageType;
   payload: T;
+}
+
+/** Payload emitted by the backend on `chunk_processed` WebSocket messages. */
+export interface ChunkProcessedEvent {
+  type: 'chunk_processed';
+  chunk_id: string;
+  session_id: string;
+  start_ms: number;
+  end_ms: number;
+  start_chunk_idx: number;
+  end_chunk_idx: number;
+  is_speech: boolean;
+  speech_ratio: number;
+  status?: string;
+  action?: ModerationAction;
+  toxicity?: unknown;
 }
 
 // ─── API Responses ────────────────────────────────────────────────────────────

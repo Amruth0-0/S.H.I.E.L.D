@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
 import { wsService } from '../services/websocket.service';
+import { startChunkDecisionBridge } from '../services/chunkDecisionBridge';
 import type {
   AudioSource,
   NativeAudioError,
@@ -46,11 +47,14 @@ export function useNativeAudio(): UseNativeAudioReturn {
   // Track whether we're paused in-memory (native shell keeps capturing;
   // we just stop forwarding chunks to the WebSocket).
   const isPausedRef = useRef(false);
+  // Disconnects the WebSocket → native-shell decision bridge.
+  const decisionBridgeRef = useRef<(() => void) | null>(null);
 
   // ─── Cleanup on unmount ─────────────────────────────────────────────────
 
   useEffect(() => {
     return () => {
+      decisionBridgeRef.current?.();
       nativeAudioBridge.stopCapture().catch(() => {});
     };
   }, []);
@@ -93,6 +97,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
     setAudioSource(source);
     setNativeError(null);
     isPausedRef.current = false;
+    decisionBridgeRef.current?.();
+    decisionBridgeRef.current = startChunkDecisionBridge();
 
     await nativeAudioBridge.startCapture(
       source,
@@ -100,7 +106,12 @@ export function useNativeAudio(): UseNativeAudioReturn {
       (chunk) => {
         if (isPausedRef.current) return;
         if (wsService.status === 'connected') {
-          wsService.sendBinary(new Uint8Array(chunk.data).buffer);
+          // Binary frame = [uint32 LE seq][PCM payload] (see backend wire contract)
+          const pcm = new Uint8Array(chunk.data);
+          const buf = new ArrayBuffer(4 + pcm.byteLength);
+          new DataView(buf).setUint32(0, chunk.seq >>> 0, true);
+          new Uint8Array(buf, 4).set(pcm);
+          wsService.sendBinary(buf);
         }
       },
       // onError — surface native error in UI
@@ -125,6 +136,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
 
   const stopCapture = useCallback(async () => {
     await nativeAudioBridge.stopCapture();
+    decisionBridgeRef.current?.();
+    decisionBridgeRef.current = null;
     isPausedRef.current = false;
     setStatus('idle');
     setNativeError(null);

@@ -70,6 +70,7 @@ import time
 from typing import Optional
 
 from app.logger import logger
+from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, MockSERInference, SERResult
 from pipeline.asr_service import ASRService, MockASRService, ASRResult
@@ -119,6 +120,8 @@ class ModerationPipeline:
         session_id: str,
         sample_rate: int = 16000,
         rolling_pcm_window: Optional[bytes] = None,
+        start_chunk_idx: int = 0,
+        end_chunk_idx: int = 0,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -138,6 +141,20 @@ class ModerationPipeline:
         """
         if not pcm_bytes:
             raise ValueError("pcm_bytes must not be empty.")
+
+        # The decision's chunk range must span the audio that was actually
+        # analyzed: the full ASR rolling window when one is provided, else
+        # just the triggering chunk.  Window sizes (250 ms shell slots) are
+        # capped at the ASR window (≤ 16 slots) and clamped to the audio held.
+        _slot_bytes = max(
+            1, settings.SAMPLE_RATE * settings.bytes_per_sample * 250 // 1000
+        )
+        _transcribed = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        _held_slots = max(0, len(_transcribed) // _slot_bytes)
+        _span = min(16, _held_slots)
+        # Clamp the whole range so it stays within >= 0 and inside the held audio.
+        start_chunk_idx = max(0, min(start_chunk_idx, max(0, _held_slots - _span)))
+        end_chunk_idx = start_chunk_idx + _span
 
         pipeline_start = time.perf_counter()
 
@@ -159,6 +176,8 @@ class ModerationPipeline:
                 toxicity_result=None,
                 config=self._config,
                 total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
             )
 
         # ── Stage 2: ASR ───────────────────────────────────────────────────────
@@ -180,6 +199,8 @@ class ModerationPipeline:
                 toxicity_result=None,
                 config=self._config,
                 total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
             )
 
         # ── Stage 3: Toxicity ──────────────────────────────────────────────────
@@ -202,6 +223,8 @@ class ModerationPipeline:
             toxicity_result=toxicity_result,
             config=self._config,
             total_latency_ms=total_ms,
+            start_chunk_idx=start_chunk_idx,
+            end_chunk_idx=end_chunk_idx,
         )
 
     # ── Private stage runners with timeout handling ────────────────────────────

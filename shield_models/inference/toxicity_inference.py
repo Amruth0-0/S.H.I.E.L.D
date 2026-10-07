@@ -16,6 +16,8 @@ from typing import Any, Dict, Optional, Union
 
 import numpy as np
 
+from shield_models.pipeline.thresholds import load_thresholds
+
 logger = logging.getLogger(__name__)
 
 # ─── Optional Heavy Imports ───────────────────────────────────────────────────
@@ -59,9 +61,18 @@ class ToxicityInference:
         censor_threshold: float = TOXICITY_CENSOR_THRESHOLD,
         use_onnx: bool = True,
         tokenizer_name: str = "distilbert-base-uncased",
+        thresholds_path: Optional[Union[str, Path]] = None,
     ) -> None:
         self.censor_threshold = censor_threshold
         self.use_onnx = use_onnx
+
+        # Calibrated inference thresholds (T=1.0 fallback when missing).
+        self.thresholds = load_thresholds(
+            thresholds_path
+            if thresholds_path is not None
+            else Path("shield_models/exported/thresholds.json")
+        )
+        self.temperature = self.thresholds["toxicity_temperature"]
 
         # Locate weights prioritizing quantized INT8 and valid ONNX binaries (> 1 KB)
         int8_onnx = Path("shield_models/exported/toxicity_model_int8.onnx")
@@ -139,7 +150,7 @@ class ToxicityInference:
             Dict containing:
               - ``'toxicity_score'``: Float score between 0.0 (non-toxic) and 1.0 (highly toxic).
               - ``'censor_flag'``: True if toxicity_score >= censor_threshold.
-              - ``'label'``: String 'toxic' or 'non_toxic'.
+              - ``'label'``: String 'toxic' or 'safe'.
               - ``'latency_ms'``: Inference duration in milliseconds.
         """
         start_time = time.perf_counter()
@@ -153,7 +164,7 @@ class ToxicityInference:
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
         censor_flag = bool(score >= self.censor_threshold)
-        label = "toxic" if score >= 0.50 else "non_toxic"
+        label = "toxic" if score >= 0.50 else "safe"
 
         return {
             "toxicity_score": round(float(score), 4),
@@ -190,9 +201,9 @@ class ToxicityInference:
             logits = outputs[0][0]
             # Binary classification sigmoid or softmax
             if len(logits) == 2:
-                probs = self._softmax(logits)
+                probs = self._softmax(logits / self.temperature)
                 return float(probs[1])
-            return float(self._sigmoid(logits[0]))
+            return float(self._sigmoid(logits[0] / self.temperature))
 
         if self._pytorch_model is not None and _TORCH_AVAILABLE:
             with torch.no_grad():
@@ -200,14 +211,14 @@ class ToxicityInference:
                 mask_t = torch.from_numpy(attention_mask)
                 out = self._pytorch_model(input_ids=ids_t, attention_mask=mask_t)
                 logits = out.logits[0].numpy() if hasattr(out, "logits") else out[0].numpy()
-                probs = self._softmax(logits)
+                probs = self._softmax(logits / self.temperature)
                 return float(probs[1])
 
         return self._mock_predict(text)
 
     def _mock_predict(self, text: str) -> float:
         """Deterministic mock toxicity calculation based on toxic keywords and string hashing."""
-        toxic_keywords = ["hate", "disgusting", "garbage", "kill", "die", "attack", "toxic", "threat", "violence"]
+        toxic_keywords = ["hate", "disgusting", "garbage", "kill", "kil", "die", "attack", "toxic", "threat", "violence", "trash", "ugly"]
         low_text = text.lower()
 
         # If explicit toxic keyword present

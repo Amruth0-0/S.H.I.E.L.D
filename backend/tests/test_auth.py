@@ -116,6 +116,11 @@ class TestAuthEndpoints:
         assert body["user"]["username"] == unique_user
 
     async def test_register_duplicate_username(self, client: AsyncClient):
+        # Ensure the user exists, then registering it again must conflict.
+        await client.post("/auth/register", json={
+            "username": "testuser_auth",
+            "password": "securepassword1"
+        })
         resp = await client.post("/auth/register", json={
             "username": "testuser_auth",
             "password": "anotherpassword"
@@ -123,6 +128,10 @@ class TestAuthEndpoints:
         assert resp.status_code == 409
 
     async def test_login_success(self, client: AsyncClient):
+        await client.post("/auth/register", json={
+            "username": "testuser_auth",
+            "password": "securepassword1"
+        })
         resp = await client.post("/auth/login", json={
             "username": "testuser_auth",
             "password": "securepassword1"

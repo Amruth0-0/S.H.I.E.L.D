@@ -158,7 +158,10 @@ class WebSocketService {
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data) as WsMessage;
-          this._dispatch(message.type, message.payload);
+          // Backend emits flat payloads ({type, ...fields}); fall back to the
+          // whole message when there is no nested `payload` member.
+          const payload = (message as { payload?: unknown }).payload ?? message;
+          this._dispatch(message.type, payload);
           this._dispatch('*', message);
         } catch {
           console.error('[WebSocketService] Failed to parse message:', event.data);

@@ -32,6 +32,8 @@ except Exception as _e:
     logger.warning(f"Could not load ToxicityInference module: {_e}")
     toxicity_model = None
 
+from pipeline.moderation_pipeline import default_pipeline
+
 router = APIRouter()
 
 
@@ -212,11 +214,21 @@ async def websocket_audio_endpoint(
             if not data:
                 continue
 
+            # ── Wire contract: [uint32-LE shell seq (4 B)][PCM payload] ──────
+            if len(data) < 4:
+                logger.warning("[WS] Truncated frame (no seq header) — dropped")
+                continue
+            import struct
+
+            seq = struct.unpack_from("<I", data, 0)[0]
+            pcm = data[4:]
+            chunker.register_frame(seq)
+
             # Update session metrics
-            session.bytes_received += len(data)
+            session.bytes_received += len(pcm)
 
             # 6. Append to Rolling Buffer
-            buffer.append(data)
+            buffer.append(pcm)
 
             # 7. Extract fixed 500ms / 250ms overlap chunks
             new_chunks = chunker.process_buffer(buffer)
@@ -231,8 +243,29 @@ async def websocket_audio_endpoint(
                     session.speech_chunks += 1
                     tox_result = None
                     if toxicity_model is not None:
-                        # Placeholder text scoring when audio snippet ready for toxicity analysis
-                        tox_result = toxicity_model.predict("Sample speech snippet")
+                        # Placeholder text scoring when audio snippet ready for toxicity analysis;
+                        # the model call is synchronous ONNX work, so offload
+                        # from the streaming event loop.
+                        import asyncio
+
+                        tox_result = await asyncio.get_running_loop().run_in_executor(
+                            None, toxicity_model.predict, "Sample speech snippet"
+                        )
+
+                    # Run the moderation pipeline so the webview receives a
+                    # real decision (action) for this chunk over the WS.
+                    decision_action = None
+                    try:
+                        decision = await default_pipeline.process(
+                            pcm_bytes=chunk["pcm_data"],
+                            session_id=session_id,
+                            sample_rate=settings.SAMPLE_RATE,
+                            start_chunk_idx=chunk.get("start_chunk_idx", 0),
+                            end_chunk_idx=chunk.get("end_chunk_idx", 0),
+                        )
+                        decision_action = decision.action
+                    except Exception as exc:
+                        logger.error(f"[WS] moderation pipeline error: {exc}")
 
                     # Send confirmation & metadata for non-silent chunk ready for ML inference
                     payload = {
@@ -241,10 +274,14 @@ async def websocket_audio_endpoint(
                         "session_id": session_id,
                         "start_ms": chunk["start_ms"],
                         "end_ms": chunk["end_ms"],
+                        "start_chunk_idx": chunk.get("start_chunk_idx", 0),
+                        "end_chunk_idx": chunk.get("end_chunk_idx", 0),
                         "is_speech": True,
                         "speech_ratio": speech_ratio,
                         "status": "forwarded_to_inference"
                     }
+                    if decision_action is not None:
+                        payload["action"] = decision_action
                     if tox_result is not None:
                         payload["toxicity"] = tox_result
 

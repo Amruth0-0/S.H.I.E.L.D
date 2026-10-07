@@ -208,6 +208,8 @@ async def create_decision_record(
         toxicity_latency_ms=decision.toxicity_latency_ms,
         total_latency_ms=decision.total_latency_ms,
         timestamp=decision.timestamp,
+        start_chunk_idx=decision.start_chunk_idx,
+        end_chunk_idx=decision.end_chunk_idx,
     )
     db.add(row)
     await db.flush()
@@ -308,6 +310,8 @@ async def persist_moderation_event(
         "toxicity_latency_ms": decision.toxicity_latency_ms,
         "total_latency_ms": decision.total_latency_ms,
         "timestamp": decision.timestamp,
+        "start_chunk_idx": decision.start_chunk_idx,
+        "end_chunk_idx": decision.end_chunk_idx,
     }
     audit_row = await create_audit_entry(
         db,
