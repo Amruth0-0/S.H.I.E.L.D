@@ -49,11 +49,26 @@ Native Shell (Rust / cpal)
    (matches decision → buffered chunk_index)
 ```
 
-### Key Insight
+### Index Contract (authoritative)
 
-The `write_cursor` counter increments with every captured chunk.  The backend receives the same chunk over WebSocket and returns a decision tagged with the same `chunk_index`.  `DecisionSync` uses this index to substitute the still-buffered chunk before `read_cursor` advances past it.
+One index space spans shell, webview and backend:
 
-**Session reset rule:** the backend recreates its chunk index space (`AudioChunker.chunk_counter`, counters, indices) on every new `/ws/audio/{session_id}` connection, while the shell's `write_cursor` spans the lifetime of `start_audio_capture`.  To keep the two index spaces aligned, the webview invokes the `reset_playback` IPC command on `connection_established`, which calls `DelayBuffer::reset`, `DecisionSync::reset`, and `PlaybackSink::reset` — discarding pre-reconnect audio and rewinding every cursor to 0.
+| Rule | Detail |
+|------|--------|
+| Unit | One 250 ms, 16 kHz mono i16 chunk ("slot"), 8 000 bytes |
+| Index | `seq`: **0-based**, assigned by `PlaybackPipeline` as the `DelayBuffer` write cursor under the same lock that buffers the chunk — so `seq` **is** the buffer slot |
+| Lifetime | Never rewound: not on WS reconnect, not on `stop`/`start_audio_capture`, not on `reset_playback` (those only flush held audio). Only an app restart starts again at 0 |
+| Wire | `[uint32 LE seq][PCM]` binary frame (webview packs `audio_chunk.seq`) |
+| Backend window | `AudioChunker` maps each 500 ms window to the seqs whose bytes it holds: frames `s`, `s+1` → `(s, s+1)` |
+| Ranges | `start_chunk_idx` / `end_chunk_idx` are an **inclusive** range of absolute seqs, end to end (DB, WS payload, `register_moderation_decision`) |
+| ASR window | When ASR runs on a rolling window ending at the triggering chunk, the range is extended back to cover it (`asr_window_range`); fast-path decisions keep the triggering range |
+| Gaps | A seq gap (frames lost upstream) drops the partial window, so no window straddles it, and is counted in `dropped_chunks` |
+
+Consequences:
+
+- **Reconnects need no reset.** A new `/ws/audio/{session_id}` connection gets a fresh `AudioChunker`, but it reads absolute seqs from the frame headers, so its decisions still name the right slots. The webview no longer calls `reset_playback` on `connection_established` (rewinding there raced with in-flight frames and stale decisions).
+- **Flushes are safe.** `PlaybackPipeline::flush` (stop/start capture, delay change, `reset_playback`) drops held audio and pending decisions but keeps the cursor, so any decision for a flushed slot resolves as `Late` and can never hit a later slot.
+- Tests: `frontend/src-tauri/tests/test_index_contract.rs` (capture-style sessions → offending slot silenced) and `backend/tests/test_index_contract.py` (seq-tagged frames over `/ws/audio` → decision indices), across a reconnect, a restart and a gap.
 
 ---
 
@@ -69,14 +84,31 @@ Configurable parameters for the delay buffer.
 | `sample_rate` | `16 000` | Hz |
 | `fade_samples` | `128` | Samples for linear fade at splice boundaries |
 
-The default 2.0 s was chosen to cover the p99 pipeline latency (~800–1 000 ms) with a 2× safety margin.  It should be validated against real measurements and updated via `DelayBufferConfig` at runtime.
+The default 2.0 s was chosen to cover the p99 pipeline latency (~800–1 000 ms) with a 2× safety margin.  It should be validated against real measurements.  At runtime it is set from the Settings page via `set_playback_config` (see Configuration).
+
+Note: a chunk is released on the push that brings `buffered_bytes` to `delay_bytes`, so the effective hold is `delay_seconds − 250 ms` (7 slots at the 2.0 s default).
 
 ## `delay_buffer.rs`
 
 Ring buffer (`VecDeque`) of 250 ms PCM chunks.
 
-- `push_chunk(chunk)` → returns the oldest buffered chunk once `buffered_bytes >= delay_bytes`.  Returns `None` while the buffer is still filling.
-- `write_cursor` / `read_cursor` — monotonically increasing indices used for decision synchronisation.
+- `push_indexed(seq, chunk)` → returns the oldest buffered `(seq, chunk)` once `buffered_bytes >= delay_bytes`; `None` while filling.  `push_chunk(chunk)` is the same with `seq = write_cursor`.
+- `write_cursor` = last pushed seq + 1; `read_cursor` = last released seq + 1 (every index below it has been played).
+- `reset_to(next_seq)` flushes without rewinding; `reset()` (rewind to 0) is for tests only.
+
+## `playback.rs`
+
+`PlaybackPipeline` = `DelayBuffer` + `DecisionSync` + `Interceptor` + `PlaybackConfig`, shared app-wide in `CaptureState` (one instance ⇒ one seq counter).
+
+- `on_captured_frame(seq, chunk)` — buffer the chunk; on release substitute it if a decision is pending for exactly that seq.
+- `register_range(start, end, action, decision_ts, capture_ts)` — per-slot registration over the inclusive range.
+- `set_config(PlaybackConfig)` — delay / intercept enable / mask substitution; a change of effective delay flushes held audio.
+- `flush()` — drop held audio + pending decisions, keep the index space.
+
+## `audio/dsp.rs` and `audio/routing.rs`
+
+- `FrameAssembler` downmixes and linearly resamples any capture format (e.g. 48 kHz stereo f32) to 16 kHz mono i16 and cuts exact 4 000-sample frames, so one `seq` is always 250 ms of wall-clock audio. `OutputResampler` converts the 16 kHz sink back to the output device's rate/channels/format.
+- `feedback_loop_risk`: capturing `system_audio` from the monitor of the default output and playing back to the default output loops the delayed audio into itself. Playback is disabled for such monitors; route the source app to a dedicated null sink (`pactl load-module module-null-sink sink_name=shield_in`) and S.H.I.E.L.D. prefers that sink's monitor and plays the intercepted audio to the real output.
 
 ## `intercept.rs`
 
@@ -92,11 +124,12 @@ Matches incoming backend decisions to buffered chunks.
 
 - `register_decision(event, read_cursor)` — inserts a pending substitution or logs a late decision.
 - `consume_pending(chunk_index)` — called when a chunk is about to be released; returns `Some(kind)` if substitution is needed.
-- Tracks `intercept_count`, `late_count`, `no_decision_count` for evaluation.
+- Tracks `intercept_count`, `late_count` (late **mute/mask** slots), `late_pass_through_count` (late allow/warn — nothing to intercept), `no_decision_count`.
+- `miss_rate = late_count / (intercept_count + late_count)`: the share of mute/mask slots that played before their decision arrived. Released chunks without any decision do not dilute it.
 
 ### Late-Decision Fallback
 
-When a decision arrives with `chunk_index < read_cursor` (chunk already left the buffer), the system falls back to **Phase 1 post-hoc mode**: the decision is logged at `WARN` level with the `[LATE_DECISION]` prefix and no audio substitution is attempted.
+When a decision arrives with `chunk_index < read_cursor` (chunk already left the buffer), the system falls back to **Phase 1 post-hoc mode**: no audio substitution is attempted, and mute/mask decisions are logged at `WARN` level with the `[LATE_DECISION]` prefix.  `latency_ms` in that line is `decision_timestamp − capture_timestamp`, where the capture timestamp is the real `capture_ts` the shell attached to that seq's `audio_chunk` event (the webview keeps a seq → `capture_ts` map and sends it with the decision).
 
 This strategy was chosen because:
 1. It preserves audio quality — never silences audio based on stale data.
@@ -130,23 +163,21 @@ CLI script to evaluate intercept effectiveness from a JSONL events file.
 
 ---
 
-# IPC Contract Addendum
+# IPC Contract (decision feedback)
 
-This feature introduces a new IPC event direction: **backend → native shell** (decision feedback).
-
-Because Issue #5 / Native Shell have not yet finalised the IPC contract, the decision feedback channel shape must be agreed jointly before final integration.  The `ModerationDecisionEvent` struct in `decision_sync.rs` defines the expected payload:
+Decisions flow backend → webview (`chunk_processed` over the WS) → shell (`register_moderation_decision`, `frontend/src/services/chunkDecisionBridge.ts`):
 
 ```typescript
-// Proposed Tauri IPC event: "moderation_decision"
-interface ModerationDecisionPayload {
-  chunk_index: number;       // matches write_cursor at capture time
-  action: string;            // "allow" | "warn" | "mask" | "mute" | "flag_for_review"
-  decision_timestamp: number; // Unix epoch seconds
-  capture_timestamp: number;  // Unix epoch seconds (from audio_chunk timestamp)
-}
+invoke('register_moderation_decision', {
+  chunkIndex: number,        // start_chunk_idx — first seq (inclusive)
+  endChunkIdx: number,       // end_chunk_idx — last seq (inclusive)
+  action: string,            // "allow" | "warn" | "mask" | "mute" | "flag_for_review"
+  decisionTimestamp: number, // Unix seconds, when the webview received it
+  captureTimestamp: number,  // Unix seconds, audio_chunk.capture_ts of chunkIndex
+}) // → "idx:Outcome, ..." per slot
 ```
 
-This is a **proposal**, not a final contract.  The shape must be ratified with whoever owns Issue #5/Native Shell before implementation of the IPC wiring.
+`set_playback_config` and `reset_playback` are described in `frontend-native-bridge.md`.
 
 ---
 
@@ -173,12 +204,15 @@ A 2 s delay falls within the range used by broadcast television (7 s) and is bel
 
 # Configuration
 
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `DELAY_BUFFER_SECONDS` | `f64` | `2.0` | Audio delay window |
-| `DELAY_BUFFER_FADE_SAMPLES` | `usize` | `128` | Splice fade length |
+Runtime settings come from the Settings page (`src/services/playbackConfig.ts`), are stored in localStorage, and are pushed to the shell with `set_playback_config` on save and before every capture start:
 
-These can be set at application startup via `DelayBufferConfig`.  A future Tauri IPC command (`set_buffer_delay`) can expose runtime tuning without restart.
+| Setting | IPC field | Default | Effect |
+|---------|-----------|---------|--------|
+| Delay window | `delaySeconds` (0.25–10) | `2.0` | Hold time; changing it flushes held audio |
+| Enable intercept buffer | `interceptEnabled` | `true` | `false` = zero delay, decisions ignored (post-hoc) |
+| Flagged segment action | `substitutionMode` | `silence` | What `mask` plays (`silence` / `beep`); `mute` is always silence |
+
+`fade_samples` (128) is fixed at startup in `DelayBufferConfig`.
 
 ---
 
@@ -190,9 +224,15 @@ frontend/src-tauri/src/
   delay_buffer.rs      — Ring buffer
   intercept.rs         — Audio substitution
   decision_sync.rs     — Decision/chunk matching + late-decision handling
+  playback.rs          — PlaybackPipeline / PlaybackConfig / PlaybackSink
+  audio/dsp.rs         — Capture/playback format conversion
+  audio/routing.rs     — system_audio device choice + feedback guard
 
 frontend/src-tauri/tests/
-  test_delay_buffer.rs — Unit tests
+  test_delay_buffer.rs   — Unit tests
+  test_playback_e2e.rs   — Headless pipeline substitution
+  test_index_contract.rs — seq ↔ slot contract across reconnect/restart
+  test_audio_dsp.rs      — Resampling + routing guard
 
 backend/pipeline/
   latency_logger.py    — Structured latency logging
@@ -204,6 +244,7 @@ backend/evaluation/
 
 backend/tests/
   test_latency_logger.py — Unit tests
+  test_index_contract.py — seq-tagged frames over /ws/audio → decision ranges
 ```
 
 ---
