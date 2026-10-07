@@ -217,6 +217,11 @@ async def create_decision_record(
     return row
 
 
+async def get_decision_by_id(db: AsyncSession, decision_id: int) -> Optional[Decision]:
+    result = await db.execute(select(Decision).where(Decision.id == decision_id))
+    return result.scalars().first()
+
+
 async def get_last_decision_for_session(
     db: AsyncSession, session_id: str
 ) -> Optional[Decision]:

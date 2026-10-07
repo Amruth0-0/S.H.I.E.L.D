@@ -16,12 +16,14 @@ Design
 - Passwords are hashed with bcrypt before storage; plain text never persists.
 - Tokens use PyJWT HS256 with expiry claims enforced on every request.
 - Auth scope: multi-user (any number of accounts can be registered).
-  Documented in docs/retention_and_auth_policy.md.
+  Self-registered accounts get the least-privileged "user" role; moderator /
+  admin roles are granted by an operator (see docs/retention_and_auth_policy.md).
+- /auth/login locks a username / client IP after repeated failures (HTTP 429).
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +31,8 @@ from db.session import get_db
 from db import crud
 from auth.password import hash_password, verify_password
 from auth.jwt_handler import create_access_token, create_refresh_token, decode_token
+from auth.permissions import ROLE_USER
+from auth.rate_limit import login_rate_limiter
 import jwt
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -42,8 +46,8 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., description="Registered username.")
-    password: str = Field(..., description="Plain-text password.")
+    username: str = Field(..., max_length=64, description="Registered username.")
+    password: str = Field(..., max_length=128, description="Plain-text password.")
 
 
 class RefreshRequest(BaseModel):
@@ -90,7 +94,7 @@ class RefreshResponse(BaseModel):
     status_code=status.HTTP_201_CREATED,
     summary="Register a new user account",
     description=(
-        "Create a new moderator account. Usernames must be unique. "
+        "Create a new account with the 'user' role. Usernames must be unique. "
         "Passwords are hashed with bcrypt before storage — plain text is never persisted."
     ),
     responses={
@@ -111,7 +115,7 @@ async def register(
         )
 
     hashed = hash_password(request.password)
-    user = await crud.create_user(db, username=request.username, hashed_password=hashed)
+    user = await crud.create_user(db, username=request.username, hashed_password=hashed, role=ROLE_USER)
 
     # Emit audit log entry for user registration
     await crud.create_audit_entry(
@@ -136,17 +140,36 @@ async def register(
     responses={
         200: {"description": "Authentication successful."},
         401: {"description": "Invalid credentials."},
+        429: {"description": "Too many failed attempts; retry after the Retry-After delay."},
     },
 )
 async def login(
     request: LoginRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> LoginResponse:
     """Authenticate user and issue JWT tokens."""
     from app.config import settings
 
+    client_ip = http_request.client.host if http_request.client else None
+    limiter_keys = login_rate_limiter.keys(request.username, client_ip)
+    retry_after = login_rate_limiter.retry_after(limiter_keys)
+    if retry_after:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     user = await crud.get_user_by_username(db, request.username)
     if user is None or not verify_password(request.password, user.hashed_password):
+        login_rate_limiter.record_failure(limiter_keys)
+        await crud.create_audit_entry(
+            db,
+            event_type="auth_login_failed",
+            payload={"username": request.username},
+        )
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password.",
@@ -159,6 +182,7 @@ async def login(
             detail="Account is disabled.",
         )
 
+    login_rate_limiter.record_success(request.username)
     access_token = create_access_token(user.id, user.username, user.role)
     refresh_token = create_refresh_token(user.id, user.username, user.role)
 
