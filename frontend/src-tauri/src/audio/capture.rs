@@ -363,6 +363,7 @@ pub async fn reset_playback(state: State<'_, CaptureState>) -> Result<(), String
 #[tauri::command]
 pub async fn register_moderation_decision(
     chunk_index: u64,
+    end_chunk_idx: u64,
     action: String,
     decision_timestamp: f64,
     capture_timestamp: f64,
@@ -374,14 +375,20 @@ pub async fn register_moderation_decision(
         .ok_or_else(|| "playback_not_started".to_string())?;
     let mut pb = playback.lock().unwrap();
     let read_cursor = pb.read_cursor();
-    let outcome = pb.register_decision(
-        ModerationDecisionEvent {
-            chunk_index,
-            action,
-            decision_timestamp,
-            capture_timestamp,
-        },
-        read_cursor,
-    );
-    Ok(format!("{outcome:?}"))
+    let start = chunk_index.min(end_chunk_idx);
+    let end = chunk_index.max(end_chunk_idx);
+    let mut outcomes = Vec::new();
+    for idx in start..=end {
+        let outcome = pb.register_decision(
+            ModerationDecisionEvent {
+                chunk_index: idx,
+                action: action.clone(),
+                decision_timestamp,
+                capture_timestamp,
+            },
+            read_cursor,
+        );
+        outcomes.push(format!("{idx}:{outcome:?}"));
+    }
+    Ok(outcomes.join(", "))
 }

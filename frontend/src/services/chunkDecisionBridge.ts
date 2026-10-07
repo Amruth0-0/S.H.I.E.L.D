@@ -21,6 +21,7 @@ async function invokeRegisterDecision(event: ChunkProcessedEvent): Promise<void>
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('register_moderation_decision', {
       chunkIndex: event.start_chunk_idx,
+      endChunkIdx: event.end_chunk_idx,
       action: event.action ?? 'allow',
       decisionTimestamp: Date.now() / 1000,
       captureTimestamp: Date.now() / 1000,
