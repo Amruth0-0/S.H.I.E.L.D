@@ -28,8 +28,8 @@ describe('chunkDecisionBridge', () => {
 
   it('forwards the inclusive seq range with the real capture timestamp', async () => {
     recordCaptureTimestamp(40, 1_700_000_000.25);
-    wsService._dispatch('chunk_processed', {
-      type: 'chunk_processed',
+    wsService._dispatch('chunk_decision', {
+      type: 'chunk_decision',
       start_chunk_idx: 40,
       end_chunk_idx: 41,
       action: 'mute',
@@ -47,6 +47,16 @@ describe('chunkDecisionBridge', () => {
     });
     // decision time is "now", so latency is measured against real capture.
     expect(args.decisionTimestamp - args.captureTimestamp).toBeGreaterThan(1);
+  });
+
+  it('ignores chunk_processed acknowledgements (they carry no action)', async () => {
+    wsService._dispatch('chunk_processed', {
+      type: 'chunk_processed',
+      start_chunk_idx: 40,
+      end_chunk_idx: 41,
+    });
+    await flush();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('does not reset the shell pipeline on a new WS session', async () => {
