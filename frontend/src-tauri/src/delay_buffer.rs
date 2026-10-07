@@ -12,13 +12,14 @@ use crate::config::DelayBufferConfig;
 #[allow(dead_code)]
 pub struct DelayBuffer {
     config: DelayBufferConfig,
-    /// Ring of complete 250ms chunks.
-    chunks: VecDeque<Vec<u8>>,
+    /// Ring of complete 250ms chunks, each tagged with its shell `seq`.
+    chunks: VecDeque<(u64, Vec<u8>)>,
     /// Total bytes currently held in the buffer.
     buffered_bytes: usize,
-    /// Monotonically increasing chunk counter (wraps never in practice).
+    /// Index (`seq`) the next pushed chunk will get: last pushed seq + 1.
     write_cursor: u64,
-    /// Cursor pointing at the next chunk to release.
+    /// Index (`seq`) of the next chunk to release: last released seq + 1.
+    /// Every index `< read_cursor` has already left the buffer.
     read_cursor: u64,
 }
 
@@ -34,21 +35,38 @@ impl DelayBuffer {
         }
     }
 
-    /// Pushes a new chunk to the back of the buffer.
+    /// Pushes a new chunk to the back of the buffer, indexed by `write_cursor`.
     ///
     /// If the buffer has reached or exceeded its configured delay capacity,
     /// this pops the oldest chunk from the front and returns it, advancing
     /// the read cursor. Otherwise, returns `None`.
     pub fn push_chunk(&mut self, chunk: Vec<u8>) -> Option<Vec<u8>> {
+        let seq = self.write_cursor;
+        self.push_indexed(seq, chunk).map(|(_, c)| c)
+    }
+
+    /// Pushes the chunk captured as shell slot `seq` (the same `seq` that is
+    /// sent to the backend in the binary frame header) and returns the
+    /// released `(seq, chunk)`, if any.
+    ///
+    /// `seq` must be strictly increasing; it becomes the index decisions
+    /// are matched against, so buffer slot == backend chunk index by
+    /// construction (see `.superpowers/context/delay-buffer-intercept.md`).
+    pub fn push_indexed(&mut self, seq: u64, chunk: Vec<u8>) -> Option<(u64, Vec<u8>)> {
+        debug_assert!(seq >= self.write_cursor, "seq must not go backwards");
+        if self.chunks.is_empty() {
+            // Nothing held: everything before `seq` has (conceptually) left.
+            self.read_cursor = seq;
+        }
         self.buffered_bytes += chunk.len();
-        self.chunks.push_back(chunk);
-        self.write_cursor += 1;
+        self.chunks.push_back((seq, chunk));
+        self.write_cursor = seq + 1;
 
         if self.buffered_bytes >= self.config.delay_bytes() {
-            if let Some(released_chunk) = self.chunks.pop_front() {
+            if let Some((released_seq, released_chunk)) = self.chunks.pop_front() {
                 self.buffered_bytes -= released_chunk.len();
-                self.read_cursor += 1;
-                return Some(released_chunk);
+                self.read_cursor = released_seq + 1;
+                return Some((released_seq, released_chunk));
             }
         }
         None
@@ -65,17 +83,25 @@ impl DelayBuffer {
     }
 
     /// Clears all buffered state and rewinds both cursors to zero.
-    ///
-    /// Called when the backend starts a new streaming session (fresh
-    /// AudioChunker on the server): resetting here keeps the shell's
-    /// 250 ms write cursor aligned with the server's 500 ms window
-    /// indices (`start_chunk_idx = 2*(k-1)`), which would otherwise
-    /// drift on WS reconnect.
     pub fn reset(&mut self) {
+        self.reset_to(0);
+    }
+
+    /// Clears all buffered audio and places both cursors at `next_seq`.
+    ///
+    /// The shell never rewinds `seq` in production (it is monotonic for
+    /// the lifetime of the app), so a flush keeps the index space intact:
+    /// any decision for an index `< next_seq` is reported as late.
+    pub fn reset_to(&mut self, next_seq: u64) {
         self.chunks.clear();
         self.buffered_bytes = 0;
-        self.write_cursor = 0;
-        self.read_cursor = 0;
+        self.write_cursor = next_seq;
+        self.read_cursor = next_seq;
+    }
+
+    /// Replaces the delay configuration (takes effect on the next push).
+    pub fn set_config(&mut self, config: DelayBufferConfig) {
+        self.config = config;
     }
 
     /// Returns the current read cursor (total chunks released).
