@@ -1,7 +1,7 @@
 //! Audio capture — IPC commands for starting and stopping native audio capture.
 //!
 //! # Design
-//! Audio capture runs on a dedicated OS thread (spawned by `cpal`).  
+//! Audio capture runs on a dedicated OS thread (spawned by `cpal`).
 //! The capture thread emits `audio_chunk` Tauri events to the webview at a
 //! 250 ms cadence so the frontend can stream binary PCM frames to the
 //! FastAPI WebSocket without changing the backend protocol.
@@ -15,6 +15,10 @@
 //! | Chunk window  | 250 ms                 |
 //! | Chunk bytes   | 16 000 * 0.25 * 2 = 8 000 |
 //!
+//! Devices that do not run at 16 kHz mono i16 (e.g. 48 kHz stereo f32) are
+//! downmixed and resampled by `audio::dsp::FrameAssembler`; playback is
+//! resampled back to the output device's native format.
+//!
 //! # IPC Events emitted
 //! - `audio_chunk`   → `AudioChunkPayload`
 //! - `capture_error` → `CaptureErrorPayload`
@@ -25,15 +29,25 @@
 //! chunk — the webview packs it in before forwarding to the backend.
 //!
 //!   | uint32 seq LE (4 B) | 16 kHz i16 mono PCM payload |
+//!
+//! # Index Contract
+//! `seq` is 0-based and is the chunk's slot in the `DelayBuffer`: it is
+//! assigned by the `PlaybackPipeline` under the same lock that buffers the
+//! chunk, and it is never rewound (not on WS reconnect, not on stop/start),
+//! so a decision for `[start_chunk_idx, end_chunk_idx]` (inclusive) always
+//! names exactly the buffered audio it was computed from.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::audio::dsp::{i16_to_f32, FrameAssembler, OutputResampler};
+use crate::audio::routing::{feedback_loop_risk, pick_system_audio_device};
 use crate::config::DelayBufferConfig;
-use crate::decision_sync::ModerationDecisionEvent;
-use crate::playback::{PlaybackPipeline, PlaybackSink};
+use crate::intercept::SubstitutionKind;
+use crate::playback::{PlaybackConfig, PlaybackPipeline, PlaybackSink};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -41,6 +55,9 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 /// Number of frames per 250 ms chunk at 16 kHz (mono, 16-bit → 2 bytes/frame).
 const FRAMES_PER_CHUNK: usize = (TARGET_SAMPLE_RATE as usize) / 4; // 4 000 frames
 const BYTES_PER_CHUNK:  usize = FRAMES_PER_CHUNK * 2;              // 8 000 bytes
+/// Accepted range for `set_playback_config.delay_seconds`.
+const MIN_DELAY_SECONDS: f64 = 0.25;
+const MAX_DELAY_SECONDS: f64 = 10.0;
 
 // ── Shared State ─────────────────────────────────────────────────────────────
 
@@ -50,13 +67,30 @@ unsafe impl Send for SendStream {}
 unsafe impl Sync for SendStream {}
 
 /// Shared capture state injected via `app.manage()` in `main.rs`.
-/// Holds the active cpal Stream (if any) so `stop_audio_capture` can drop it.
-#[derive(Default)]
+///
+/// The playback pipeline lives for the whole app: it owns the shell `seq`
+/// counter (its `DelayBuffer` write cursor), so keeping one instance is
+/// what guarantees `seq` is never rewound.
 pub struct CaptureState {
     stream: Mutex<Option<SendStream>>,
     output_stream: Mutex<Option<SendStream>>,
-    playback: Mutex<Option<Arc<Mutex<PlaybackPipeline>>>>,
+    playback: Arc<Mutex<PlaybackPipeline>>,
     sink: Arc<Mutex<PlaybackSink>>,
+}
+
+impl Default for CaptureState {
+    fn default() -> Self {
+        Self {
+            stream: Mutex::new(None),
+            output_stream: Mutex::new(None),
+            playback: Arc::new(Mutex::new(PlaybackPipeline::new(
+                DelayBufferConfig::default(),
+                TARGET_SAMPLE_RATE,
+                128,
+            ))),
+            sink: Arc::new(Mutex::new(PlaybackSink::default())),
+        }
+    }
 }
 
 // ── Payload Types ─────────────────────────────────────────────────────────────
@@ -68,10 +102,12 @@ pub struct CaptureState {
 #[derive(Serialize, Clone)]
 pub struct AudioChunkPayload {
     data:      Vec<u8>,
-    timestamp: String,  // ISO 8601
+    timestamp: String,  // Unix seconds (string, legacy)
     source:    String,  // "microphone" | "system_audio"
-    /// Monotonic 1-based shell chunk index (250 ms frame counter).
+    /// 0-based shell slot index == DelayBuffer index (see Index Contract).
     seq:       u64,
+    /// Unix time (seconds, ms precision) the chunk entered the delay buffer.
+    capture_ts: f64,
 }
 
 /// Emitted when a non-recoverable capture error occurs.
@@ -90,26 +126,95 @@ fn emit_error(app: &AppHandle, code: &str, message: &str) {
     });
 }
 
-fn now_iso() -> String {
-    // Use a simple RFC-3339 timestamp without pulling in the chrono crate.
-    // std::time gives us a SystemTime; format it manually.
+fn unix_now() -> f64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
-    // Minimal ISO 8601 — good enough for logging; replace with chrono if precise
-    // sub-second resolution matters.
-    format!("{secs}")
+        .as_secs_f64()
+}
+
+/// Builds an input stream for sample type `T`, handing f32 samples to `on_samples`.
+fn build_input<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut on_samples: impl FnMut(&[f32]) + Send + 'static,
+    err_app: AppHandle,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let mut scratch: Vec<f32> = Vec::new();
+    device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            scratch.clear();
+            scratch.extend(data.iter().map(|s| s.to_sample::<f32>()));
+            on_samples(&scratch);
+        },
+        move |err| {
+            log::error!("[capture] stream error: {err}");
+            emit_error(&err_app, "capture_failed", &err.to_string());
+        },
+        None,
+    )
+}
+
+/// Builds an output stream for sample type `T` that plays the sink,
+/// resampled to the device rate and duplicated to every channel.
+fn build_output<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    sink: Arc<Mutex<PlaybackSink>>,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let channels = config.channels.max(1) as usize;
+    let mut resampler = OutputResampler::new(TARGET_SAMPLE_RATE, config.sample_rate.0);
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            let mut sink = sink.lock().unwrap();
+            let mut pull = || i16_to_f32(sink.pop_sample());
+            for frame in data.chunks_mut(channels) {
+                let y = T::from_sample(resampler.next_sample(&mut pull));
+                frame.fill(y);
+            }
+        },
+        move |err| log::error!("[capture] output stream error: {err}"),
+        None,
+    )
+}
+
+/// Prefers a native 16 kHz mono i16 config (no conversion); otherwise uses
+/// the device default, whatever its rate / channels / sample format.
+fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
+    let native = device
+        .supported_input_configs()
+        .map_err(|e| e.to_string())?
+        .find(|c| {
+            c.channels() == 1
+                && c.sample_format() == cpal::SampleFormat::I16
+                && c.min_sample_rate().0 <= TARGET_SAMPLE_RATE
+                && c.max_sample_rate().0 >= TARGET_SAMPLE_RATE
+        })
+        .map(|c| c.with_sample_rate(cpal::SampleRate(TARGET_SAMPLE_RATE)));
+    match native {
+        Some(c) => Ok(c),
+        None => device.default_input_config().map_err(|e| e.to_string()),
+    }
 }
 
 // ── IPC Commands ──────────────────────────────────────────────────────────────
 
 /// Start native audio capture from `source` ("microphone" | "system_audio").
 ///
-/// Capture runs on a cpal-managed OS thread.  The captured PCM is accumulated
-/// in an internal ring buffer and emitted to the webview as `audio_chunk`
-/// events every 250 ms.
+/// Capture runs on a cpal-managed OS thread. Device samples are converted to
+/// 16 kHz mono i16, cut into 250 ms chunks, pushed through the playback
+/// pipeline (which assigns each chunk its `seq`) and emitted to the webview
+/// as `audio_chunk` events.
 ///
 /// Errors are surfaced via `capture_error` events rather than command return
 /// values so the frontend does not need to await-then-handle on the same call.
@@ -122,12 +227,8 @@ pub async fn start_audio_capture(
     log::info!("[capture] start_audio_capture source={source}");
 
     // Stop any existing capture first.
-    {
-        let mut guard = state.stream.lock().unwrap();
-        if let Some(s) = guard.take() {
-            drop(s);
-        }
-    }
+    state.stream.lock().unwrap().take();
+    state.output_stream.lock().unwrap().take();
 
     let host = cpal::default_host();
 
@@ -141,120 +242,102 @@ pub async fn start_audio_capture(
             // On Linux (PulseAudio/PipeWire) the monitor source appears as an
             // input device with " monitor" suffix.  On Windows WASAPI loopback
             // uses a separate host; on macOS a virtual driver is required.
-            // For now: attempt to find a loopback/monitor device; fall back to
-            // default input with a warning.
-            host.input_devices()
-                .map_err(|e| e.to_string())?
-                .find(|d| {
-                    d.name()
-                        .map(|n| n.to_lowercase().contains("monitor"))
-                        .unwrap_or(false)
-                })
-                .or_else(|| host.default_input_device())
-                .ok_or_else(|| "loopback_unavailable".to_string())?
+            // Prefer the dedicated "shield" null-sink monitor (see
+            // audio::routing); fall back to default input with a warning.
+            let mut devices: Vec<cpal::Device> =
+                host.input_devices().map_err(|e| e.to_string())?.collect();
+            let names: Vec<String> = devices
+                .iter()
+                .map(|d| d.name().unwrap_or_default())
+                .collect();
+            match pick_system_audio_device(&names) {
+                Some(i) => devices.swap_remove(i),
+                None => {
+                    log::warn!("[capture] no monitor source found — using default input");
+                    host.default_input_device()
+                        .ok_or_else(|| "loopback_unavailable".to_string())?
+                }
+            }
         }
         _ => return Err(format!("Unknown source: {source}")),
     };
 
-    log::debug!(
-        "[capture] using device: {}",
-        device.name().unwrap_or_else(|_| "unknown".to_string())
+    let device_name = device.name().unwrap_or_else(|_| "unknown".to_string());
+    log::debug!("[capture] using device: {device_name}");
+
+    let supported = pick_input_config(&device)?;
+    let sample_format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    log::info!(
+        "[capture] stream config: {} Hz, {} ch, {:?} → 16 kHz mono i16",
+        config.sample_rate.0, config.channels, sample_format
     );
 
-    // Prefer 16 kHz mono; fall back to whatever the device supports.
-    let config = device
-        .supported_input_configs()
-        .map_err(|e| e.to_string())?
-        .find(|c| {
-            c.channels() == 1
-                && c.min_sample_rate().0 <= TARGET_SAMPLE_RATE
-                && c.max_sample_rate().0 >= TARGET_SAMPLE_RATE
-        })
-        .map(|c| c.with_sample_rate(cpal::SampleRate(TARGET_SAMPLE_RATE)).into())
-        .unwrap_or_else(|| {
-            device
-                .default_input_config()
-                .expect("no default input config")
-                .into()
-        });
+    // A fresh capture run starts with an empty delay buffer but keeps the
+    // seq counter running (see Index Contract).
+    state.playback.lock().unwrap().flush();
+    state.sink.lock().unwrap().reset();
 
-    log::debug!("[capture] stream config: {config:?}");
-
-    // Ring buffer accumulates frames until a full 250 ms chunk is ready.
-    let ring:    Arc<Mutex<Vec<i16>>> = Arc::new(Mutex::new(Vec::with_capacity(FRAMES_PER_CHUNK * 2)));
-    let ring_cb  = Arc::clone(&ring);
-    let app_cb   = app.clone();
-    let source_cb = source.clone();
-
-    // Playback pipeline: DelayBuffer → DecisionSync → Interceptor.
-    let playback = Arc::new(Mutex::new(PlaybackPipeline::new(
-        DelayBufferConfig::default(),
+    let mut assembler = FrameAssembler::new(
+        config.sample_rate.0,
+        config.channels,
         TARGET_SAMPLE_RATE,
-        128,
-    )));
-    let playback_cb = Arc::clone(&playback);
+        FRAMES_PER_CHUNK,
+    );
+    let app_cb = app.clone();
+    let source_cb = source.clone();
+    let playback_cb = Arc::clone(&state.playback);
     let sink_cb = Arc::clone(&state.sink);
-    {
-        let mut guard = state.playback.lock().unwrap();
-        *guard = Some(Arc::clone(&playback));
-    }
 
-    let err_app = app.clone();
-    // Shell-side 250 ms frame counter — included in every `audio_chunk`
-    // payload so the webview can embed it in the binary WS frames.
-    let mut chunk_seq: u64 = 0;
-    let stream = device
-        .build_input_stream(
-            &config,
-            // ── Data callback ── runs on cpal's audio thread ──────────────
-            move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                let mut buf = ring_cb.lock().unwrap();
-                buf.extend_from_slice(data);
+    // ── Data callback ── runs on cpal's audio thread ──────────────────────
+    let on_samples = move |samples: &[f32]| {
+        for frame in assembler.push(samples) {
+            // Convert i16 samples → raw bytes (little-endian).
+            let bytes: Vec<u8> = frame.iter().flat_map(|s| s.to_le_bytes()).collect();
+            debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
 
-                while buf.len() >= FRAMES_PER_CHUNK {
-                    // Extract one chunk's worth of frames.
-                    let chunk_frames: Vec<i16> = buf.drain(..FRAMES_PER_CHUNK).collect();
+            // seq is assigned under the pipeline lock that buffers the
+            // chunk, so seq == DelayBuffer slot by construction.
+            let (seq, released) = {
+                let mut playback = playback_cb.lock().unwrap();
+                let seq = playback.write_cursor();
+                (seq, playback.on_captured_frame(seq, bytes.clone()))
+            };
 
-                    // Convert i16 samples → raw bytes (little-endian).
-                    let bytes: Vec<u8> = chunk_frames
-                        .iter()
-                        .flat_map(|s| s.to_le_bytes())
-                        .collect();
+            let now = unix_now();
+            let _ = app_cb.emit(
+                "audio_chunk",
+                AudioChunkPayload {
+                    data:       bytes,
+                    timestamp:  format!("{}", now as u64),
+                    source:     source_cb.clone(),
+                    seq,
+                    capture_ts: now,
+                },
+            );
 
-                    debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
-                    chunk_seq += 1;
+            if let Some(processed) = released {
+                sink_cb.lock().unwrap().push_chunk(&processed);
+            }
+        }
+    };
 
-                    let _ = app_cb.emit(
-                        "audio_chunk",
-                        AudioChunkPayload {
-                            data:      bytes.clone(),
-                            timestamp: now_iso(),
-                            source:    source_cb.clone(),
-                            seq:       chunk_seq,
-                        },
-                    );
-
-                    // Wire the release path: push through the DelayBuffer;
-                    // DecisionSync + Interceptor may substitute the chunk
-                    // before it reaches the playback sink.
-                    if let Ok(mut playback) = playback_cb.lock() {
-                        if let Some(processed) = playback.on_captured_chunk(bytes) {
-                            sink_cb.lock().unwrap().push_chunk(&processed);
-                        }
-                    }
-                }
-            },
-            // ── Error callback ─────────────────────────────────────────────
-            move |err| {
-                log::error!("[capture] stream error: {err}");
-                emit_error(&err_app, "capture_failed", &err.to_string());
-            },
-            None, // latency hint — use cpal default
-        )
-        .map_err(|e| {
-            emit_error(&app, "capture_failed", &e.to_string());
-            e.to_string()
-        })?;
+    let built = match sample_format {
+        cpal::SampleFormat::I16 => build_input::<i16>(&device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::U16 => build_input::<u16>(&device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::I32 => build_input::<i32>(&device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::F32 => build_input::<f32>(&device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::F64 => build_input::<f64>(&device, &config, on_samples, app.clone()),
+        other => {
+            let msg = format!("unsupported input sample format {other:?}");
+            emit_error(&app, "capture_failed", &msg);
+            return Err(msg);
+        }
+    };
+    let stream = built.map_err(|e| {
+        emit_error(&app, "capture_failed", &e.to_string());
+        e.to_string()
+    })?;
 
     stream.play().map_err(|e| {
         emit_error(&app, "capture_failed", &e.to_string());
@@ -262,50 +345,19 @@ pub async fn start_audio_capture(
     })?;
 
     // Store the input stream so it stays alive (drop = stop).
-    let mut guard = state.stream.lock().unwrap();
-    *guard = Some(SendStream(stream));
+    *state.stream.lock().unwrap() = Some(SendStream(stream));
 
     // ── Output stream: plays back delay-buffered, intercepted audio ───────────
     // Non-fatal if no output device exists (headless); capture still works.
-    if let Some(out_device) = host.default_output_device() {
-        let out_config = out_device
-            .supported_output_configs()
-            .map_err(|e| e.to_string())?
-            .find(|c| {
-                c.channels() == 1
-                    && c.min_sample_rate().0 <= TARGET_SAMPLE_RATE
-                    && c.max_sample_rate().0 >= TARGET_SAMPLE_RATE
-            })
-            .map(|c| c.with_sample_rate(cpal::SampleRate(TARGET_SAMPLE_RATE)).into())
-            .unwrap_or_else(|| {
-                out_device
-                    .default_output_config()
-                    .expect("no default output config")
-                    .into()
-            });
-        let sink_out = Arc::clone(&state.sink);
-        match out_device.build_output_stream(
-            &out_config,
-            move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                let mut sink = sink_out.lock().unwrap();
-                let drained = sink.drain(data.len());
-                for (dst, src) in data.iter_mut().zip(drained.iter()) {
-                    *dst = *src;
-                }
-            },
-            move |err| {
-                log::error!("[capture] output stream error: {err}");
-            },
-            None,
-        ) {
-            Ok(out_stream) => {
-                if let Err(e) = out_stream.play() {
-                    log::warn!("[capture] could not start output stream: {e}");
-                } else {
-                    let mut out_guard = state.output_stream.lock().unwrap();
-                    *out_guard = Some(SendStream(out_stream));
-                }
-            }
+    if feedback_loop_risk(&source, &device_name) {
+        log::warn!(
+            "[capture] '{device_name}' is a monitor of a regular output — local \
+             playback disabled to avoid a feedback loop. Capture the monitor of a \
+             dedicated 'shield' null sink to enable intercepted playback."
+        );
+    } else if let Some(out_device) = host.default_output_device() {
+        match start_output(&out_device, Arc::clone(&state.sink)) {
+            Ok(out_stream) => *state.output_stream.lock().unwrap() = Some(SendStream(out_stream)),
             Err(e) => log::warn!("[capture] output stream unavailable: {e}"),
         }
     } else {
@@ -316,50 +368,102 @@ pub async fn start_audio_capture(
     Ok(())
 }
 
-/// Stop audio capture and drop the cpal stream.
+fn start_output(
+    device: &cpal::Device,
+    sink: Arc<Mutex<PlaybackSink>>,
+) -> Result<cpal::Stream, String> {
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let stream = match format {
+        cpal::SampleFormat::I16 => build_output::<i16>(device, &config, sink),
+        cpal::SampleFormat::U16 => build_output::<u16>(device, &config, sink),
+        cpal::SampleFormat::I32 => build_output::<i32>(device, &config, sink),
+        cpal::SampleFormat::F32 => build_output::<f32>(device, &config, sink),
+        cpal::SampleFormat::F64 => build_output::<f64>(device, &config, sink),
+        other => return Err(format!("unsupported output sample format {other:?}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(stream)
+}
+
+/// Stop audio capture and drop the cpal streams.
+///
+/// Held audio is discarded; the playback pipeline (and its seq counter)
+/// is kept so decisions for already-sent chunks still resolve correctly.
 #[tauri::command]
 pub async fn stop_audio_capture(state: State<'_, CaptureState>) -> Result<(), String> {
     log::info!("[capture] stop_audio_capture");
-    let mut guard = state.stream.lock().unwrap();
-    if let Some(s) = guard.take() {
-        drop(s); // cpal streams stop when dropped
-    }
-    let mut out_guard = state.output_stream.lock().unwrap();
-    if let Some(s) = out_guard.take() {
-        drop(s);
-    }
-    let mut pb = state.playback.lock().unwrap();
-    *pb = None;
+    state.stream.lock().unwrap().take(); // cpal streams stop when dropped
+    state.output_stream.lock().unwrap().take();
+    state.playback.lock().unwrap().flush();
+    state.sink.lock().unwrap().reset();
     Ok(())
 }
 
-/// Reset the delay-buffer / decision-sync pipeline and the playback sink.
+/// Flush held audio, pending decisions and the playback sink.
 ///
-/// The backend resets its per-connection `AudioChunker` (and its
-/// 250 ms/500 ms index space) on every new WebSocket session. The shell
-/// side must do the equivalent reset, otherwise the shell's 250 ms
-/// `write_cursor` drifts from the backend's indices and every moderation
-/// decision would apply to the wrong chunk. Called by the webview when it
-/// receives `connection_established` from `/ws/audio/{session_id}`.
+/// Not needed for index alignment — `seq` is never rewound and the backend
+/// takes chunk indices from the frame header, so a WebSocket reconnect
+/// requires no shell-side reset. Kept as an explicit "drop what is held"
+/// control; decisions for flushed slots resolve as `Late`.
 #[tauri::command]
 pub async fn reset_playback(state: State<'_, CaptureState>) -> Result<(), String> {
-    {
-        let guard = state.playback.lock().unwrap();
-        if let Some(playback) = guard.as_ref() {
-            let mut pb = playback.lock().unwrap();
-            pb.reset();
-        }
-    }
+    state.playback.lock().unwrap().flush();
     state.sink.lock().unwrap().reset();
-    log::info!("[capture] playback pipeline reset (new backend session)");
+    log::info!("[capture] playback pipeline flushed");
     Ok(())
+}
+
+/// Apply the Settings page's delay-buffer preferences to the live pipeline.
+///
+/// - `delay_seconds`: delay window (0.25–10 s).
+/// - `intercept_enabled`: false bypasses the buffer and ignores decisions.
+/// - `substitution_mode`: "silence" | "beep" — what a `mask` decision
+///   plays instead of the flagged chunk (`mute` is always silence).
+///
+/// Changing the effective delay flushes held audio (brief gap) so the new
+/// delay starts cleanly.
+#[tauri::command]
+pub async fn set_playback_config(
+    delay_seconds: f64,
+    intercept_enabled: bool,
+    substitution_mode: String,
+    state: State<'_, CaptureState>,
+) -> Result<(), String> {
+    let config = parse_playback_config(delay_seconds, intercept_enabled, &substitution_mode)?;
+    log::info!("[capture] set_playback_config {config:?}");
+    if state.playback.lock().unwrap().set_config(config) {
+        state.sink.lock().unwrap().reset();
+    }
+    Ok(())
+}
+
+fn parse_playback_config(
+    delay_seconds: f64,
+    intercept_enabled: bool,
+    substitution_mode: &str,
+) -> Result<PlaybackConfig, String> {
+    if !(MIN_DELAY_SECONDS..=MAX_DELAY_SECONDS).contains(&delay_seconds) {
+        return Err(format!(
+            "delay_seconds must be within {MIN_DELAY_SECONDS}–{MAX_DELAY_SECONDS}, got {delay_seconds}"
+        ));
+    }
+    let mask_substitution = match substitution_mode {
+        "silence" => SubstitutionKind::Silence,
+        "beep" => SubstitutionKind::Beep,
+        other => return Err(format!("unknown substitution_mode '{other}'")),
+    };
+    Ok(PlaybackConfig { delay_seconds, intercept_enabled, mask_substitution })
 }
 
 /// Register a backend moderation decision against the live playback pipeline.
 ///
-/// The React layer forwards `action` values from the WebSocket decision feed
-/// here; the playback pipeline substitutes (or passes through) the affected
-/// buffered chunk before playback.
+/// `chunk_index`..=`end_chunk_idx` is the inclusive range of shell `seq`s
+/// the decision covers. `capture_timestamp` is the `capture_ts` of the
+/// chunk at `chunk_index` (Unix seconds), so late-decision latency is real.
+/// Returns `"idx:Outcome"` pairs for logging.
 #[tauri::command]
 pub async fn register_moderation_decision(
     chunk_index: u64,
@@ -369,26 +473,29 @@ pub async fn register_moderation_decision(
     capture_timestamp: f64,
     state: State<'_, CaptureState>,
 ) -> Result<String, String> {
-    let playback_guard = state.playback.lock().unwrap();
-    let playback = playback_guard
-        .as_ref()
-        .ok_or_else(|| "playback_not_started".to_string())?;
-    let mut pb = playback.lock().unwrap();
-    let read_cursor = pb.read_cursor();
-    let start = chunk_index.min(end_chunk_idx);
-    let end = chunk_index.max(end_chunk_idx);
-    let mut outcomes = Vec::new();
-    for idx in start..=end {
-        let outcome = pb.register_decision(
-            ModerationDecisionEvent {
-                chunk_index: idx,
-                action: action.clone(),
-                decision_timestamp,
-                capture_timestamp,
-            },
-            read_cursor,
-        );
-        outcomes.push(format!("{idx}:{outcome:?}"));
+    let outcomes = state.playback.lock().unwrap().register_range(
+        chunk_index,
+        end_chunk_idx,
+        &action,
+        decision_timestamp,
+        capture_timestamp,
+    );
+    Ok(outcomes
+        .iter()
+        .map(|(idx, outcome)| format!("{idx}:{outcome:?}"))
+        .collect::<Vec<_>>()
+        .join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_config_validation() {
+        let c = parse_playback_config(2.0, true, "silence").unwrap();
+        assert_eq!(c.mask_substitution, SubstitutionKind::Silence);
+        assert!(parse_playback_config(0.1, true, "beep").is_err());
+        assert!(parse_playback_config(2.0, true, "loud").is_err());
     }
-    Ok(outcomes.join(", "))
 }

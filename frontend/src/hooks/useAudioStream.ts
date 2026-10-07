@@ -3,7 +3,8 @@
  *
  * Unified audio capture hook. Delegates to:
  *   - useNativeAudio (Tauri IPC path) when running inside the Tauri shell
- *   - Browser getUserMedia / MediaRecorder as a dev-mode fallback
+ *   - Browser getUserMedia + Web Audio as a dev-mode fallback, framed as
+ *     16 kHz i16 PCM with a seq header (see services/pcmFramer.ts)
  *
  * All callers should use this hook rather than useNativeAudio directly,
  * so that the rest of the UI remains context-agnostic.
@@ -13,9 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsService } from '../services/websocket.service';
 import { isTauri } from '../services/nativeAudioBridge';
 import { useNativeAudio } from './useNativeAudio';
+import { PcmFramer } from '../services/pcmFramer';
 import type { AudioSource } from '../types';
-
-const CHUNK_SIZE_MS = 250; // milliseconds per audio chunk — matches native shell contract
 
 type AudioStreamStatus = 'idle' | 'requesting' | 'streaming' | 'paused' | 'error';
 
@@ -68,38 +68,60 @@ export function useAudioStream(): UseAudioStreamReturn {
 }
 
 // ─── Browser fallback implementation ─────────────────────────────────────────
+//
+// Captures the mic with Web Audio (not MediaRecorder, whose webm output the
+// backend cannot read) and sends the same frames the native shell does:
+// [uint32 LE seq][250 ms 16 kHz mono i16 PCM], seq 0-based and monotonic.
+
+/** Input block size for the ScriptProcessorNode (~85 ms at 48 kHz). */
+const PROCESSOR_BLOCK = 4096;
 
 function useBrowserAudioStream(): UseAudioStreamReturn {
   const [status, setStatus] = useState<AudioStreamStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const contextRef = useRef<AudioContext | null>(null);
 
   const startStreaming = useCallback(async (_source?: AudioSource) => {
     if (status === 'streaming') return;
+    if (status === 'paused' && contextRef.current) {
+      await contextRef.current.resume();
+      setStatus('streaming');
+      return;
+    }
     setError(null);
     setStatus('requesting');
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false },
+      });
       streamRef.current = stream;
 
-      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-      mediaRecorderRef.current = recorder;
+      const ctx = new AudioContext();
+      contextRef.current = ctx;
 
-      recorder.ondataavailable = (event: BlobEvent) => {
-        if (event.data.size > 0 && wsService.status === 'connected') {
-          wsService.sendBinary(event.data);
-        }
+      // One framer (one seq counter) per capture session. Frames produced
+      // while the socket is down still consume a seq, so the backend sees
+      // the gap as dropped frames, exactly like the native path.
+      const framer = new PcmFramer(ctx.sampleRate, (frame) => {
+        if (wsService.status === 'connected') wsService.sendBinary(frame);
+      });
+
+      const sourceNode = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(PROCESSOR_BLOCK, 1, 1);
+      processor.onaudioprocess = (event) => {
+        framer.push(event.inputBuffer.getChannelData(0));
       };
+      // The processor only runs while connected to the destination; route it
+      // through a muted gain so the mic is not played back.
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      sourceNode.connect(processor);
+      processor.connect(mute);
+      mute.connect(ctx.destination);
 
-      recorder.onerror = () => {
-        setStatus('error');
-        setError('Recording error occurred.');
-      };
-
-      recorder.start(CHUNK_SIZE_MS);
       setStatus('streaming');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
@@ -112,18 +134,18 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
   }, [status]);
 
   const pauseStreaming = useCallback(() => {
-    if (mediaRecorderRef.current?.state === 'recording') {
-      mediaRecorderRef.current.pause();
+    // Suspending the context stops capture entirely, so no frames (and no
+    // seqs) are produced while paused — a pause is not a drop.
+    if (contextRef.current?.state === 'running') {
+      void contextRef.current.suspend();
       setStatus('paused');
     }
   }, []);
 
   const stopStreaming = useCallback(() => {
-    if (mediaRecorderRef.current?.state !== 'inactive') {
-      mediaRecorderRef.current?.stop();
-    }
+    void contextRef.current?.close().catch(() => undefined);
     streamRef.current?.getTracks().forEach((track) => track.stop());
-    mediaRecorderRef.current = null;
+    contextRef.current = null;
     streamRef.current = null;
     setStatus('idle');
   }, []);

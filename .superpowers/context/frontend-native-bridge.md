@@ -82,6 +82,37 @@ Enumerate available audio input/output devices.
 
 **Output**: `string[]` (device name list)
 
+## `register_moderation_decision`
+
+Apply a backend decision to the inclusive slot range `[chunkIndex, endChunkIdx]` (absolute shell seqs). Called by `chunkDecisionBridge.ts` for every `chunk_processed` with an `action`.
+
+**Input**
+
+```json
+{ "chunkIndex": 40, "endChunkIdx": 41, "action": "mute",
+  "decisionTimestamp": 1760000001.2, "captureTimestamp": 1760000000.0 }
+```
+
+`captureTimestamp` is the `capture_ts` of the `audio_chunk` whose `seq == chunkIndex` (falls back to `decisionTimestamp` if no longer known).
+
+**Output**: `string` — `"idx:Outcome"` per slot (`Intercepted` / `PassThrough` / `Late`).
+
+## `set_playback_config`
+
+Apply the Settings page's delay-buffer preferences (`src/services/playbackConfig.ts`).
+
+**Input**
+
+```json
+{ "delaySeconds": 2.0, "interceptEnabled": true, "substitutionMode": "silence" | "beep" }
+```
+
+**Output**: `void`; rejects with a message for `delaySeconds` outside 0.25–10 or an unknown mode.
+
+## `reset_playback`
+
+Flush held audio, pending decisions and the playback sink. The seq counter is **not** rewound. Not needed (and no longer called) on WebSocket reconnect — see the index contract in `delay-buffer-intercept.md`.
+
 ---
 
 # Tauri IPC Events
@@ -96,11 +127,15 @@ Emitted every 250ms while capture is active.
 
 ```typescript
 interface AudioChunkPayload {
-  data: number[];       // raw PCM bytes as a JSON array
-  timestamp: string;    // ISO 8601
+  data: number[];       // raw PCM bytes as a JSON array (16 kHz mono i16, 8 000 bytes)
+  timestamp: string;    // Unix seconds (legacy string form)
   source: "microphone" | "system_audio";
+  seq: number;          // 0-based shell slot == DelayBuffer index; never rewound
+  capture_ts: number;   // Unix seconds (ms precision) the chunk entered the delay buffer
 }
 ```
+
+The webview sends each chunk as `[uint32 LE seq][PCM]` and records `seq → capture_ts` for the decision bridge (recorded even while paused, since the chunk is buffered either way).
 
 > **Note:** `data` is serialized as a `number[]` rather than `Uint8Array` because Tauri's default JSON serializer does not support binary arrays. The frontend converts it back with `new Uint8Array(chunk.data).buffer` before forwarding to the WebSocket.
 
@@ -137,7 +172,7 @@ The native shell and the backend share a **250ms chunk cadence**.
 | Property | Value |
 |----------|-------|
 | Chunk duration | 250ms |
-| Format | Raw PCM (16-bit, 16 kHz, mono) |
+| Format | Raw PCM (16-bit, 16 kHz, mono) — the shell downmixes/resamples devices that run at other rates, channel counts or sample formats |
 | Serialization | `number[]` (JSON array of bytes) |
 | WebSocket transport | Binary frame (`ArrayBuffer`) |
 
@@ -151,10 +186,28 @@ When `window.__TAURI__` is **absent** (plain browser / `npm run dev`):
 
 1. `isTauri()` returns `false`
 2. `nativeAudioBridge.startCapture()` immediately calls `onError` with code `tauri_unavailable`
-3. `useAudioStream` falls back to the `useBrowserAudioStream` implementation, which uses `navigator.mediaDevices.getUserMedia` and `MediaRecorder`
+3. `useAudioStream` falls back to the `useBrowserAudioStream` implementation, which captures the mic with `navigator.mediaDevices.getUserMedia` + Web Audio (`AudioContext` → `ScriptProcessorNode`, routed through a muted gain)
 4. The `AudioSessionControls` component shows an informational banner explaining the limitation
 
-No code crashes. The browser fallback streams audio in `audio/webm` chunks via WebSocket in exactly the same binary frame format, so the backend receives compatible data in dev mode.
+No code crashes. The browser fallback sends **exactly the native wire format** — it does not use `MediaRecorder`, whose `audio/webm` output the backend cannot read:
+
+```text
+[uint32 LE seq][250 ms of 16 kHz mono signed 16-bit LE PCM]   (4 + 8000 bytes)
+```
+
+`src/services/pcmFramer.ts` (`PcmFramer`) linearly resamples the context's native rate (44.1 / 48 kHz) to 16 kHz, cuts 4000-sample frames and prepends the seq header:
+
+| Rule | Browser fallback behaviour |
+|------|----------------------------|
+| `seq` origin | 0 at each `startStreaming()` from idle (one framer per capture session) |
+| `seq` monotonic | +1 per frame, never rewound |
+| WS not connected | Frame is produced but not sent, so its seq is consumed and the backend counts it as dropped — same as the native path |
+| Pause | `AudioContext.suspend()` — no audio is captured, so no seqs are consumed and a pause is **not** a drop |
+| Decision bridge | Not started — there is no `DelayBuffer` to intercept in the browser, so decisions are display-only |
+
+The backend enforces the format explicitly (`backend/app/websocket.py`): a frame starting with the webm/Matroska EBML magic (`1A 45 DF A3`) closes the socket with **1003 Unsupported Data**, and a payload that is not a whole number of i16 samples is dropped with a warning — neither is ever read as a seq, so neither inflates `dropped_chunks`.
+
+Tests: `frontend/src/services/__tests__/pcmFramer.test.ts` (framing, seq, resampling) and `backend/tests/test_index_contract.py` (webm rejection, partial-sample frames).
 
 ---
 
@@ -188,6 +241,10 @@ The frontend provides operator controls for configuring client-side live interce
 | `shield_intercept_mode` | Substitution mode (`silence` vs `beep`) | `silence` |
 | `shield_enable_intercept` | Toggle live prevention delay buffer | `true` |
 
+These are applied to the native shell with `set_playback_config` when saved and before every capture start, so the shell always runs with the saved values. `shield_intercept_mode` selects what a `mask` decision plays; `mute` always plays silence.
+
+`system_audio` playback safety: if the captured monitor belongs to the default output, the shell disables local playback (it would feed back into itself). Use a dedicated `shield` null sink — see `delay-buffer-intercept.md`.
+
 ---
 
 # Testing Harness & Automation
@@ -201,6 +258,8 @@ npm run test
 Test coverage includes:
 - `src/services/__tests__/nativeAudioBridge.test.ts` — verifies Tauri detection, permissions fallback, and error handling.
 - `src/hooks/__tests__/useNativeAudio.test.ts` — verifies custom hook state transitions, capture lifecycle, and pause/stop controls.
+- `src/services/__tests__/chunkDecisionBridge.test.ts` — decision forwarding with real capture timestamps; no reset on reconnect.
+- `src/services/__tests__/playbackConfig.test.ts` — Settings persistence and `set_playback_config` IPC.
 
 ---
 

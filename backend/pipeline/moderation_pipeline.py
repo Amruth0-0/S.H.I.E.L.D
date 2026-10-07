@@ -130,8 +130,10 @@ class ModerationPipeline:
             session_id:        Active session identifier.
             sample_rate:       Audio sample rate in Hz.
             rolling_pcm_window: Pre-concatenated rolling context window bytes
-                               (last N seconds).  If None, ``pcm_bytes`` is
-                               used as-is for ASR.
+                               (last N seconds, ending with ``pcm_bytes``).
+                               If None, ``pcm_bytes`` is used as-is for ASR.
+            start_chunk_idx:   First shell seq of ``pcm_bytes`` (inclusive).
+            end_chunk_idx:     Last shell seq of ``pcm_bytes`` (inclusive).
 
         Returns:
             ModerationDecision with action, reason, and full audit trail.
@@ -142,19 +144,13 @@ class ModerationPipeline:
         if not pcm_bytes:
             raise ValueError("pcm_bytes must not be empty.")
 
-        # The decision's chunk range must span the audio that was actually
-        # analyzed: the full ASR rolling window when one is provided, else
-        # just the triggering chunk.  Window sizes (250 ms shell slots) are
-        # capped at the ASR window (≤ 16 slots) and clamped to the audio held.
-        _slot_bytes = max(
-            1, settings.SAMPLE_RATE * settings.bytes_per_sample * 250 // 1000
-        )
-        _transcribed = rolling_pcm_window if rolling_pcm_window else pcm_bytes
-        _held_slots = max(0, len(_transcribed) // _slot_bytes)
-        _span = min(16, _held_slots)
-        # Clamp the whole range so it stays within >= 0 and inside the held audio.
-        start_chunk_idx = max(0, min(start_chunk_idx, max(0, _held_slots - _span)))
-        end_chunk_idx = start_chunk_idx + _span
+        # Index contract: [start_chunk_idx, end_chunk_idx] is the inclusive
+        # range of absolute shell seqs (250 ms slots) of the triggering
+        # chunk.  They are carried through unchanged; when ASR runs on the
+        # rolling window, the range is extended back over that window.
+        start_chunk_idx, end_chunk_idx = sorted((start_chunk_idx, end_chunk_idx))
+        start_chunk_idx = max(0, start_chunk_idx)
+        end_chunk_idx = max(start_chunk_idx, end_chunk_idx)
 
         pipeline_start = time.perf_counter()
 
@@ -184,6 +180,9 @@ class ModerationPipeline:
         # Use the rolling window for richer transcript context when available.
         asr_audio = rolling_pcm_window if rolling_pcm_window else pcm_bytes
         asr_result = await self._run_asr(asr_audio, sample_rate)
+        start_chunk_idx, end_chunk_idx = asr_window_range(
+            start_chunk_idx, end_chunk_idx, window_bytes=len(asr_audio)
+        )
 
         # ── ASR fallback path ──────────────────────────────────────────────────
         if asr_result.fallback:
@@ -315,6 +314,17 @@ class ModerationPipeline:
             logger.error(f"[ModerationPipeline] Toxicity error: {exc}")
             from pipeline.toxicity_service import ToxicityResult as _ToxResult  # noqa: PLC0415
             return _ToxResult(label="safe", confidence=0.0, latency_ms=0.0)
+
+
+def asr_window_range(start_chunk_idx: int, end_chunk_idx: int, window_bytes: int) -> tuple[int, int]:
+    """Extend an inclusive slot range back over an ASR window ending at ``end_chunk_idx``.
+
+    The window covers ``ceil(window_bytes / slot_bytes)`` 250 ms slots; the
+    range never shrinks below the triggering chunk and never goes below 0.
+    """
+    slot_bytes = settings.SAMPLE_RATE * settings.bytes_per_sample * 250 // 1000
+    window_slots = max(1, -(-window_bytes // slot_bytes))
+    return max(0, min(start_chunk_idx, end_chunk_idx - window_slots + 1)), end_chunk_idx
 
 
 # ── Module-level default pipeline (mock services) ──────────────────────────────

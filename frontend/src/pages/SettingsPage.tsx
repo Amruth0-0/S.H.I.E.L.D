@@ -8,6 +8,13 @@ import { useSystemStatus } from '../hooks/useSystemStatus';
 import { useDemoContext } from '../context/DemoContext';
 import { useNavigate } from 'react-router-dom';
 import type { SystemServiceState } from '../types';
+import {
+  applyPlaybackConfig,
+  loadPlaybackPrefs,
+  savePlaybackPrefs,
+  type PlaybackPrefs,
+  type SubstitutionMode,
+} from '../services/playbackConfig';
 
 // ─── Threshold Types ──────────────────────────────────────────────────────────
 
@@ -316,26 +323,33 @@ const SettingsPage: React.FC = () => {
   };
 
   // ── Delay Buffer & Live Intercept ───────────────────────────────────────────
-  const [delaySeconds, setDelaySeconds] = useState<number>(() => {
-    const val = localStorage.getItem('shield_delay_seconds');
-    return val ? parseFloat(val) : 2.0;
-  });
-  const [interceptMode, setInterceptMode] = useState<'silence' | 'beep'>(() => {
-    const val = localStorage.getItem('shield_intercept_mode');
-    return val === 'beep' ? 'beep' : 'silence';
-  });
-  const [enableInterceptBuffer, setEnableInterceptBuffer] = useState<boolean>(() => {
-    const val = localStorage.getItem('shield_enable_intercept');
-    return val === 'false' ? false : true;
-  });
+  const [delaySeconds, setDelaySeconds] = useState<number>(() => loadPlaybackPrefs().delaySeconds);
+  const [interceptMode, setInterceptMode] = useState<SubstitutionMode>(
+    () => loadPlaybackPrefs().substitutionMode,
+  );
+  const [enableInterceptBuffer, setEnableInterceptBuffer] = useState<boolean>(
+    () => loadPlaybackPrefs().interceptEnabled,
+  );
   const [delaySaved, setDelaySaved] = useState(false);
+  const [delayError, setDelayError] = useState<string | null>(null);
 
-  const saveDelayPrefs = () => {
-    localStorage.setItem('shield_delay_seconds', String(delaySeconds));
-    localStorage.setItem('shield_intercept_mode', interceptMode);
-    localStorage.setItem('shield_enable_intercept', String(enableInterceptBuffer));
-    setDelaySaved(true);
-    setTimeout(() => setDelaySaved(false), 2000);
+  const saveDelayPrefs = async () => {
+    const prefs: PlaybackPrefs = {
+      delaySeconds,
+      interceptEnabled: enableInterceptBuffer,
+      substitutionMode: interceptMode,
+    };
+    savePlaybackPrefs(prefs);
+    try {
+      // Applies live in the native shell; outside Tauri it is applied the
+      // next time capture starts in the desktop app.
+      await applyPlaybackConfig(prefs);
+      setDelayError(null);
+      setDelaySaved(true);
+      setTimeout(() => setDelaySaved(false), 2000);
+    } catch (err) {
+      setDelayError(String(err));
+    }
   };
 
   // ── Connection env ──────────────────────────────────────────────────────────
@@ -568,7 +582,7 @@ const SettingsPage: React.FC = () => {
               <div>
                 <p className="text-sm font-medium text-white/70">Flagged Segment Action</p>
                 <p className="text-xs text-white/30">
-                  Choose how toxic speech segments are mutated before playback release
+                  What masked segments are replaced with before playback (muted segments are always silenced)
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -600,7 +614,7 @@ const SettingsPage: React.FC = () => {
 
           <button
             id="save-delay-prefs-button"
-            onClick={saveDelayPrefs}
+            onClick={() => void saveDelayPrefs()}
             className={`mt-4 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
               delaySaved
                 ? 'bg-emerald-600 text-white'
@@ -610,6 +624,11 @@ const SettingsPage: React.FC = () => {
             {delaySaved ? <CheckCircle className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
             {delaySaved ? 'Delay Preferences Saved!' : 'Save Delay Preferences'}
           </button>
+          {delayError && (
+            <p className="mt-2 text-xs text-red-400" role="alert">
+              Native shell rejected the settings: {delayError}
+            </p>
+          )}
         </Section>
 
         {/* ── Moderation Thresholds ─────────────────────────────────────────── */}

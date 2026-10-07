@@ -20,7 +20,8 @@ use crate::intercept::SubstitutionKind;
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ModerationDecisionEvent {
-    /// Chunk index this decision applies to (matches DelayBuffer::write_cursor at capture time).
+    /// Shell slot this decision applies to: the 0-based `seq` the chunk was
+    /// captured (and buffered, and sent to the backend) under.
     pub chunk_index: u64,
     /// Moderation action: "allow" | "warn" | "mask" | "mute" | "flag_for_review"
     pub action: String,
@@ -53,8 +54,10 @@ pub struct DecisionSync {
     pub intercept_count: u64,
     /// Count of pass-through (allow/warn) decisions.
     pub pass_through_count: u64,
-    /// Count of late decisions (missed intercept window).
+    /// Count of late mute/mask decisions (harmful audio already played).
     pub late_count: u64,
+    /// Count of late allow/warn/flag decisions (nothing to intercept).
+    pub late_pass_through_count: u64,
     /// Count of chunks released without a decision (timed out waiting).
     pub no_decision_count: u64,
 }
@@ -73,6 +76,7 @@ impl DecisionSync {
             intercept_count: 0,
             pass_through_count: 0,
             late_count: 0,
+            late_pass_through_count: 0,
             no_decision_count: 0,
         }
     }
@@ -81,15 +85,21 @@ impl DecisionSync {
     pub fn register_decision(&mut self, event: ModerationDecisionEvent, read_cursor: u64) -> InterceptOutcome {
         if event.chunk_index < read_cursor {
             let latency_ms = (event.decision_timestamp - event.capture_timestamp) * 1000.0;
-            log::warn!(
-                "[LATE_DECISION] chunk_index={} action={} latency_ms={:.1} capture_ts={:.3} decision_ts={:.3}",
-                event.chunk_index,
-                event.action,
-                latency_ms,
-                event.capture_timestamp,
-                event.decision_timestamp
-            );
-            self.late_count += 1;
+            if is_intercept_action(&event.action) {
+                log::warn!(
+                    "[LATE_DECISION] chunk_index={} action={} latency_ms={:.1} capture_ts={:.3} decision_ts={:.3}",
+                    event.chunk_index,
+                    event.action,
+                    latency_ms,
+                    event.capture_timestamp,
+                    event.decision_timestamp
+                );
+                self.late_count += 1;
+            } else {
+                // A late allow/warn changes nothing about what was played,
+                // so it is not a missed intercept.
+                self.late_pass_through_count += 1;
+            }
             return InterceptOutcome::Late;
         }
 
@@ -146,6 +156,7 @@ impl DecisionSync {
         self.intercept_count = 0;
         self.pass_through_count = 0;
         self.late_count = 0;
+        self.late_pass_through_count = 0;
         self.no_decision_count = 0;
     }
 
@@ -155,6 +166,7 @@ impl DecisionSync {
             intercept_count: self.intercept_count,
             pass_through_count: self.pass_through_count,
             late_count: self.late_count,
+            late_pass_through_count: self.late_pass_through_count,
             no_decision_count: self.no_decision_count,
             miss_rate: self.calculate_miss_rate(),
             false_mute_rate: 0.0,
@@ -162,12 +174,23 @@ impl DecisionSync {
     }
 
     fn calculate_miss_rate(&self) -> f64 {
-        let total = self.intercept_count + self.late_count + self.no_decision_count;
-        if total == 0 {
-            0.0
-        } else {
-            self.late_count as f64 / total as f64
-        }
+        miss_rate(self.intercept_count, self.late_count)
+    }
+}
+
+/// True for actions that substitute audio (the only ones that can be "missed").
+pub fn is_intercept_action(action: &str) -> bool {
+    matches!(action, "mute" | "mask")
+}
+
+/// Fraction of mute/mask slots whose decision arrived after the slot was
+/// played. Slots released without any decision are not misses.
+fn miss_rate(intercept_count: u64, late_count: u64) -> f64 {
+    let total = intercept_count + late_count;
+    if total == 0 {
+        0.0
+    } else {
+        late_count as f64 / total as f64
     }
 }
 
@@ -178,8 +201,9 @@ pub struct DecisionSyncStats {
     pub intercept_count: u64,
     pub pass_through_count: u64,
     pub late_count: u64,
+    pub late_pass_through_count: u64,
     pub no_decision_count: u64,
-    /// Derived: late_count / (intercept_count + late_count + no_decision_count) — miss rate
+    /// Derived: late_count / (intercept_count + late_count) — mute/mask miss rate
     pub miss_rate: f64,
     /// Derived: pass_through_count for chunks that were substituted despite safe content
     /// This field is informational (set to 0.0 — requires ground-truth labels to compute).
@@ -189,11 +213,6 @@ pub struct DecisionSyncStats {
 impl DecisionSyncStats {
     /// Returns the computed miss rate.
     pub fn miss_rate(&self) -> f64 {
-        let total = self.intercept_count + self.late_count + self.no_decision_count;
-        if total == 0 {
-            0.0
-        } else {
-            self.late_count as f64 / total as f64
-        }
+        miss_rate(self.intercept_count, self.late_count)
     }
 }

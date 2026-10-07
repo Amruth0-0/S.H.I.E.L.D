@@ -35,6 +35,8 @@ fn main() {
             audio::capture::register_moderation_decision,
             // Reset delay/decision pipeline on a new backend session
             audio::capture::reset_playback,
+            // Settings page → delay / intercept / substitution preferences
+            audio::capture::set_playback_config,
             // Device enumeration
             audio::devices::get_audio_devices,
             // OS-level permission request

@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from collections import deque
 from app.config import settings
 from app.audio_buffer import RollingAudioBuffer
@@ -8,25 +8,72 @@ from app.logger import logger
 class AudioChunker:
     """
     Extracts fixed-duration (500ms) overlapping (250ms) PCM audio chunks
-    from a RollingAudioBuffer with precise timestamp tracking and zero data loss.
+    from a RollingAudioBuffer with precise timestamp tracking.
 
-    Chunk indices come from the shell's uint32 sequence numbers embedded in
-    each binary frame header, so dropped frames or reconnects cannot desync
-    the index range from the audio.  Window k (1-based) spans shell indices
-    (k-1, k): k=1 → (0,1), k=2 → (1,2), k=3 → (2,3).
+    Index contract
+    ──────────────
+    Every binary frame carries the shell's ``seq`` (uint32 LE header): the
+    0-based index of that 250 ms chunk in the native shell's DelayBuffer.
+    ``seq`` is never rewound by the shell, so it is an absolute index that
+    survives WebSocket reconnects.  Each emitted window carries the
+    *inclusive* range ``[start_chunk_idx, end_chunk_idx]`` of the seqs whose
+    bytes it contains — a 500 ms window over frames ``s`` and ``s+1`` is
+    ``(s, s+1)``.
+
+    A seq gap (frames lost upstream, e.g. while the WS was down) drops the
+    partially-buffered audio so no window ever straddles the gap, and the
+    missing frames are counted in ``dropped_frames``.
+
+    Without any seq headers (legacy callers) frames are assumed contiguous
+    from seq 0, i.e. ``seq = byte_offset // step_bytes``.
     """
 
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.chunk_counter = 0
         self.processed_samples_offset = 0
-        # Sequence numbers of frames, in order of arrival, pending their
-        # window-start use.  One seq is consumed per emitted window.
-        self._pending_frame_seqs: "deque[int]" = deque()
+        # Absolute byte offset (since session start) of buffer[0].
+        self._origin = 0
+        # (abs_start_byte, abs_end_byte, seq) for frames still in the buffer.
+        self._frames: "deque[Tuple[int, int, int]]" = deque()
+        self._expected_seq: Optional[int] = None
+        # Shell frames that never arrived (seq gaps) — real drops.
+        self.dropped_frames = 0
 
-    def register_frame(self, seq: int) -> None:
-        """Record the shell sequence number of an incoming 250 ms frame."""
-        self._pending_frame_seqs.append(seq)
+    def ingest(self, seq: int, pcm: bytes, buffer: RollingAudioBuffer) -> None:
+        """Append one shell frame (``seq`` from the header) to ``buffer``."""
+        if self._expected_seq is not None and seq != self._expected_seq:
+            if seq > self._expected_seq:
+                missing = seq - self._expected_seq
+                self.dropped_frames += missing
+                logger.warning(
+                    f"[Chunker '{self.session_id}'] seq gap: expected {self._expected_seq}, "
+                    f"got {seq} ({missing} frame(s) dropped upstream)"
+                )
+            else:
+                logger.warning(
+                    f"[Chunker '{self.session_id}'] seq went backwards "
+                    f"({self._expected_seq} → {seq}); realigning"
+                )
+            self._discard_partial(buffer)
+
+        start = self._origin + buffer.get_buffered_bytes_len()
+        buffer.append(pcm)
+        self._frames.append((start, start + len(pcm), seq))
+        self._expected_seq = seq + 1
+
+    def _discard_partial(self, buffer: RollingAudioBuffer) -> None:
+        leftover = buffer.get_buffered_bytes_len()
+        buffer.consume_bytes(leftover)
+        self._origin += leftover
+        self.processed_samples_offset += leftover // settings.bytes_per_sample
+        self._frames.clear()
+
+    def _seq_at(self, abs_byte: int) -> int:
+        for start, end, seq in self._frames:
+            if start <= abs_byte < end:
+                return seq
+        return abs_byte // settings.step_bytes
 
     def process_buffer(self, buffer: RollingAudioBuffer) -> List[Dict[str, Any]]:
         """
@@ -49,14 +96,8 @@ class AudioChunker:
 
             self.chunk_counter += 1
 
-            # Derive indices from the shell's per-frame sequence number when
-            # available (frame header contract), otherwise fall back to the
-            # legacy counter-based mapping.  Either way clamp at >= 0.
-            if self._pending_frame_seqs:
-                start_chunk_idx = max(0, self._pending_frame_seqs.popleft())
-            else:
-                start_chunk_idx = max(0, self.chunk_counter - 1)
-            end_chunk_idx = start_chunk_idx + 1
+            start_chunk_idx = self._seq_at(self._origin)
+            end_chunk_idx = self._seq_at(self._origin + chunk_bytes - 1)
 
             chunk_meta = {
                 "chunk_id": f"{self.session_id}_{self.chunk_counter:06d}",
@@ -72,11 +113,13 @@ class AudioChunker:
             }
 
             extracted_chunks.append(chunk_meta)
-            buffer.enqueue_chunk(chunk_meta)
 
             # Advance buffer by step_bytes (250ms step)
             buffer.consume_bytes(step_bytes)
+            self._origin += step_bytes
             self.processed_samples_offset += step_bytes // bytes_per_sample
+            while self._frames and self._frames[0][1] <= self._origin:
+                self._frames.popleft()
 
             # Re-read remaining raw_data
             raw_data = buffer.read_buffer()

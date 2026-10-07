@@ -15,6 +15,8 @@ Changes from Phase 1
 - DB calls are wrapped in background coroutines so they never block the audio stream.
 """
 
+import struct
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 from typing import Optional
 from app.config import settings
@@ -33,6 +35,9 @@ except Exception as _e:
     toxicity_model = None
 
 from pipeline.moderation_pipeline import default_pipeline
+
+# First 4 bytes of every webm/Matroska stream (EBML header ID).
+_EBML_MAGIC = b"\x1a\x45\xdf\xa3"
 
 router = APIRouter()
 
@@ -215,20 +220,39 @@ async def websocket_audio_endpoint(
                 continue
 
             # ── Wire contract: [uint32-LE shell seq (4 B)][PCM payload] ──────
+            if data[:4] == _EBML_MAGIC:
+                # Encoded webm/Matroska (e.g. a MediaRecorder client), not
+                # seq-headed PCM. Reading its bytes as a seq would show up as
+                # huge seq gaps / dropped frames, so refuse the stream.
+                logger.error(
+                    f"[WS] session='{session_id}' sent webm, not "
+                    "[uint32 LE seq][16 kHz mono i16 PCM] frames — closing"
+                )
+                await websocket.close(
+                    code=status.WS_1003_UNSUPPORTED_DATA,
+                    reason="Expected [uint32 LE seq][16 kHz mono i16 PCM] frames",
+                )
+                break
             if len(data) < 4:
                 logger.warning("[WS] Truncated frame (no seq header) — dropped")
                 continue
-            import struct
+            if (len(data) - 4) % settings.bytes_per_sample:
+                logger.warning(
+                    f"[WS] Frame payload of {len(data) - 4} B is not whole i16 "
+                    "samples (not PCM?) — dropped"
+                )
+                continue
 
             seq = struct.unpack_from("<I", data, 0)[0]
             pcm = data[4:]
-            chunker.register_frame(seq)
 
             # Update session metrics
             session.bytes_received += len(pcm)
 
-            # 6. Append to Rolling Buffer
-            buffer.append(pcm)
+            # 6. Append to Rolling Buffer (chunker tracks seq ↔ byte mapping
+            #    and counts seq gaps as dropped frames)
+            chunker.ingest(seq, pcm, buffer)
+            session.dropped_chunks = chunker.dropped_frames
 
             # 7. Extract fixed 500ms / 250ms overlap chunks
             new_chunks = chunker.process_buffer(buffer)
@@ -255,15 +279,21 @@ async def websocket_audio_endpoint(
                     # Run the moderation pipeline so the webview receives a
                     # real decision (action) for this chunk over the WS.
                     decision_action = None
+                    # Inclusive range of absolute shell seqs the decision
+                    # covers (may extend back over an ASR window).
+                    start_chunk_idx = chunk["start_chunk_idx"]
+                    end_chunk_idx = chunk["end_chunk_idx"]
                     try:
                         decision = await default_pipeline.process(
                             pcm_bytes=chunk["pcm_data"],
                             session_id=session_id,
                             sample_rate=settings.SAMPLE_RATE,
-                            start_chunk_idx=chunk.get("start_chunk_idx", 0),
-                            end_chunk_idx=chunk.get("end_chunk_idx", 0),
+                            start_chunk_idx=start_chunk_idx,
+                            end_chunk_idx=end_chunk_idx,
                         )
                         decision_action = decision.action
+                        start_chunk_idx = decision.start_chunk_idx
+                        end_chunk_idx = decision.end_chunk_idx
                     except Exception as exc:
                         logger.error(f"[WS] moderation pipeline error: {exc}")
 
@@ -274,8 +304,8 @@ async def websocket_audio_endpoint(
                         "session_id": session_id,
                         "start_ms": chunk["start_ms"],
                         "end_ms": chunk["end_ms"],
-                        "start_chunk_idx": chunk.get("start_chunk_idx", 0),
-                        "end_chunk_idx": chunk.get("end_chunk_idx", 0),
+                        "start_chunk_idx": start_chunk_idx,
+                        "end_chunk_idx": end_chunk_idx,
                         "is_speech": True,
                         "speech_ratio": speech_ratio,
                         "status": "forwarded_to_inference"
@@ -297,10 +327,6 @@ async def websocket_audio_endpoint(
                         "speech_ratio": speech_ratio,
                         "reason": "silence_vad"
                     })
-
-            # Check for buffer backpressure drops
-            if buffer.dropped_chunks_count > session.dropped_chunks:
-                session.dropped_chunks = buffer.dropped_chunks_count
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected: session_id='{session_id}'")

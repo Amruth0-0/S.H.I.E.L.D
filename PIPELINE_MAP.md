@@ -153,7 +153,6 @@ Frontend                                         Backend
 | Chunk Overlap | `250 ms` | `backend/app/config.py -> CHUNK_OVERLAP_MS` |
 | Chunk Size (bytes) | `16,000 bytes` | `config.chunk_bytes = 16000*0.5*2` |
 | Step (bytes) | `8,000 bytes` | `config.step_bytes = chunk - overlap` |
-| Max Buffer Queue | `50 chunks` | `backend/app/config.py -> MAX_BUFFER_CHUNKS` |
 
 ---
 

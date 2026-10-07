@@ -72,13 +72,12 @@ def test_audio_chunker_overlapping_windows():
 
 
 def test_chunker_shell_index_range_250ms_stride():
-    """Window k must span shell indices (k-1, k): (0,1), (1,2), (2,3)."""
+    """Window k spans the inclusive shell seq range (k-1, k): (0,1), (1,2), (2,3)."""
     buffer = RollingAudioBuffer(session_id="stride_test")
     chunker = AudioChunker(session_id="stride_test")
 
-    buffer.append(b"\x01\x00" * 16000)  # 1 second
     for seq in range(4):
-        chunker.register_frame(seq)
+        chunker.ingest(seq, b"\x01\x00" * 4000, buffer)  # 4 × 250 ms
 
     chunks = chunker.process_buffer(buffer)
 
@@ -89,40 +88,56 @@ def test_chunker_shell_index_range_250ms_stride():
 
 
 def test_early_session_chunk_indices_non_negative():
-    """First chunk of a fresh session must carry clamped, non-negative indices."""
+    """Without seq headers frames are assumed contiguous from seq 0."""
     buffer = RollingAudioBuffer(session_id="early_session")
     chunker = AudioChunker(session_id="early_session")
 
     buffer.append(b"\x01\x00" * 16000)  # 1 second of audio
     chunks = chunker.process_buffer(buffer)
 
-    assert chunks, "expected at least one chunk"
-    first = chunks[0]
-    assert first["start_chunk_idx"] == 0
-    assert first["end_chunk_idx"] == 1
-    assert first["start_chunk_idx"] >= 0
-    assert first["end_chunk_idx"] >= first["start_chunk_idx"]
+    assert [(c["start_chunk_idx"], c["end_chunk_idx"]) for c in chunks] == [(0, 1), (1, 2), (2, 3)]
 
 
-def test_audio_buffer_backpressure_drop():
-    """Verify that buffer drops oldest chunk when queue maxlen is reached."""
-    max_test_chunks = 3
-    buffer = RollingAudioBuffer(session_id="backpressure_test", max_chunks=max_test_chunks)
+def test_chunker_uses_absolute_seq_after_reconnect():
+    """A session that starts mid-stream (reconnect) keeps the shell's seqs."""
+    buffer = RollingAudioBuffer(session_id="reconnect")
+    chunker = AudioChunker(session_id="reconnect")
 
-    # Enqueue max_test_chunks items
-    for i in range(max_test_chunks):
-        buffer.enqueue_chunk({"chunk_id": f"chunk_{i}"})
+    chunks = []
+    for seq in range(40, 44):
+        chunker.ingest(seq, b"\x01\x00" * 4000, buffer)
+        chunks += chunker.process_buffer(buffer)
 
-    assert len(buffer._queue) == max_test_chunks
-    assert buffer.dropped_chunks_count == 0
+    assert [(c["start_chunk_idx"], c["end_chunk_idx"]) for c in chunks] == [(40, 41), (41, 42), (42, 43)]
+    assert chunker.dropped_frames == 0
 
-    # Overflow by 1
-    buffer.enqueue_chunk({"chunk_id": "chunk_overflow"})
 
-    assert len(buffer._queue) == max_test_chunks
-    assert buffer.dropped_chunks_count == 1
-    # Oldest chunk_0 should have been dropped, leaving chunk_1 as front
-    assert buffer.pop_chunk()["chunk_id"] == "chunk_1"
+def test_chunker_seq_gap_counts_drops_and_never_straddles():
+    """A seq gap is a real drop: counted, and no window spans across it."""
+    buffer = RollingAudioBuffer(session_id="gap")
+    chunker = AudioChunker(session_id="gap")
+
+    chunks = []
+    for seq in (0, 1, 2, 5, 6, 7):
+        chunker.ingest(seq, b"\x01\x00" * 4000, buffer)
+        chunks += chunker.process_buffer(buffer)
+
+    assert [(c["start_chunk_idx"], c["end_chunk_idx"]) for c in chunks] == [(0, 1), (1, 2), (5, 6), (6, 7)]
+    assert chunker.dropped_frames == 2
+
+
+def test_chunker_maps_uneven_frame_sizes_by_bytes():
+    """Index ranges follow the bytes, not a one-seq-per-window assumption."""
+    buffer = RollingAudioBuffer(session_id="uneven")
+    chunker = AudioChunker(session_id="uneven")
+
+    # 3 frames of 500 ms each → windows at 0, 250, 500, ... ms.
+    chunks = []
+    for seq in range(3):
+        chunker.ingest(seq, b"\x01\x00" * 8000, buffer)
+        chunks += chunker.process_buffer(buffer)
+
+    assert [(c["start_chunk_idx"], c["end_chunk_idx"]) for c in chunks] == [(0, 0), (0, 1), (1, 1), (1, 2), (2, 2)]
 
 
 def test_voice_activity_detection():

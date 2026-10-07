@@ -11,7 +11,7 @@ This backend receives live audio streams over WebSockets, maintains a rolling PC
 - **FastAPI Core**: Low-latency REST endpoints & WebSocket server with OpenAPI/Swagger docs (`/docs`).
 - **WebSocket Streaming Ingress**: Accepts raw 16kHz 16-bit mono PCM binary frames directly from client/native shell (`cpal` capture via Tauri IPC).
 - **Session Authentication**: Token-based authentication on WebSocket connections.
-- **Rolling Audio Buffer**: Memory-efficient rolling window with configurable backpressure queue (drops oldest chunk if inference lags).
+- **Rolling Audio Buffer**: Memory-efficient rolling PCM window; dropped frames are counted from gaps in the shell `seq` header (`dropped_chunks`).
 - **Audio Chunker Engine**: Splits continuous PCM into 500ms windows stepping forward by 250ms with timestamp tracking.
 - **Voice Activity Detection**: Integrated WebRTC VAD (with energy RMS fallback) to filter silent audio before ML processing.
 - **System Monitoring**: `/health`, `/status`, and `/sessions` REST endpoints for session statistics and uptime tracking.
@@ -28,7 +28,7 @@ backend/
 │   ├── config.py              # Pydantic settings & audio contract
 │   ├── logger.py              # Structured logging helper
 │   ├── session_manager.py     # Session registry & metrics tracking
-│   ├── audio_buffer.py        # Rolling PCM buffer & backpressure queue
+│   ├── audio_buffer.py        # Rolling PCM buffer
 │   ├── chunk_processor.py     # 500ms/250ms overlap audio chunker
 │   ├── vad.py                 # WebRTC VAD + RMS energy fallback
 │   └── websocket.py           # Real-time WebSocket audio streaming endpoint
@@ -85,7 +85,6 @@ Configuration parameters can be customized via environment variables or a `.env`
 | `CHUNK_OVERLAP_MS` | `250` | Overlap window length (ms) |
 | `VAD_MODE` | `3` | WebRTC VAD aggressiveness (0-3) |
 | `VAD_SILENCE_THRESHOLD` | `0.1` | Minimum speech frame ratio threshold |
-| `MAX_BUFFER_CHUNKS` | `50` | Maximum queue size for backpressure |
 
 ---
 
