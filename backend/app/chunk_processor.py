@@ -105,6 +105,7 @@ class AudioChunker:
                 "pcm_data": chunk_pcm,
                 "sample_rate": settings.SAMPLE_RATE,
                 "sample_count": sample_count,
+                "start_sample": self.processed_samples_offset,
                 "start_ms": start_ms,
                 "end_ms": end_ms,
                 "start_chunk_idx": start_chunk_idx,

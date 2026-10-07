@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.logger import logger
 from db.session import get_db
 from db import crud
-from pipeline.moderation_pipeline import ModerationPipeline, default_pipeline
+from pipeline.factory import get_pipeline_runtime_async
 from pipeline.decision_engine import ModerationDecision
 
 router = APIRouter(prefix="/moderation", tags=["Moderation"])
@@ -174,6 +174,7 @@ def _decision_to_response_data(decision: ModerationDecision) -> ModerationResult
         400: {"description": "Invalid audio encoding or empty audio."},
         422: {"description": "Request validation error."},
         500: {"description": "Internal pipeline error."},
+        503: {"description": "Moderation models are not loaded (see GET /health)."},
     },
 )
 async def moderate_audio(
@@ -181,7 +182,13 @@ async def moderate_audio(
     db: AsyncSession = Depends(get_db),
 ) -> ModerationResponse:
     """Run the full moderation pipeline on a PCM audio segment."""
-    pipeline = default_pipeline
+    runtime = await get_pipeline_runtime_async()
+    if not runtime.ready:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Moderation models unavailable: {runtime.failure_summary()}",
+        )
+    pipeline = runtime.pipeline
 
     # Decode base64 audio
     try:

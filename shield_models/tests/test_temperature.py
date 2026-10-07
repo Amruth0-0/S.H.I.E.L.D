@@ -1,11 +1,18 @@
-"""Temperature scaling must be applied to logits before softmax/sigmoid."""
+"""Temperature scaling must be applied to logits before softmax/sigmoid.
+
+SER reads its calibrated temperature from the model metadata
+(``ser_w2v_meta.json``); toxicity reads ``toxicity_temperature`` from
+``thresholds.json`` with a T=1.0 fallback.
+"""
 
 import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-from shield_models.inference.ser_inference import SERInference
+from shield_models.inference import EXPORTED_DIR, ModelUnavailableError
+from shield_models.inference.ser_inference import DEFAULT_META_PATH, SERInference
 from shield_models.inference.toxicity_inference import ToxicityInference
 
 
@@ -21,34 +28,56 @@ def _write_thresholds(path: Path, **overrides):
     return data
 
 
+def _ser_with_temperature(tmp_path: Path, temperature: float) -> SERInference:
+    meta = json.loads(DEFAULT_META_PATH.read_text())
+    meta["temperature"] = {"clean": temperature}
+    meta_path = tmp_path / "ser_meta.json"
+    meta_path.write_text(json.dumps(meta))
+    try:
+        return SERInference(meta_path=meta_path, feature_extractor=lambda w, sr: None)
+    except ModelUnavailableError as exc:
+        pytest.skip(f"SER head unavailable: {exc}")
+
+
+def _toxicity(thresholds_path: Path) -> ToxicityInference:
+    try:
+        return ToxicityInference(thresholds_path=thresholds_path)
+    except ModelUnavailableError as exc:
+        pytest.skip(f"Toxicity model unavailable: {exc}")
+
+
+def test_ser_uses_calibrated_temperature_from_metadata():
+    meta = json.loads(DEFAULT_META_PATH.read_text())
+    try:
+        ser = SERInference(feature_extractor=lambda w, sr: None)
+    except ModelUnavailableError as exc:
+        pytest.skip(f"SER head unavailable: {exc}")
+    assert ser.temperature == pytest.approx(meta["temperature"]["clean"])
+
+
 def test_ser_t1_is_identity(tmp_path):
-    p = _write_thresholds(tmp_path / "thresholds.json", ser_temperature=1.0)
-    ser = SERInference(thresholds_path=tmp_path / "thresholds.json")
-    assert ser.temperature == 1.0
+    ser = _ser_with_temperature(tmp_path, 1.0)
     logits = np.array([1.0, 2.0, 3.0])
     assert np.allclose(ser._softmax(logits / ser.temperature), ser._softmax(logits))
 
 
 def test_ser_t_greater_than_one_lowers_max_prob(tmp_path):
-    _write_thresholds(tmp_path / "thresholds.json", ser_temperature=2.0)
-    ser = SERInference(thresholds_path=tmp_path / "thresholds.json")
+    ser = _ser_with_temperature(tmp_path, 2.0)
     logits = np.array([1.0, 2.0, 3.0])
-    p_t2 = ser._softmax(logits / ser.temperature)
-    p_t1 = ser._softmax(logits)
-    assert p_t2.max() < p_t1.max()
+    assert ser._softmax(logits / ser.temperature).max() < ser._softmax(logits).max()
 
 
 def test_tox_t_greater_than_one_moves_prob_toward_half(tmp_path):
     _write_thresholds(tmp_path / "thresholds.json", toxicity_temperature=2.0)
-    tox = ToxicityInference(thresholds_path=tmp_path / "thresholds.json")
+    tox = _toxicity(tmp_path / "thresholds.json")
     logit = 3.0
-    p = tox._sigmoid(logit / tox.temperature)
-    assert abs(p - 0.5) < tox._sigmoid(logit).__sub__(0.5) or p < tox._sigmoid(logit)
+    assert abs(tox._sigmoid(logit / tox.temperature) - 0.5) < abs(tox._sigmoid(logit) - 0.5)
 
 
-def test_missing_thresholds_file_does_not_crash(tmp_path):
-    missing = tmp_path / "does_not_exist.json"
-    ser = SERInference(thresholds_path=missing)
-    assert ser.temperature == 1.0
-    tox = ToxicityInference(thresholds_path=missing)
+def test_missing_thresholds_file_gives_identity_toxicity_temperature(tmp_path):
+    tox = _toxicity(tmp_path / "does_not_exist.json")
     assert tox.temperature == 1.0
+
+
+def test_default_thresholds_path_is_package_relative():
+    assert (EXPORTED_DIR / "thresholds.json").is_absolute()

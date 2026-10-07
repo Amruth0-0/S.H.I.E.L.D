@@ -19,6 +19,7 @@ websockets>=12.0
 # ──────────────────────────────────────────────
 
 # Deep learning
+onnxruntime>=1.17.0   # SER v2 head + toxicity classifier (shield_models/inference)
 torch>=2.1.0
 torchaudio>=2.1.0
 

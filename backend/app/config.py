@@ -1,5 +1,5 @@
 import os
-from typing import List
+from typing import List, Literal, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,8 +55,16 @@ class Settings(BaseSettings):
     VAD_SILENCE_THRESHOLD: float = 0.1  # Min ratio of speech frames to consider non-silent
 
     # ── Moderation Pipeline ────────────────────────────────────────────────────
-    # SER trigger: minimum emotion confidence to forward audio to ASR
+    # "real" loads SER v2 / Whisper / toxicity models; "mock" uses deterministic
+    # mocks and must be opted into explicitly (tests, frontend development).
+    PIPELINE_MODE: Literal["real", "mock"] = "real"
+    # SER trigger for mock SER: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
+    # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
+    # audio to ASR. None = calibrated anger_threshold from ser_w2v_meta.json.
+    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = None
+    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded")
+    PIPELINE_SER_TEMPERATURE: str = "clean"
     # Toxicity: minimum confidence to apply a non-allow action
     PIPELINE_TOXICITY_THRESHOLD: float = 0.70
     # Rolling context window sent to Whisper when SER triggers (seconds)
@@ -72,6 +80,18 @@ class Settings(BaseSettings):
 
     # Whisper model size: tiny | base | small | medium | large
     WHISPER_MODEL_SIZE: str = "tiny"
+
+    # ── Live inference scheduling (per WebSocket session) ─────────────────────
+    # Bounded queue between the receive loop and the inference worker; when
+    # full the oldest pending chunk is dropped.
+    PIPELINE_INFERENCE_QUEUE_SIZE: int = 8
+    # Chunks waiting longer than this are dropped instead of processed.
+    PIPELINE_STALE_CHUNK_SECONDS: float = 2.0
+    # ASR debounce: only transcribe once at least this much audio has arrived
+    # since the end of the previous ASR window (windows never overlap).
+    PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS: float = 1.0
+    # Threads shared by all sessions for blocking model calls.
+    PIPELINE_INFERENCE_THREADS: int = 2
 
     @property
     def bytes_per_sample(self) -> int:

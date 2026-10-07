@@ -15,6 +15,7 @@ Confirms:
 
 import pytest
 import numpy as np
+from shield_models.inference import ModelUnavailableError
 from shield_models.inference.toxicity_inference import ToxicityInference
 
 
@@ -23,7 +24,10 @@ class TestASRDomainMismatch:
 
     @pytest.fixture(autouse=True)
     def setup(self):
-        self.inference_engine = ToxicityInference()
+        try:
+            self.inference_engine = ToxicityInference()
+        except ModelUnavailableError as exc:
+            pytest.skip(f"Toxicity model unavailable: {exc}")
 
     def test_clean_vs_noisy_transcript_toxicity_preservation(self):
         """Clean toxic sentences and their ASR-corrupted variants should still be flagged toxic."""

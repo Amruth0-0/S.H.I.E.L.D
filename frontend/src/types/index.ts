@@ -94,6 +94,7 @@ export type WsMessageType =
   | 'pong'
   | 'chunk_processed'
   | 'chunk_filtered'
+  | 'chunk_decision'
   | 'connection_established';
 
 export interface WsMessage<T = unknown> {
@@ -113,8 +114,23 @@ export interface ChunkProcessedEvent {
   is_speech: boolean;
   speech_ratio: number;
   status?: string;
-  action?: ModerationAction;
-  toxicity?: unknown;
+}
+
+/** Decision action names as produced by the backend decision engine. */
+export type BackendModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag_for_review';
+
+/**
+ * Payload of `chunk_decision` WebSocket messages: a moderation decision for
+ * the inclusive range of absolute shell seqs `[start_chunk_idx, end_chunk_idx]`,
+ * forwarded to the native shell's delay-buffer intercept.
+ */
+export interface ChunkDecisionEvent {
+  type: 'chunk_decision';
+  chunk_id: string;
+  session_id: string;
+  start_chunk_idx: number;
+  end_chunk_idx: number;
+  action: BackendModerationAction;
 }
 
 // ─── API Responses ────────────────────────────────────────────────────────────

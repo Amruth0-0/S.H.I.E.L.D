@@ -254,8 +254,8 @@ class DecisionEngine:
         if not ser_result.triggered:
             return (
                 "allow",
-                f"Emotion confidence ({ser_result.confidence:.2f}) below trigger "
-                f"threshold ({config.ser_trigger_threshold:.2f}). No moderation needed.",
+                f"SER did not trigger (emotion='{ser_result.emotion}', "
+                f"confidence={ser_result.confidence:.2f}). No moderation needed.",
             )
 
         # ── Toxicity label shorthand ───────────────────────────────────────────

@@ -5,6 +5,17 @@ from app.config import settings
 from app.logger import logger
 
 
+LIFETIME_COUNTERS = (
+    "speech_chunks",
+    "ser_invocations",
+    "asr_invocations",
+    "asr_debounced",
+    "inference_dropped_overflow",
+    "inference_dropped_stale",
+    "decisions_emitted",
+)
+
+
 class SessionStats(BaseModel):
     session_id: str
     created_at: float = Field(default_factory=time.time)
@@ -13,6 +24,13 @@ class SessionStats(BaseModel):
     speech_chunks: int = 0
     dropped_chunks: int = 0
     is_active: bool = True
+    # Live inference counters (see app/inference_worker.py)
+    ser_invocations: int = 0
+    asr_invocations: int = 0
+    asr_debounced: int = 0
+    inference_dropped_overflow: int = 0
+    inference_dropped_stale: int = 0
+    decisions_emitted: int = 0
 
     @property
     def duration_seconds(self) -> float:
@@ -24,6 +42,16 @@ class SessionManager:
 
     def __init__(self):
         self._sessions: Dict[str, SessionStats] = {}
+        # Cumulative counters across all sessions (survive session removal) so
+        # SER-gating compute savings can be measured: compare speech_chunks
+        # (chunks that would have been transcribed without gating) with
+        # asr_invocations.
+        self._lifetime: Dict[str, int] = {name: 0 for name in LIFETIME_COUNTERS}
+
+    def increment(self, session: SessionStats, counter: str, amount: int = 1) -> None:
+        """Increment a per-session counter and its lifetime total."""
+        setattr(session, counter, getattr(session, counter) + amount)
+        self._lifetime[counter] += amount
 
     def validate_token(self, token: Optional[str]) -> bool:
         """Validates the authentication token against the configured secret."""
@@ -63,7 +91,8 @@ class SessionManager:
                 "chunks_produced": s.chunks_produced,
                 "speech_chunks": s.speech_chunks,
                 "dropped_chunks": s.dropped_chunks,
-                "is_active": s.is_active
+                "is_active": s.is_active,
+                **{name: getattr(s, name) for name in LIFETIME_COUNTERS if name != "speech_chunks"},
             }
             for s in self._sessions.values()
         ]
@@ -81,7 +110,17 @@ class SessionManager:
             "total_chunks_produced": total_chunks,
             "total_speech_chunks": total_speech,
             "total_dropped_chunks": total_dropped,
+            "pipeline_counters": self.get_pipeline_counters(),
         }
+
+    def get_pipeline_counters(self) -> dict:
+        """Lifetime inference counters plus the ASR gating ratio."""
+        counters = dict(self._lifetime)
+        speech = counters["speech_chunks"]
+        counters["asr_per_speech_chunk"] = (
+            round(counters["asr_invocations"] / speech, 4) if speech else None
+        )
+        return counters
 
 
 session_manager = SessionManager()

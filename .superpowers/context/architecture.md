@@ -339,34 +339,86 @@ Directory layout:
 backend/pipeline/
     __init__.py
     pipeline_config.py      — All tunable thresholds and weights (reads from Settings)
-    ser_service.py          — SERInference ABC + MockSERInference + RealSERInference stub
+    ser_service.py          — SERInference ABC + MockSERInference + RealSERInference (SER v2 adapter)
     asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
-    toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + Real stub
+    toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + RealToxicityInference
     decision_engine.py      — Fusion score + rule table + audit log emission
     moderation_pipeline.py  — Orchestrator (SER → ASR → Toxicity → Decision)
+    factory.py              — Builds the process-wide pipeline from Settings; per-model load status
+    latency_logger.py       — [LATENCY] JSON record per decision
 ```
 
-Mock-to-real model swap:
+Pipeline wiring (`pipeline/factory.py`):
 
-All three ML services share a common ABC interface.  Injecting the real
-implementation into `ModerationPipeline` replaces the mock with zero
-orchestration code changes:
+All three ML services share a common ABC interface, so the orchestrator never
+changes between mock and real wiring.  The default pipeline is built once per
+process by `get_pipeline_runtime()` (eagerly from the app lifespan, lazily
+otherwise) according to `PIPELINE_MODE`:
+
+| `PIPELINE_MODE` | SER | ASR | Toxicity |
+|-----------------|-----|-----|----------|
+| `real` (default) | `RealSERInference` → `shield_models` SER v2 | `WhisperASRService` (eagerly loaded) | `RealToxicityInference` → `shield_models` DistilBERT ONNX |
+| `mock` (explicit opt-in only) | `MockSERInference` | `MockASRService` | `MockToxicityInference` |
+
+The real adapters run the synchronous `shield_models` engines in a shared
+`ThreadPoolExecutor` (`PIPELINE_INFERENCE_THREADS`) so the event loop never
+blocks.  `ModerationPipeline` has no implicit defaults — every service is
+injected.
+
+Failure mode: a model that fails to load is recorded in
+`PipelineRuntime.models[stage]` with its error and the runtime is not
+ready.  There is no silent fallback to mocks.  While not ready:
+
+- `GET /health` returns `status: "degraded"` with per-model `loaded/error`;
+  `GET /health/ready` returns 503.
+- `/ws/audio/{session_id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
+  and closes with 1011 — audio is never accepted unmoderated.
+- `POST /moderation/audio` returns 503.
 
 ```python
-# Mock (development)
-pipeline = ModerationPipeline(
-    ser=MockSERInference(),
-    asr=MockASRService(),
-    toxicity=MockToxicityInference(),
-)
+from pipeline.factory import get_pipeline_runtime_async
 
-# Real (after Issue #2)
-pipeline = ModerationPipeline(
-    ser=RealSERInference(model_path="..."),
-    asr=WhisperASRService(model_size="tiny"),
-    toxicity=RealToxicityInference(model_path="..."),
-)
+runtime = await get_pipeline_runtime_async()
+if runtime.ready:
+    decision = await runtime.pipeline.process(pcm, session_id)
 ```
+
+---
+
+### Live WebSocket Moderation
+
+`app/websocket.py` keeps the receive loop free of inference.  Each speech
+chunk (after VAD) becomes an `InferenceJob` on a bounded per-session queue
+drained by a `SessionInferenceWorker` (`app/inference_worker.py`):
+
+```text
+receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(PIPELINE_INFERENCE_QUEUE_SIZE)
+                                      │                     │
+                          full → drop oldest      older than PIPELINE_STALE_CHUNK_SECONDS → drop
+                                                            │
+                                         SER ─► not triggered → allow (latency log only)
+                                          │
+                                       triggered ─► ASR debounce ─► ASR ─► toxicity ─► decision
+                                                                                         │
+                                       crud.persist_moderation_event ◄───────────────────┤
+                                       latency_logger.record ◄───────────────────────────┤
+                                       {"type": "chunk_decision"} ─► shell intercept ◄──┤
+                                       {"type": "moderation_event"} ─► dashboard ◄───────┘
+```
+
+- The ASR context window (`PIPELINE_ASR_WINDOW_SECONDS`) is cut from
+  `RollingAudioBuffer.recent_audio()` at enqueue time, ending at the chunk.
+- ASR debounce: windows start where the previous ASR window ended and ASR is
+  skipped until `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` of new audio exist, so
+  overlapping chunks never re-transcribe the same audio.
+- Only triggered (ASR-path) decisions are persisted and emitted; fast-path
+  allows are recorded in the latency log only.
+- Pending jobs are discarded when the client disconnects.
+- Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
+  `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
+  `decisions_emitted`) are kept per session and cumulatively, exposed via
+  `GET /status` (`metrics.pipeline_counters`) and `GET /health` (`counters`).
+  `asr_per_speech_chunk` measures the compute saved by SER gating.
 
 ---
 
@@ -552,6 +604,19 @@ Decision Engine
 
 Each model should be replaceable without affecting downstream components.
 
+Production inference wrappers live in `shield_models/inference/`:
+
+| Module | Responsibility |
+|--------|----------------|
+| `artifacts.py` | Package-relative `EXPORTED_DIR`, LFS-pointer detection, `ModelUnavailableError` |
+| `wav2vec2_features.py` | `facebook/wav2vec2-base` hidden state of layer 3, mean+std pooled → 1536-d (blocks above layer 3 are dropped after loading) |
+| `ser_inference.py` | SER v2: embedding → z-normalise → `ser_w2v_mlp_int8.onnx` → temperature-scaled softmax; emotion-aware trigger |
+| `toxicity_inference.py` | DistilBERT toxicity ONNX (`toxicity_model_int8.onnx`) → P(toxic) |
+
+Artifact paths resolve relative to the package, never the CWD.  Missing
+weights, Git LFS pointer files, or missing dependencies raise
+`ModelUnavailableError` at construction — the wrappers have no mock mode.
+
 ---
 
 # Frontend Architecture
@@ -645,6 +710,10 @@ ML
 - Model loading
 - Inference failures
 - Invalid audio
+
+Model loading failures are reported, not hidden: `ModelUnavailableError`
+from `shield_models` is captured per stage by `pipeline/factory.py` and
+surfaced through `GET /health`.
 
 Errors should never expose internal implementation details.
 
