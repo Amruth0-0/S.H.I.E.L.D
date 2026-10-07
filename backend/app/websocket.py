@@ -243,8 +243,14 @@ async def websocket_audio_endpoint(
                     session.speech_chunks += 1
                     tox_result = None
                     if toxicity_model is not None:
-                        # Placeholder text scoring when audio snippet ready for toxicity analysis
-                        tox_result = toxicity_model.predict("Sample speech snippet")
+                        # Placeholder text scoring when audio snippet ready for toxicity analysis;
+                        # the model call is synchronous ONNX work, so offload
+                        # from the streaming event loop.
+                        import asyncio
+
+                        tox_result = await asyncio.get_running_loop().run_in_executor(
+                            None, toxicity_model.predict, "Sample speech snippet"
+                        )
 
                     # Run the moderation pipeline so the webview receives a
                     # real decision (action) for this chunk over the WS.
