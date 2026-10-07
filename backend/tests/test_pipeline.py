@@ -85,38 +85,36 @@ def _build_pipeline(
 
 # ── Unit-level pipeline tests (async) ─────────────────────────────────────────
 
-class TestChunkIndexClamp:
-    """start_chunk_idx / end_chunk_idx must be clamped to held audio."""
+class TestChunkIndexContract:
+    """Decisions carry the inclusive range of absolute shell seqs analysed."""
 
     @pytest.mark.asyncio
-    async def test_negative_start_chunk_idx_clamped_to_zero(self):
+    async def test_absolute_indices_carried_through(self):
+        # Regression: a window-relative clamp used to force start to 0.
         pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
-        decision = await pipeline.process(
-            _make_pcm(),
-            session_id="clamp_neg",
-            sample_rate=16000,
-            start_chunk_idx=-5,
-            end_chunk_idx=3,
-        )
-        assert decision.start_chunk_idx == 0
-        assert decision.end_chunk_idx >= decision.start_chunk_idx
-
-    @pytest.mark.asyncio
-    async def test_start_chunk_idx_clamped_to_held_audio(self):
-        pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
-        # One 500 ms chunk of audio → only one chunk index can be held.
         decision = await pipeline.process(
             _make_pcm(duration_seconds=0.5),
-            session_id="clamp_held",
+            session_id="absolute_idx",
             sample_rate=16000,
-            start_chunk_idx=42,
-            end_chunk_idx=99,
+            start_chunk_idx=40,
+            end_chunk_idx=41,
         )
-        assert decision.start_chunk_idx == 0
-        assert decision.end_chunk_idx == 2  # 500 ms chunk = 2 × 250 ms slots
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (40, 41)
 
     @pytest.mark.asyncio
-    async def test_range_spans_asr_window_up_to_16_slots(self):
+    async def test_range_normalised(self):
+        pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
+        decision = await pipeline.process(
+            _make_pcm(), session_id="normalise", start_chunk_idx=-5, end_chunk_idx=3,
+        )
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (0, 3)
+        decision = await pipeline.process(
+            _make_pcm(), session_id="normalise", start_chunk_idx=9, end_chunk_idx=8,
+        )
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (8, 9)
+
+    @pytest.mark.asyncio
+    async def test_range_extends_back_over_asr_window(self):
         pipeline = _build_pipeline(emotion="angry", emotion_conf=0.95, toxicity_label="hate_speech", toxicity_conf=0.95)
         window = _make_pcm(duration_seconds=4.0)  # 4 s = 16 × 250 ms slots
         decision = await pipeline.process(
@@ -124,18 +122,37 @@ class TestChunkIndexClamp:
             session_id="asr_window_range",
             sample_rate=16000,
             rolling_pcm_window=window,
+            start_chunk_idx=62,
+            end_chunk_idx=63,
         )
-        assert decision.end_chunk_idx - decision.start_chunk_idx == 16
+        # 16 slots ending at the triggering chunk's last slot (inclusive).
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (48, 63)
 
     @pytest.mark.asyncio
-    async def test_fast_path_span_is_two_slots(self):
+    async def test_asr_window_range_stops_at_zero(self):
+        pipeline = _build_pipeline(emotion="angry", emotion_conf=0.95, toxicity_label="hate_speech", toxicity_conf=0.95)
+        decision = await pipeline.process(
+            _make_pcm(),
+            session_id="asr_window_early",
+            rolling_pcm_window=_make_pcm(duration_seconds=4.0),
+            start_chunk_idx=1,
+            end_chunk_idx=2,
+        )
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (0, 2)
+
+    @pytest.mark.asyncio
+    async def test_fast_path_keeps_trigger_range(self):
         pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
         decision = await pipeline.process(
             _make_pcm(duration_seconds=0.5),
             session_id="fastpath_span",
             sample_rate=16000,
+            rolling_pcm_window=_make_pcm(duration_seconds=4.0),
+            start_chunk_idx=10,
+            end_chunk_idx=11,
         )
-        assert decision.end_chunk_idx - decision.start_chunk_idx == 2
+        # SER did not trigger → ASR window not analysed → range unchanged.
+        assert (decision.start_chunk_idx, decision.end_chunk_idx) == (10, 11)
 
 
 class TestPipelineNormalSpeech:

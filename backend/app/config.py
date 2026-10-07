@@ -54,9 +54,6 @@ class Settings(BaseSettings):
     VAD_MODE: int = 3             # 0 (quality) to 3 (very aggressive)
     VAD_SILENCE_THRESHOLD: float = 0.1  # Min ratio of speech frames to consider non-silent
 
-    # Backpressure Management
-    MAX_BUFFER_CHUNKS: int = 50   # Max chunks in queue before dropping oldest chunk
-
     # ── Moderation Pipeline ────────────────────────────────────────────────────
     # SER trigger: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
