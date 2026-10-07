@@ -56,7 +56,7 @@ npx tsc --noEmit
 
 ## Environment Variables
 
-Create `frontend/.env` (already committed for dev):
+Copy `frontend/.env.example` to `frontend/.env` (`.env` is git-ignored):
 
 ```dotenv
 # Backend REST API base URL
@@ -65,12 +65,12 @@ VITE_API_BASE_URL=http://localhost:8000
 # Backend WebSocket base URL (generic; session path is appended at runtime)
 VITE_WS_URL=ws://localhost:8000/ws
 
-# Auth token for WebSocket connections (must match backend AUTH_SECRET_TOKEN)
-VITE_WS_TOKEN=shield_secret
-
 # Set to "true" to use the mock WebSocket instead of the real backend
 VITE_USE_MOCK_WS=false
 ```
+
+Never put secrets in `VITE_*` variables — they are baked into the JS bundle.
+WebSockets authenticate with the signed-in user's JWT access token.
 
 ---
 
@@ -79,8 +79,13 @@ VITE_USE_MOCK_WS=false
 The backend WebSocket endpoint is **session-scoped**:
 
 ```
-ws://localhost:8000/ws/audio/{session_id}?token={WS_TOKEN}
+ws://localhost:8000/ws/audio/{session_id}?token={JWT access token}
 ```
+
+`session_id` comes from `POST /sessions` (server-issued, owned by the caller).
+The token is refreshed before each connect (`services/wsAuth.ts`). The backend
+rejects a session id that is already live or owned by another user, frames
+over 64 KiB (close 1009) and odd-length PCM frames (close 1003).
 
 ### Two-phase connection strategy
 

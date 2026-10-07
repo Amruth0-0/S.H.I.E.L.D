@@ -1,6 +1,10 @@
-import os
 from typing import List, Literal, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# Insecure placeholder secrets. The app refuses to start with these unless DEBUG=true.
+DEFAULT_AUTH_SECRET_TOKEN = "shield_secret"
+DEFAULT_JWT_SECRET_KEY = "shield_jwt_secret_key_change_in_production"
 
 
 class Settings(BaseSettings):
@@ -17,17 +21,37 @@ class Settings(BaseSettings):
     VERSION: str = "0.1.0"
     HOST: str = "0.0.0.0"
     PORT: int = 8000
-    CORS_ORIGINS: List[str] = ["*"]
+    # Development mode. Permits the insecure default secrets below; never enable in production.
+    DEBUG: bool = False
+    # Explicit allow-list (JSON list in .env). "*" is rejected because credentials are allowed.
+    CORS_ORIGINS: List[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+    ]
 
     # Authentication & JWT
-    AUTH_SECRET_TOKEN: str = os.getenv("AUTH_SECRET_TOKEN", "shield_secret")
-    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "shield_jwt_secret_key_change_in_production")
+    AUTH_SECRET_TOKEN: str = DEFAULT_AUTH_SECRET_TOKEN
+    # Dev-only: accept AUTH_SECRET_TOKEN on /ws/audio instead of a JWT. Requires DEBUG=true.
+    ALLOW_STATIC_WS_TOKEN: bool = False
+    JWT_SECRET_KEY: str = DEFAULT_JWT_SECRET_KEY
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # Login brute-force protection (per username and per client IP)
+    LOGIN_MAX_FAILED_ATTEMPTS: int = 5
+    LOGIN_ATTEMPT_WINDOW_SECONDS: int = 300
+    LOGIN_LOCKOUT_SECONDS: int = 300
+
+    # Request size limits
+    MAX_REQUEST_BODY_BYTES: int = 2 * 1024 * 1024   # Content-Length cap for HTTP requests
+    MAX_AUDIO_SECONDS: float = 30.0                 # per decoded audio field on /moderation/audio
+    MAX_WS_FRAME_BYTES: int = 64 * 1024             # per binary PCM frame on /ws/audio (~2 s)
+
     # Database Persistence
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./shield.db")
+    DATABASE_URL: str = "sqlite+aiosqlite:///./shield.db"
 
     @property
     def async_database_url(self) -> str:
@@ -92,6 +116,30 @@ class Settings(BaseSettings):
     PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS: float = 1.0
     # Threads shared by all sessions for blocking model calls.
     PIPELINE_INFERENCE_THREADS: int = 2
+
+    @property
+    def max_audio_bytes(self) -> int:
+        """Largest decoded PCM payload accepted by /moderation/audio."""
+        return int(self.SAMPLE_RATE * self.MAX_AUDIO_SECONDS) * self.SAMPLE_WIDTH * self.CHANNELS
+
+    @property
+    def static_ws_token_enabled(self) -> bool:
+        return self.DEBUG and self.ALLOW_STATIC_WS_TOKEN and bool(self.AUTH_SECRET_TOKEN)
+
+    def security_problems(self) -> List[str]:
+        """Return configuration problems that must block startup outside DEBUG mode."""
+        problems: List[str] = []
+        if "*" in self.CORS_ORIGINS:
+            problems.append("CORS_ORIGINS must not contain '*' (credentials are allowed); list origins explicitly.")
+        if self.DEBUG:
+            return problems
+        if self.JWT_SECRET_KEY == DEFAULT_JWT_SECRET_KEY or len(self.JWT_SECRET_KEY) < 32:
+            problems.append("JWT_SECRET_KEY is the built-in default or shorter than 32 characters.")
+        if self.AUTH_SECRET_TOKEN == DEFAULT_AUTH_SECRET_TOKEN:
+            problems.append("AUTH_SECRET_TOKEN is the built-in default.")
+        if self.ALLOW_STATIC_WS_TOKEN:
+            problems.append("ALLOW_STATIC_WS_TOKEN is a development-only flag and requires DEBUG=true.")
+        return problems
 
     @property
     def bytes_per_sample(self) -> int:
