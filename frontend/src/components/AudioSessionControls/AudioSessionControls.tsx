@@ -100,8 +100,8 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
             <p className="text-xs font-semibold text-indigo-300">Browser Dev Mode</p>
             <p className="mt-0.5 text-xs text-indigo-300/60">
               Native audio capture (mic + system-audio loopback) is only available in the
-              packaged Tauri application. In dev mode, audio streams via the browser
-              MediaRecorder fallback.
+              packaged Tauri application. In dev mode, microphone audio streams via the
+              browser Web Audio fallback.
             </p>
           </div>
         </div>

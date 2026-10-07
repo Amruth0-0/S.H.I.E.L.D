@@ -186,10 +186,28 @@ When `window.__TAURI__` is **absent** (plain browser / `npm run dev`):
 
 1. `isTauri()` returns `false`
 2. `nativeAudioBridge.startCapture()` immediately calls `onError` with code `tauri_unavailable`
-3. `useAudioStream` falls back to the `useBrowserAudioStream` implementation, which uses `navigator.mediaDevices.getUserMedia` and `MediaRecorder`
+3. `useAudioStream` falls back to the `useBrowserAudioStream` implementation, which captures the mic with `navigator.mediaDevices.getUserMedia` + Web Audio (`AudioContext` → `ScriptProcessorNode`, routed through a muted gain)
 4. The `AudioSessionControls` component shows an informational banner explaining the limitation
 
-No code crashes. The browser fallback streams audio in `audio/webm` chunks via WebSocket in exactly the same binary frame format, so the backend receives compatible data in dev mode.
+No code crashes. The browser fallback sends **exactly the native wire format** — it does not use `MediaRecorder`, whose `audio/webm` output the backend cannot read:
+
+```text
+[uint32 LE seq][250 ms of 16 kHz mono signed 16-bit LE PCM]   (4 + 8000 bytes)
+```
+
+`src/services/pcmFramer.ts` (`PcmFramer`) linearly resamples the context's native rate (44.1 / 48 kHz) to 16 kHz, cuts 4000-sample frames and prepends the seq header:
+
+| Rule | Browser fallback behaviour |
+|------|----------------------------|
+| `seq` origin | 0 at each `startStreaming()` from idle (one framer per capture session) |
+| `seq` monotonic | +1 per frame, never rewound |
+| WS not connected | Frame is produced but not sent, so its seq is consumed and the backend counts it as dropped — same as the native path |
+| Pause | `AudioContext.suspend()` — no audio is captured, so no seqs are consumed and a pause is **not** a drop |
+| Decision bridge | Not started — there is no `DelayBuffer` to intercept in the browser, so decisions are display-only |
+
+The backend enforces the format explicitly (`backend/app/websocket.py`): a frame starting with the webm/Matroska EBML magic (`1A 45 DF A3`) closes the socket with **1003 Unsupported Data**, and a payload that is not a whole number of i16 samples is dropped with a warning — neither is ever read as a seq, so neither inflates `dropped_chunks`.
+
+Tests: `frontend/src/services/__tests__/pcmFramer.test.ts` (framing, seq, resampling) and `backend/tests/test_index_contract.py` (webm rejection, partial-sample frames).
 
 ---
 

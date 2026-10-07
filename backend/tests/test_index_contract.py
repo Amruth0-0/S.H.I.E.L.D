@@ -123,3 +123,43 @@ def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
     assert _muted(msgs) == [(25, 26), (26, 27)]
     # Seqs 23 and 24 never arrived: that is what dropped_chunks reports.
     assert chunkers[0].dropped_frames == 2
+
+
+# ── Non-PCM clients (e.g. a MediaRecorder webm stream) ────────────────────────
+
+# Start of a real MediaRecorder `audio/webm` blob: EBML header ID + size.
+WEBM_HEAD = bytes.fromhex("1a45dfa3 9f4286810142f7810142f2810442f381084282847765626d")
+
+
+def test_webm_stream_is_rejected_not_read_as_seq(client, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    chunkers = []
+
+    class RecordingChunker(ws_module.AudioChunker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            chunkers.append(self)
+
+    monkeypatch.setattr(ws_module, "AudioChunker", RecordingChunker)
+    url = f"/ws/audio/idx_contract_webm?token={settings.AUTH_SECRET_TOKEN}"
+    with client.websocket_connect(url) as ws:
+        assert ws.receive_json()["type"] == "connection_established"
+        ws.send_bytes(WEBM_HEAD + bytes(4000))
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+    assert exc.value.code == 1003
+    # Nothing was ingested, so no phantom seq gap / dropped frames.
+    assert chunkers[0].dropped_frames == 0
+    assert chunkers[0]._expected_seq is None
+
+
+def test_partial_sample_frame_is_dropped_without_breaking_seq(client):
+    url = f"/ws/audio/idx_contract_odd?token={settings.AUTH_SECRET_TOKEN}"
+    with client.websocket_connect(url) as ws:
+        assert ws.receive_json()["type"] == "connection_established"
+        ws.send_bytes(_frame(0, False))
+        ws.send_bytes(struct.pack("<I", 999) + b"\x00\x01\x02")  # not whole i16 samples
+        ws.send_bytes(_frame(1, False))
+        msg = ws.receive_json()
+    assert (msg["start_chunk_idx"], msg["end_chunk_idx"]) == (0, 1)

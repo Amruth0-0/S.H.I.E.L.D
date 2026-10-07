@@ -15,6 +15,8 @@ Changes from Phase 1
 - DB calls are wrapped in background coroutines so they never block the audio stream.
 """
 
+import struct
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 from typing import Optional
 from app.config import settings
@@ -33,6 +35,9 @@ except Exception as _e:
     toxicity_model = None
 
 from pipeline.moderation_pipeline import default_pipeline
+
+# First 4 bytes of every webm/Matroska stream (EBML header ID).
+_EBML_MAGIC = b"\x1a\x45\xdf\xa3"
 
 router = APIRouter()
 
@@ -215,10 +220,28 @@ async def websocket_audio_endpoint(
                 continue
 
             # ── Wire contract: [uint32-LE shell seq (4 B)][PCM payload] ──────
+            if data[:4] == _EBML_MAGIC:
+                # Encoded webm/Matroska (e.g. a MediaRecorder client), not
+                # seq-headed PCM. Reading its bytes as a seq would show up as
+                # huge seq gaps / dropped frames, so refuse the stream.
+                logger.error(
+                    f"[WS] session='{session_id}' sent webm, not "
+                    "[uint32 LE seq][16 kHz mono i16 PCM] frames — closing"
+                )
+                await websocket.close(
+                    code=status.WS_1003_UNSUPPORTED_DATA,
+                    reason="Expected [uint32 LE seq][16 kHz mono i16 PCM] frames",
+                )
+                break
             if len(data) < 4:
                 logger.warning("[WS] Truncated frame (no seq header) — dropped")
                 continue
-            import struct
+            if (len(data) - 4) % settings.bytes_per_sample:
+                logger.warning(
+                    f"[WS] Frame payload of {len(data) - 4} B is not whole i16 "
+                    "samples (not PCM?) — dropped"
+                )
+                continue
 
             seq = struct.unpack_from("<I", data, 0)[0]
             pcm = data[4:]
