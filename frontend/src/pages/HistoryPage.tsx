@@ -40,17 +40,6 @@ function fmtBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function actionColor(action: string): string {
-  switch (action) {
-    case 'allow': return 'text-emerald-400';
-    case 'warn': return 'text-amber-400';
-    case 'mute': return 'text-orange-400';
-    case 'mask': return 'text-violet-400';
-    case 'flag': return 'text-red-400';
-    default: return 'text-white/40';
-  }
-}
-
 // ── Session row ───────────────────────────────────────────────────────────────
 
 function SessionRow({
