@@ -42,10 +42,16 @@ inherently stateless.  Real services guard model access internally.
 
 Rolling buffer
 ──────────────
-When SER triggers, the pipeline collects ``config.asr_window_seconds`` of
-recent audio from the session's ``RollingAudioBuffer``.  This ensures Whisper
-receives enough context for a coherent transcript (rather than just the 500ms
-triggering chunk).
+When SER triggers, the caller passes up to ``config.asr_window_seconds`` of
+recent audio (``rolling_pcm_window``) from the session's ``RollingAudioBuffer``.
+This ensures Whisper receives enough context for a coherent transcript
+(rather than just the 500ms triggering chunk).  The live WebSocket path
+additionally trims the window so consecutive ASR calls never overlap
+(see ``app/inference_worker.py``).
+
+Callers that need to act on the SER result before deciding whether to run
+ASR (e.g. the WebSocket worker's ASR debounce) call :meth:`analyze_emotion`
+first and pass the result to :meth:`process` via ``ser_result``.
 
 Usage
 ─────
@@ -59,7 +65,7 @@ Usage
         pcm_bytes=chunk["pcm_data"],
         session_id="session_abc",
         sample_rate=16000,
-        audio_buffer=buffer,        # Optional; required for rolling window
+        rolling_pcm_window=window_bytes,  # Optional rolling ASR context
     )
 """
 
@@ -72,17 +78,18 @@ from typing import Optional
 from app.logger import logger
 from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
-from pipeline.ser_service import SERInference, MockSERInference, SERResult
-from pipeline.asr_service import ASRService, MockASRService, ASRResult
-from pipeline.toxicity_service import ToxicityInference, MockToxicityInference, ToxicityResult
+from pipeline.ser_service import SERInference, SERResult
+from pipeline.asr_service import ASRService, ASRResult
+from pipeline.toxicity_service import ToxicityInference, ToxicityResult
 from pipeline.decision_engine import DecisionEngine, ModerationDecision, decision_engine
 
 
 class ModerationPipeline:
     """Orchestrates SER → ASR → Toxicity → Decision Engine.
 
-    All service dependencies are injected, making the pipeline fully
-    testable without real ML models.
+    All service dependencies are injected explicitly, making the pipeline
+    fully testable without real ML models.  Production wiring lives in
+    ``pipeline/factory.py``.
 
     Args:
         ser:      Speech Emotion Recognition implementation.
@@ -94,15 +101,15 @@ class ModerationPipeline:
 
     def __init__(
         self,
-        ser: Optional[SERInference] = None,
-        asr: Optional[ASRService] = None,
-        toxicity: Optional[ToxicityInference] = None,
+        ser: SERInference,
+        asr: ASRService,
+        toxicity: ToxicityInference,
         engine: Optional[DecisionEngine] = None,
         config: Optional[PipelineConfig] = None,
     ) -> None:
-        self._ser = ser or MockSERInference()
-        self._asr = asr or MockASRService()
-        self._toxicity = toxicity or MockToxicityInference()
+        self._ser = ser
+        self._asr = asr
+        self._toxicity = toxicity
         self._engine = engine or decision_engine
         self._config = config or default_pipeline_config
         logger.info(
@@ -112,7 +119,15 @@ class ModerationPipeline:
             f"toxicity={type(self._toxicity).__name__}"
         )
 
+    @property
+    def config(self) -> PipelineConfig:
+        return self._config
+
     # ── Public API ─────────────────────────────────────────────────────────────
+
+    async def analyze_emotion(self, pcm_bytes: bytes, sample_rate: int = 16000) -> SERResult:
+        """Run only the SER stage (with timeout handling)."""
+        return await self._run_ser(pcm_bytes, sample_rate)
 
     async def process(
         self,
@@ -122,6 +137,7 @@ class ModerationPipeline:
         rolling_pcm_window: Optional[bytes] = None,
         start_chunk_idx: int = 0,
         end_chunk_idx: int = 0,
+        ser_result: Optional[SERResult] = None,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -134,6 +150,8 @@ class ModerationPipeline:
                                If None, ``pcm_bytes`` is used as-is for ASR.
             start_chunk_idx:   First shell seq of ``pcm_bytes`` (inclusive).
             end_chunk_idx:     Last shell seq of ``pcm_bytes`` (inclusive).
+            ser_result:        SER output already computed for ``pcm_bytes``
+                               via :meth:`analyze_emotion`; skips stage 1.
 
         Returns:
             ModerationDecision with action, reason, and full audit trail.
@@ -155,7 +173,11 @@ class ModerationPipeline:
         pipeline_start = time.perf_counter()
 
         # ── Stage 1: SER ───────────────────────────────────────────────────────
-        ser_result = await self._run_ser(pcm_bytes, sample_rate)
+        if ser_result is None:
+            ser_result = await self._run_ser(pcm_bytes, sample_rate)
+        else:
+            # Count the precomputed SER stage towards end-to-end latency.
+            pipeline_start -= ser_result.latency_ms / 1000.0
 
         # ── Fast path: SER did not trigger ────────────────────────────────────
         if not ser_result.triggered:
@@ -326,7 +348,3 @@ def asr_window_range(start_chunk_idx: int, end_chunk_idx: int, window_bytes: int
     window_slots = max(1, -(-window_bytes // slot_bytes))
     return max(0, min(start_chunk_idx, end_chunk_idx - window_slots + 1)), end_chunk_idx
 
-
-# ── Module-level default pipeline (mock services) ──────────────────────────────
-# This instance is used by the REST API until real model services are injected.
-default_pipeline = ModerationPipeline()

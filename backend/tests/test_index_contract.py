@@ -7,14 +7,23 @@ rewound — and asserts that every decision's inclusive
 ``[start_chunk_idx, end_chunk_idx]`` names exactly the shell slots holding
 the offending audio, across a WebSocket reconnect and an upstream seq gap.
 
+Decisions arrive asynchronously from the per-session inference worker as
+``chunk_decision`` messages; ``chunk_processed`` only acknowledges each
+window's own seq range.  With ASR debouncing, the first triggered window
+yields the decision and its range is extended back over the ASR window, so the
+invariant checked is: the mute range contains the offending slot, ends at the
+triggering window's last slot, and uses absolute (never rewound) seqs.
+
 The shell half (the slot named here is the slot silenced) is
 ``frontend/src-tauri/tests/test_index_contract.rs``.
 """
 
 from __future__ import annotations
 
+import json
 import struct
 
+import anyio
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +31,7 @@ from fastapi.testclient import TestClient
 import app.websocket as ws_module
 from app.config import settings
 from app.main import app
+from pipeline import factory
 from pipeline.decision_engine import DecisionEngine
 from pipeline.moderation_pipeline import ModerationPipeline
 from pipeline.pipeline_config import PipelineConfig
@@ -54,24 +64,35 @@ def _frame(seq: int, offending: bool) -> bytes:
     return struct.pack("<I", seq) + pcm
 
 
-def _stream(client: TestClient, session_id: str, seqs, offending: int) -> list[dict]:
-    """Send frames for ``seqs`` and collect every chunk message."""
+def _drain(ws, idle_s: float = 1.0) -> list[dict]:
+    """Receive JSON messages until none arrives for ``idle_s`` seconds."""
+
+    async def _recv(stream):
+        with anyio.fail_after(idle_s):
+            return await stream.receive()
+
     out = []
+    while True:
+        try:
+            message = ws.portal.call(_recv, ws._send_rx)
+        except TimeoutError:
+            return out
+        ws._raise_on_close(message)
+        out.append(json.loads(message["text"]))
+
+
+def _stream(client: TestClient, session_id: str, seqs, offending: int) -> list[dict]:
+    """Send frames for ``seqs`` and collect every message the session emits."""
     url = f"/ws/audio/{session_id}?token={settings.AUTH_SECRET_TOKEN}"
     with client.websocket_connect(url) as ws:
         assert ws.receive_json()["type"] == "connection_established"
-        prev = None
         for seq in seqs:
             ws.send_bytes(_frame(seq, seq == offending))
-            # One window per frame once two contiguous frames are buffered.
-            if prev is not None and seq == prev + 1:
-                out.append(ws.receive_json())
-            prev = seq
-    return out
+        return _drain(ws)
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client():
     pipeline = ModerationPipeline(
         ser=AmplitudeSER(),
         asr=MockASRService(forced_transcript="you're dead"),
@@ -79,32 +100,42 @@ def client(monkeypatch):
         engine=DecisionEngine(),
         config=PipelineConfig(),
     )
-    monkeypatch.setattr(ws_module, "default_pipeline", pipeline)
-    monkeypatch.setattr(ws_module, "toxicity_model", None)
-    return TestClient(app)
+    previous = factory._runtime
+    runtime = factory.build_mock_runtime()
+    runtime.pipeline = pipeline
+    factory.set_pipeline_runtime(runtime)
+    yield TestClient(app)
+    factory.set_pipeline_runtime(previous)
+
+
+def _windows(msgs):
+    return [
+        (m["start_chunk_idx"], m["end_chunk_idx"])
+        for m in msgs
+        if m["type"] == "chunk_processed"
+    ]
 
 
 def _muted(msgs):
     return [
         (m["start_chunk_idx"], m["end_chunk_idx"])
         for m in msgs
-        if m["type"] == "chunk_processed" and m.get("action") == "mute"
+        if m["type"] == "chunk_decision" and m["action"] == "mute"
     ]
 
 
 def test_decisions_name_offending_slot_across_reconnect(client):
     # Session 1: shell seqs 0..7, offending audio captured in slot 3.
     first = _stream(client, "idx_contract_a", range(0, 8), offending=3)
-    windows = [(m["start_chunk_idx"], m["end_chunk_idx"]) for m in first]
-    assert windows == [(s, s + 1) for s in range(0, 7)]
-    assert _muted(first) == [(2, 3), (3, 4)]
+    assert _windows(first) == [(s, s + 1) for s in range(0, 7)]
+    # Window (2, 3) triggers; its ASR window covers slots 0..3.
+    assert _muted(first) == [(0, 3)]
 
     # WS reconnect: the shell keeps counting — the new backend session must
     # use the absolute seqs from the header, not restart at 0.
     second = _stream(client, "idx_contract_b", range(8, 16), offending=12)
-    windows = [(m["start_chunk_idx"], m["end_chunk_idx"]) for m in second]
-    assert windows == [(s, s + 1) for s in range(8, 15)]
-    assert _muted(second) == [(11, 12), (12, 13)]
+    assert _windows(second) == [(s, s + 1) for s in range(8, 15)]
+    assert _muted(second) == [(8, 12)]
 
 
 def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
@@ -118,9 +149,9 @@ def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
     monkeypatch.setattr(ws_module, "AudioChunker", RecordingChunker)
     msgs = _stream(client, "idx_contract_gap", [20, 21, 22, 25, 26, 27], offending=26)
 
-    windows = [(m["start_chunk_idx"], m["end_chunk_idx"]) for m in msgs]
-    assert windows == [(20, 21), (21, 22), (25, 26), (26, 27)]
-    assert _muted(msgs) == [(25, 26), (26, 27)]
+    assert _windows(msgs) == [(20, 21), (21, 22), (25, 26), (26, 27)]
+    [(start, end)] = _muted(msgs)
+    assert end == 26 and 20 <= start <= 26
     # Seqs 23 and 24 never arrived: that is what dropped_chunks reports.
     assert chunkers[0].dropped_frames == 2
 

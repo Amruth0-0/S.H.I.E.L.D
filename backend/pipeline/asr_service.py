@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -161,34 +162,44 @@ class WhisperASRService(ASRService):
     Target latency: < 500 ms using whisper-tiny on CPU.
     """
 
-    def __init__(self, model_size: str = "tiny") -> None:
+    def __init__(self, model_size: str = "tiny", executor: Optional[Executor] = None) -> None:
         self._model_size = model_size
-        self._model = None  # Lazy-loaded on first call
+        self._executor = executor
+        self._model = None  # Lazy-loaded on first call, or eagerly via load()
         self._lock = asyncio.Lock()
         logger.info(f"[WhisperASRService] Configured with model_size='{model_size}' (lazy load).")
 
+    @property
+    def model_size(self) -> str:
+        return self._model_size
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def load(self) -> None:
+        """Load the Whisper model synchronously (startup / readiness checks).
+
+        Raises:
+            ImportError: openai-whisper is not installed.
+            Exception: the model weights could not be loaded.
+        """
+        if self._model is not None:
+            return
+        import whisper  # type: ignore[import]  # noqa: PLC0415
+        logger.info(f"[WhisperASRService] Loading whisper '{self._model_size}' model…")
+        self._model = whisper.load_model(self._model_size, device="cpu")
+        logger.info("[WhisperASRService] Whisper model loaded successfully.")
+
     async def _ensure_model_loaded(self) -> None:
-        """Load the Whisper model once, thread-safely."""
+        """Load the Whisper model once, without blocking the event loop."""
         if self._model is not None:
             return
         async with self._lock:
             if self._model is not None:  # Double-checked locking
                 return
-            try:
-                import whisper  # type: ignore[import]
-                logger.info(f"[WhisperASRService] Loading whisper '{self._model_size}' model…")
-                # whisper.load_model is blocking — run in a thread pool executor
-                loop = asyncio.get_event_loop()
-                self._model = await loop.run_in_executor(
-                    None, lambda: whisper.load_model(self._model_size)
-                )
-                logger.info("[WhisperASRService] Whisper model loaded successfully.")
-            except ImportError:
-                logger.error(
-                    "[WhisperASRService] openai-whisper is not installed. "
-                    "Run: pip install openai-whisper"
-                )
-                raise
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(self._executor, self.load)
 
     async def transcribe(
         self,
@@ -216,9 +227,9 @@ class WhisperASRService(ASRService):
                 import librosa  # type: ignore[import]  # noqa: PLC0415
                 audio_np = librosa.resample(audio_np, orig_sr=sample_rate, target_sr=16000)
 
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             result = await loop.run_in_executor(
-                None, lambda: self._model.transcribe(audio_np, fp16=False)
+                self._executor, lambda: self._model.transcribe(audio_np, fp16=False)
             )
 
             elapsed_ms = (time.perf_counter() - start) * 1000.0

@@ -12,8 +12,8 @@ Implementations
 ───────────────
 - MockSERInference   : Deterministic mock for testing and parallel development.
                        No ML libraries needed.
-- RealSERInference   : Placeholder stub — to be wired up once Issue #2 delivers
-                       the trained SER model checkpoint.
+- RealSERInference   : Async adapter around shield_models SER v2
+                       (wav2vec2 layer-3 embedding + ONNX MLP head).
 """
 
 from __future__ import annotations
@@ -21,8 +21,11 @@ from __future__ import annotations
 import asyncio
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from typing import Optional
+
+import numpy as np
 
 from app.logger import logger
 
@@ -151,26 +154,52 @@ class MockSERInference(SERInference):
         )
 
 
-# ── Real implementation stub ───────────────────────────────────────────────────
+# ── Real implementation ────────────────────────────────────────────────────────
 
 class RealSERInference(SERInference):
-    """Real SER inference wrapper — wired up after Issue #2 delivers trained models.
+    """Async adapter around ``shield_models.inference.SERInference`` (SER v2).
 
-    Drop-in replacement for MockSERInference.  The orchestrator code does not
-    need to change; only the dependency injected into ModerationPipeline changes.
+    The wrapped engine is synchronous (wav2vec2 + ONNX head), so every call is
+    dispatched to ``executor`` to keep the event loop free.
+
+    Triggering is emotion-aware and decided by the engine: it fires when
+    P(angry | disgust | fearful) reaches the engine's calibrated threshold.
+    The generic ``trigger_threshold`` argument of :meth:`predict` is ignored.
+    When triggered, the reported emotion/confidence is the aggression emotion
+    that fired; otherwise it is the top-1 prediction.
+
+    Args:
+        engine:   A loaded ``shield_models`` SERInference instance.
+        executor: Thread pool for blocking inference (None = loop default).
     """
 
-    def __init__(self, model_path: str) -> None:  # noqa: D107
-        # TODO (Issue #2): Load trained SER model checkpoint here.
-        raise NotImplementedError(
-            "RealSERInference is not yet available. "
-            "Use MockSERInference until Issue #2 is complete."
+    def __init__(self, engine, executor: Optional[Executor] = None) -> None:  # noqa: D107
+        self._engine = engine
+        self._executor = executor
+        logger.info(
+            f"[RealSERInference] Initialised — model={engine.model_path.name}, "
+            f"trigger_threshold={engine.trigger_threshold:.2f}"
         )
 
     async def predict(
         self,
         pcm_bytes: bytes,
         sample_rate: int,
-        trigger_threshold: float = 0.60,
-    ) -> SERResult:  # pragma: no cover
-        raise NotImplementedError
+        trigger_threshold: float = 0.60,  # noqa: ARG002 — engine owns the trigger
+    ) -> SERResult:
+        """Run SER v2 on raw 16-bit PCM in the inference executor."""
+        if not pcm_bytes:
+            return SERResult(emotion="neutral", confidence=0.0, triggered=False, latency_ms=0.0)
+
+        waveform = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(self._executor, self._engine.predict, waveform, sample_rate)
+
+        triggered = result["trigger_flag"]
+        return SERResult(
+            emotion=result["trigger_emotion"] if triggered else result["emotion"],
+            confidence=result["trigger_score"] if triggered else result["confidence"],
+            triggered=triggered,
+            latency_ms=result["latency_ms"],
+            raw_scores=result["scores"],
+        )

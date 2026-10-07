@@ -98,6 +98,12 @@ async def client():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
+        # Shared account used by the login/refresh/duplicate tests (409 = already exists).
+        resp = await c.post("/auth/register", json={
+            "username": "testuser_auth",
+            "password": "securepassword1"
+        })
+        assert resp.status_code in (201, 409)
         yield c
 
 

@@ -12,8 +12,8 @@ ToxicityResult.
 Implementations
 ───────────────
 - MockToxicityInference  : Deterministic mock for testing.
-- RealToxicityInference  : Placeholder stub — to be wired up after Issue #2
-                           delivers the trained toxicity model.
+- RealToxicityInference  : Async adapter around the shield_models DistilBERT
+                           ONNX classifier.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from typing import Optional
 
@@ -138,21 +139,58 @@ class MockToxicityInference(ToxicityInference):
         )
 
 
-# ── Real implementation stub ───────────────────────────────────────────────────
+# ── Real implementation ────────────────────────────────────────────────────────
 
 class RealToxicityInference(ToxicityInference):
-    """Real toxicity inference wrapper — wired up after Issue #2 delivers the model.
+    """Async adapter around ``shield_models.inference.ToxicityInference``.
 
-    Drop-in replacement for MockToxicityInference.  The orchestrator code
-    does not change; only the injected dependency changes.
+    The exported DistilBERT model is binary (P(toxic)).  Its score is mapped
+    onto the pipeline's label set in three bands:
+
+        P(toxic) >= toxic_threshold     → "toxic"      (confidence = P)
+        P(toxic) >= offensive_threshold → "offensive"  (confidence = P)
+        otherwise                       → "safe"       (confidence = 1 - P)
+
+    Inference runs in ``executor`` so the event loop is never blocked.
     """
 
-    def __init__(self, model_path: str) -> None:  # noqa: D107
-        # TODO (Issue #2): Load trained toxicity classifier checkpoint here.
-        raise NotImplementedError(
-            "RealToxicityInference is not yet available. "
-            "Use MockToxicityInference until Issue #2 is complete."
+    def __init__(
+        self,
+        engine,
+        executor: Optional[Executor] = None,
+        toxic_threshold: float = 0.70,
+        offensive_threshold: float = 0.50,
+    ) -> None:  # noqa: D107
+        if not offensive_threshold <= toxic_threshold:
+            raise ValueError("offensive_threshold must be <= toxic_threshold.")
+        self._engine = engine
+        self._executor = executor
+        self._toxic_threshold = toxic_threshold
+        self._offensive_threshold = offensive_threshold
+        logger.info(
+            f"[RealToxicityInference] Initialised — model={engine.model_path.name}, "
+            f"toxic>={toxic_threshold:.2f}, offensive>={offensive_threshold:.2f}"
         )
 
-    async def classify(self, text: str) -> ToxicityResult:  # pragma: no cover
-        raise NotImplementedError
+    async def classify(self, text: str) -> ToxicityResult:
+        """Score ``text`` with the toxicity model in the inference executor."""
+        if not text or not text.strip():
+            return ToxicityResult(label="safe", confidence=1.0, latency_ms=0.0)
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(self._executor, self._engine.predict, text)
+        p_toxic = float(result["toxicity_score"])
+
+        if p_toxic >= self._toxic_threshold:
+            label, confidence = "toxic", p_toxic
+        elif p_toxic >= self._offensive_threshold:
+            label, confidence = "offensive", p_toxic
+        else:
+            label, confidence = "safe", 1.0 - p_toxic
+
+        return ToxicityResult(
+            label=label,
+            confidence=round(confidence, 4),
+            latency_ms=result["latency_ms"],
+            raw_scores={"toxic": round(p_toxic, 4), "safe": round(1.0 - p_toxic, 4)},
+        )

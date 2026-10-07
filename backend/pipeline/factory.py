@@ -1,0 +1,202 @@
+"""
+factory.py
+──────────
+Builds the process-wide ModerationPipeline from settings and records which
+models actually loaded, so readiness is visible via ``GET /health``.
+
+Modes (``PIPELINE_MODE``)
+─────────────────────────
+- ``real`` (default): SER v2 (wav2vec2 + ONNX), Whisper, DistilBERT toxicity.
+  A model that fails to load is reported with its error and the runtime is
+  marked not ready — there is no silent fallback to a mock.
+- ``mock``: deterministic mock services.  Must be opted into explicitly and
+  is reported as ``mode="mock"`` everywhere.
+
+The runtime is built lazily on first use (or eagerly from the app lifespan)
+and cached; model loading is blocking, so async callers should use
+:func:`get_pipeline_runtime_async`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, Optional
+
+from app.config import Settings, settings as global_settings
+from app.logger import logger
+from pipeline.asr_service import ASRService, MockASRService, WhisperASRService
+from pipeline.moderation_pipeline import ModerationPipeline
+from pipeline.pipeline_config import PipelineConfig
+from pipeline.ser_service import MockSERInference, RealSERInference, SERInference
+from pipeline.toxicity_service import MockToxicityInference, RealToxicityInference, ToxicityInference
+
+# shield_models lives at the repository root, next to backend/.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass
+class ModelStatus:
+    """Load state of one pipeline stage."""
+
+    loaded: bool
+    implementation: str
+    mock: bool = False
+    detail: Optional[str] = None
+    error: Optional[str] = None
+
+
+@dataclass
+class PipelineRuntime:
+    """The default pipeline plus the load status of each stage."""
+
+    mode: str
+    models: Dict[str, ModelStatus]
+    pipeline: Optional[ModerationPipeline] = None
+    executor: Optional[ThreadPoolExecutor] = field(default=None, repr=False)
+
+    @property
+    def ready(self) -> bool:
+        return self.pipeline is not None and all(m.loaded for m in self.models.values())
+
+    def describe(self) -> dict:
+        """JSON-serialisable summary for health endpoints."""
+        return {
+            "mode": self.mode,
+            "ready": self.ready,
+            "models": {name: asdict(status) for name, status in self.models.items()},
+        }
+
+    def failure_summary(self) -> str:
+        failed = [f"{n}: {m.error}" for n, m in self.models.items() if not m.loaded]
+        return "; ".join(failed) or "pipeline not initialised"
+
+
+def _ensure_shield_models_importable() -> None:
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+
+def _load_stage(name: str, loader: Callable[[], tuple]) -> tuple:
+    """Run ``loader`` -> (service, ModelStatus); capture failures as status."""
+    try:
+        return loader()
+    except Exception as exc:  # noqa: BLE001 — any load failure must be reported, not raised
+        logger.error(f"[PipelineFactory] {name} failed to load: {exc}")
+        return None, ModelStatus(loaded=False, implementation="unavailable", error=str(exc))
+
+
+def build_mock_runtime() -> PipelineRuntime:
+    logger.warning("[PipelineFactory] PIPELINE_MODE=mock — moderation decisions are NOT model-based.")
+    ser, asr, tox = MockSERInference(), MockASRService(), MockToxicityInference()
+    models = {
+        stage: ModelStatus(loaded=True, implementation=type(svc).__name__, mock=True)
+        for stage, svc in (("ser", ser), ("asr", asr), ("toxicity", tox))
+    }
+    return PipelineRuntime(
+        mode="mock", models=models, pipeline=ModerationPipeline(ser=ser, asr=asr, toxicity=tox)
+    )
+
+
+def build_real_runtime(cfg: Settings) -> PipelineRuntime:
+    _ensure_shield_models_importable()
+    executor = ThreadPoolExecutor(
+        max_workers=cfg.PIPELINE_INFERENCE_THREADS, thread_name_prefix="shield-inference"
+    )
+
+    def load_ser() -> tuple:
+        from shield_models.inference.ser_inference import SERInference as SEREngine
+
+        engine = SEREngine(
+            trigger_threshold=cfg.PIPELINE_SER_AGGRESSION_THRESHOLD,
+            temperature_condition=cfg.PIPELINE_SER_TEMPERATURE,
+        )
+        detail = (
+            f"{engine.model_path.name} + {engine.meta['backbone']} layer {engine.meta['layer']}, "
+            f"T={engine.temperature:.3f}, trigger P(angry|disgust|fearful)>={engine.trigger_threshold:.2f}"
+        )
+        return RealSERInference(engine, executor), ModelStatus(True, "RealSERInference", detail=detail)
+
+    def load_asr() -> tuple:
+        asr = WhisperASRService(model_size=cfg.WHISPER_MODEL_SIZE, executor=executor)
+        asr.load()
+        return asr, ModelStatus(True, "WhisperASRService", detail=f"whisper-{asr.model_size}")
+
+    def load_toxicity() -> tuple:
+        from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
+
+        engine = ToxicityEngine()
+        tox = RealToxicityInference(engine, executor, toxic_threshold=cfg.PIPELINE_TOXICITY_THRESHOLD)
+        return tox, ModelStatus(True, "RealToxicityInference", detail=engine.model_path.name)
+
+    ser, ser_status = _load_stage("ser", load_ser)
+    asr, asr_status = _load_stage("asr", load_asr)
+    tox, tox_status = _load_stage("toxicity", load_toxicity)
+
+    runtime = PipelineRuntime(
+        mode="real",
+        models={"ser": ser_status, "asr": asr_status, "toxicity": tox_status},
+        executor=executor,
+    )
+    if all(s is not None for s in (ser, asr, tox)):
+        runtime.pipeline = build_pipeline(ser, asr, tox, cfg)
+    else:
+        logger.error(f"[PipelineFactory] Pipeline NOT ready — {runtime.failure_summary()}")
+    return runtime
+
+
+def build_pipeline(
+    ser: SERInference, asr: ASRService, toxicity: ToxicityInference, cfg: Settings
+) -> ModerationPipeline:
+    config = PipelineConfig(
+        ser_trigger_threshold=cfg.PIPELINE_SER_TRIGGER_THRESHOLD,
+        ser_timeout_seconds=cfg.PIPELINE_SER_TIMEOUT_SECONDS,
+        asr_window_seconds=cfg.PIPELINE_ASR_WINDOW_SECONDS,
+        asr_timeout_seconds=cfg.PIPELINE_ASR_TIMEOUT_SECONDS,
+        whisper_model_size=cfg.WHISPER_MODEL_SIZE,
+        toxicity_threshold=cfg.PIPELINE_TOXICITY_THRESHOLD,
+        toxicity_timeout_seconds=cfg.PIPELINE_TOXICITY_TIMEOUT_SECONDS,
+        emotion_weight=cfg.PIPELINE_EMOTION_WEIGHT,
+        toxicity_weight=cfg.PIPELINE_TOXICITY_WEIGHT,
+    )
+    return ModerationPipeline(ser=ser, asr=asr, toxicity=toxicity, config=config)
+
+
+def build_runtime_from_settings(cfg: Settings = global_settings) -> PipelineRuntime:
+    if cfg.PIPELINE_MODE == "mock":
+        return build_mock_runtime()
+    return build_real_runtime(cfg)
+
+
+# ── Process-wide singleton ─────────────────────────────────────────────────────
+
+_runtime: Optional[PipelineRuntime] = None
+_runtime_lock = threading.Lock()
+
+
+def get_pipeline_runtime() -> PipelineRuntime:
+    """Return the cached runtime, building it on first call (blocking)."""
+    global _runtime
+    if _runtime is None:
+        with _runtime_lock:
+            if _runtime is None:
+                _runtime = build_runtime_from_settings()
+    return _runtime
+
+
+async def get_pipeline_runtime_async() -> PipelineRuntime:
+    """Async-safe accessor: builds the runtime in a worker thread if needed."""
+    if _runtime is not None:
+        return _runtime
+    return await asyncio.to_thread(get_pipeline_runtime)
+
+
+def set_pipeline_runtime(runtime: Optional[PipelineRuntime]) -> None:
+    """Override the cached runtime (tests, alternative wiring)."""
+    global _runtime
+    with _runtime_lock:
+        _runtime = runtime
