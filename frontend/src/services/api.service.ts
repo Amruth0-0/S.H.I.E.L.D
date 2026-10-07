@@ -1,34 +1,24 @@
 import axios from 'axios';
 import type { ApiResponse, Session, ModerationEvent, AudioUploadResult } from '../types';
+import { ApiError, apiFetch, getAccessToken } from './http';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+/** Authenticated request (Bearer token + refresh-on-401 via apiFetch). */
 async function request<T>(
   path: string,
   options?: RequestInit,
 ): Promise<ApiResponse<T>> {
   try {
-    const response = await fetch(`${BASE_URL}${path}`, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-      ...options,
-    });
-
+    const response = await apiFetch(path, options);
     const data = await response.json();
-
-    if (!response.ok) {
-      return {
-        success: false,
-        error: { message: data?.detail ?? 'Request failed' },
-      };
-    }
-
     return { success: true, data };
-  } catch (_err) {
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return { success: false, error: { message: err.message } };
+    }
     return {
       success: false,
       error: { message: 'Network error — could not reach the server.' },
@@ -113,7 +103,10 @@ export const moderationApi = {
         `${BASE_URL}/sessions/${sessionId}/analyze`,
         formData,
         {
-          headers: { 'Content-Type': 'multipart/form-data' },
+          headers: {
+            'Content-Type': 'multipart/form-data',
+            ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+          },
           onUploadProgress: (event) => {
             if (event.total && onProgress) {
               onProgress(Math.round((event.loaded / event.total) * 100));

@@ -1,11 +1,10 @@
 import React, { createContext, useContext, useCallback } from 'react';
 
+import { useAuth } from './AuthContext';
 import { useSessions } from '../hooks/useSessions';
 import { wsService } from '../services/websocket.service';
+import { authenticatedWsUrl } from '../services/wsAuth';
 import type { Session } from '../types';
-
-const WS_BASE_URL = import.meta.env.VITE_WS_URL ?? 'ws://localhost:8000/ws';
-const WS_TOKEN = import.meta.env.VITE_WS_TOKEN ?? 'shield_secret';
 
 interface SessionContextValue {
   sessions: Session[];
@@ -22,10 +21,11 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const { sessions, activeSession, isLoading, error, startSession: _startSession, endSession: _endSession, refresh } =
     useSessions();
+  const { status: authStatus } = useAuth();
 
   /**
    * Wraps useSessions.startSession to also reconnect the WebSocket to the
-   * session-scoped audio endpoint: /ws/audio/{sessionId}?token=shield_secret
+   * session-scoped audio endpoint: /ws/audio/{sessionId}?token=<JWT access token>
    */
   const startSession = useCallback(async () => {
     await _startSession();
@@ -44,17 +44,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   /**
    * Reconnects to the session-scoped WS endpoint when activeSession becomes
    * available. This effect is the proper place to do it because React state
-   * has settled by the time the effect fires.
+   * has settled by the time the effect fires. Both endpoints require the
+   * user's JWT, so nothing connects until the user is authenticated.
    */
   React.useEffect(() => {
-    if (activeSession) {
-      const sessionUrl = `${WS_BASE_URL.replace('/ws', '')}/ws/audio/${activeSession.id}?token=${WS_TOKEN}`;
-      wsService.reconnect(sessionUrl);
-    } else {
-      // Session ended — reconnect to the generic base URL (no binary audio path)
-      wsService.connect({ url: WS_BASE_URL });
-    }
-  }, [activeSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (authStatus !== 'authenticated') return;
+    let cancelled = false;
+    // Session-scoped audio endpoint, or the generic control channel when no session is active
+    const path = activeSession ? `/ws/audio/${activeSession.id}` : '/ws';
+    void authenticatedWsUrl(path).then((url) => {
+      if (cancelled || !url) return;
+      if (activeSession) wsService.reconnect(url);
+      else wsService.connect({ url });
+    });
+    return () => { cancelled = true; };
+  }, [activeSession?.id, authStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Wraps useSessions.endSession to also disconnect binary audio streaming.
