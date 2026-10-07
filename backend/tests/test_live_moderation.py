@@ -167,7 +167,7 @@ def _db_path() -> Path:
 
 # ── Tests ──────────────────────────────────────────────────────────────────────
 
-def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch):
+def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch, ws_token):
     runtime, asr, extractor = live_runtime
     recorded = []
     from pipeline.latency_logger import latency_logger
@@ -187,7 +187,7 @@ def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch):
     client = TestClient(app)
     events = []
     decisions = []
-    with client.websocket_connect(f"/ws/audio/{session_id}?token={settings.AUTH_SECRET_TOKEN}") as ws:
+    with client.websocket_connect(f"/ws/audio/{session_id}?token={ws_token}") as ws:
         assert _receive_json(ws)["type"] == "connection_established"
         for i in range(0, len(pcm), frame):
             # Wire contract: [uint32 LE shell seq][PCM], seq 0-based per 250 ms frame.
@@ -258,7 +258,7 @@ def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch):
     assert audits == 3
 
 
-def test_websocket_refuses_audio_when_models_unavailable():
+def test_websocket_refuses_audio_when_models_unavailable(ws_token):
     runtime = factory.PipelineRuntime(
         mode="real",
         models={
@@ -276,7 +276,7 @@ def test_websocket_refuses_audio_when_models_unavailable():
         assert health["pipeline"]["models"]["ser"]["loaded"] is False
         assert client.get("/health/ready").status_code == 503
 
-        with client.websocket_connect(f"/ws/audio/refused?token={settings.AUTH_SECRET_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/audio/refused?token={ws_token}") as ws:
             message = _receive_json(ws, timeout=10)
             assert message["type"] == "error"
             assert message["payload"]["code"] == "models_unavailable"
@@ -297,7 +297,7 @@ def test_health_reports_loaded_models(live_runtime):
 
 
 @pytest.mark.skipif(os.getenv("SHIELD_REAL_MODEL_TESTS") != "1", reason="set SHIELD_REAL_MODEL_TESTS=1")
-def test_fully_real_runtime_streams(monkeypatch):
+def test_fully_real_runtime_streams(monkeypatch, ws_token):
     """Smoke test with wav2vec2 + Whisper + DistilBERT actually loaded."""
     runtime = factory.build_real_runtime(settings)
     assert runtime.ready, runtime.failure_summary()
@@ -307,7 +307,7 @@ def test_fully_real_runtime_streams(monkeypatch):
     try:
         before = session_manager.get_pipeline_counters()["ser_invocations"]
         client = TestClient(app)
-        with client.websocket_connect(f"/ws/audio/real_smoke?token={settings.AUTH_SECRET_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/audio/real_smoke?token={ws_token}") as ws:
             assert _receive_json(ws)["type"] == "connection_established"
             pcm = _to_pcm(_noise(1.0, LOUD_RMS, 3))
             frame = BYTES_PER_SECOND // 4

@@ -1,4 +1,6 @@
+import hmac
 import time
+import uuid
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 from app.config import settings
@@ -18,6 +20,7 @@ LIFETIME_COUNTERS = (
 
 class SessionStats(BaseModel):
     session_id: str
+    user_id: Optional[int] = None
     created_at: float = Field(default_factory=time.time)
     bytes_received: int = 0
     chunks_produced: int = 0
@@ -38,7 +41,12 @@ class SessionStats(BaseModel):
 
 
 class SessionManager:
-    """Manages active streaming sessions, authentication, and session statistics."""
+    """
+    Tracks live streaming sessions and their statistics.
+
+    Authentication happens before a session is created (see app/websocket.py);
+    this class only enforces that a session_id is live on one connection at a time.
+    """
 
     def __init__(self):
         self._sessions: Dict[str, SessionStats] = {}
@@ -53,39 +61,50 @@ class SessionManager:
         setattr(session, counter, getattr(session, counter) + amount)
         self._lifetime[counter] += amount
 
-    def validate_token(self, token: Optional[str]) -> bool:
-        """Validates the authentication token against the configured secret."""
-        if not settings.AUTH_SECRET_TOKEN:
-            return True
-        return token == settings.AUTH_SECRET_TOKEN
+    @staticmethod
+    def new_session_id() -> str:
+        """Server-issued, unguessable session identifier."""
+        return f"session_{uuid.uuid4().hex}"
 
-    def create_session(self, session_id: str, token: Optional[str]) -> Optional[SessionStats]:
-        """Creates and registers a new streaming session if authorized."""
-        if not self.validate_token(token):
-            logger.warning(f"Unauthorized session connection attempt for session_id '{session_id}'")
+    @staticmethod
+    def validate_static_token(token: Optional[str]) -> bool:
+        """Dev-only: match the shared AUTH_SECRET_TOKEN (requires DEBUG + ALLOW_STATIC_WS_TOKEN)."""
+        if not settings.static_ws_token_enabled or not token:
+            return False
+        return hmac.compare_digest(token.encode(), settings.AUTH_SECRET_TOKEN.encode())
+
+    def create_session(self, session_id: str, user_id: Optional[int] = None) -> Optional[SessionStats]:
+        """
+        Register a live session. Returns None if session_id is already live, so a
+        second connection can never hijack or reset another connection's stats.
+        """
+        if session_id in self._sessions:
+            logger.warning(f"Rejected duplicate live session_id '{session_id}'")
             return None
 
-        if session_id in self._sessions:
-            logger.info(f"Re-initializing session statistics for existing session_id '{session_id}'")
-
-        session = SessionStats(session_id=session_id)
+        session = SessionStats(session_id=session_id, user_id=user_id)
         self._sessions[session_id] = session
-        logger.info(f"Streaming session created: {session_id}")
+        logger.info(f"Streaming session created: {session_id} (user_id={user_id})")
         return session
 
     def get_session(self, session_id: str) -> Optional[SessionStats]:
         return self._sessions.get(session_id)
 
-    def remove_session(self, session_id: str) -> None:
-        if session_id in self._sessions:
-            self._sessions[session_id].is_active = False
-            logger.info(f"Session ended and cleaned up: {session_id} (Stats: {self._sessions[session_id].model_dump()})")
-            del self._sessions[session_id]
+    def remove_session(self, session_id: str, session: Optional[SessionStats] = None) -> None:
+        """Remove a live session. When `session` is given, only remove that exact instance."""
+        current = self._sessions.get(session_id)
+        if current is None or (session is not None and current is not session):
+            return
+        current.is_active = False
+        logger.info(f"Session ended and cleaned up: {session_id} (Stats: {current.model_dump()})")
+        del self._sessions[session_id]
 
-    def get_active_sessions(self) -> List[dict]:
+    def get_active_sessions(self, user_id: Optional[int] = None) -> List[dict]:
+        """List live sessions; when user_id is given, only that user's sessions."""
         return [
             {
                 "session_id": s.session_id,
+                "user_id": s.user_id,
                 "duration_seconds": s.duration_seconds,
                 "bytes_received": s.bytes_received,
                 "chunks_produced": s.chunks_produced,
@@ -95,6 +114,7 @@ class SessionManager:
                 **{name: getattr(s, name) for name in LIFETIME_COUNTERS if name != "speech_chunks"},
             }
             for s in self._sessions.values()
+            if user_id is None or s.user_id == user_id
         ]
 
     def get_metrics(self) -> dict:

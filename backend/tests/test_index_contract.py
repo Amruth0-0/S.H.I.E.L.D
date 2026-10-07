@@ -81,9 +81,9 @@ def _drain(ws, idle_s: float = 1.0) -> list[dict]:
         out.append(json.loads(message["text"]))
 
 
-def _stream(client: TestClient, session_id: str, seqs, offending: int) -> list[dict]:
+def _stream(client: TestClient, token: str, session_id: str, seqs, offending: int) -> list[dict]:
     """Send frames for ``seqs`` and collect every message the session emits."""
-    url = f"/ws/audio/{session_id}?token={settings.AUTH_SECRET_TOKEN}"
+    url = f"/ws/audio/{session_id}?token={token}"
     with client.websocket_connect(url) as ws:
         assert ws.receive_json()["type"] == "connection_established"
         for seq in seqs:
@@ -124,21 +124,21 @@ def _muted(msgs):
     ]
 
 
-def test_decisions_name_offending_slot_across_reconnect(client):
+def test_decisions_name_offending_slot_across_reconnect(client, ws_token):
     # Session 1: shell seqs 0..7, offending audio captured in slot 3.
-    first = _stream(client, "idx_contract_a", range(0, 8), offending=3)
+    first = _stream(client, ws_token, "idx_contract_a", range(0, 8), offending=3)
     assert _windows(first) == [(s, s + 1) for s in range(0, 7)]
     # Window (2, 3) triggers; its ASR window covers slots 0..3.
     assert _muted(first) == [(0, 3)]
 
     # WS reconnect: the shell keeps counting — the new backend session must
     # use the absolute seqs from the header, not restart at 0.
-    second = _stream(client, "idx_contract_b", range(8, 16), offending=12)
+    second = _stream(client, ws_token, "idx_contract_b", range(8, 16), offending=12)
     assert _windows(second) == [(s, s + 1) for s in range(8, 15)]
     assert _muted(second) == [(8, 12)]
 
 
-def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
+def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch, ws_token):
     chunkers = []
 
     class RecordingChunker(ws_module.AudioChunker):
@@ -147,7 +147,7 @@ def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
             chunkers.append(self)
 
     monkeypatch.setattr(ws_module, "AudioChunker", RecordingChunker)
-    msgs = _stream(client, "idx_contract_gap", [20, 21, 22, 25, 26, 27], offending=26)
+    msgs = _stream(client, ws_token, "idx_contract_gap", [20, 21, 22, 25, 26, 27], offending=26)
 
     assert _windows(msgs) == [(20, 21), (21, 22), (25, 26), (26, 27)]
     [(start, end)] = _muted(msgs)
@@ -162,7 +162,7 @@ def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch):
 WEBM_HEAD = bytes.fromhex("1a45dfa3 9f4286810142f7810142f2810442f381084282847765626d")
 
 
-def test_webm_stream_is_rejected_not_read_as_seq(client, monkeypatch):
+def test_webm_stream_is_rejected_not_read_as_seq(client, monkeypatch, ws_token):
     from starlette.websockets import WebSocketDisconnect
 
     chunkers = []
@@ -173,7 +173,7 @@ def test_webm_stream_is_rejected_not_read_as_seq(client, monkeypatch):
             chunkers.append(self)
 
     monkeypatch.setattr(ws_module, "AudioChunker", RecordingChunker)
-    url = f"/ws/audio/idx_contract_webm?token={settings.AUTH_SECRET_TOKEN}"
+    url = f"/ws/audio/idx_contract_webm?token={ws_token}"
     with client.websocket_connect(url) as ws:
         assert ws.receive_json()["type"] == "connection_established"
         ws.send_bytes(WEBM_HEAD + bytes(4000))
@@ -185,12 +185,16 @@ def test_webm_stream_is_rejected_not_read_as_seq(client, monkeypatch):
     assert chunkers[0]._expected_seq is None
 
 
-def test_partial_sample_frame_is_dropped_without_breaking_seq(client):
-    url = f"/ws/audio/idx_contract_odd?token={settings.AUTH_SECRET_TOKEN}"
+def test_partial_sample_frame_closes_stream(client, ws_token):
+    # A payload that is not whole i16 samples means a broken client: the
+    # stream is closed (1003) rather than silently re-aligned.
+    from starlette.websockets import WebSocketDisconnect
+
+    url = f"/ws/audio/idx_contract_odd?token={ws_token}"
     with client.websocket_connect(url) as ws:
         assert ws.receive_json()["type"] == "connection_established"
         ws.send_bytes(_frame(0, False))
-        ws.send_bytes(struct.pack("<I", 999) + b"\x00\x01\x02")  # not whole i16 samples
-        ws.send_bytes(_frame(1, False))
-        msg = ws.receive_json()
-    assert (msg["start_chunk_idx"], msg["end_chunk_idx"]) == (0, 1)
+        ws.send_bytes(struct.pack("<I", 1) + b"\x00\x01\x02")  # not whole i16 samples
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+    assert exc.value.code == 1003

@@ -18,6 +18,14 @@ Routes follow the thin-controller pattern:
 
 No business logic lives inside routes.
 
+Auth (both endpoints require a JWT Bearer token)
+────────────────────────────────────────────────
+POST attaches the decision to a session owned by the caller (creating the
+session row if needed); posting to another user's session returns 404.
+GET returns 404 unless the caller owns the session or is an admin.
+Each audio field is capped at MAX_AUDIO_SECONDS of 16-bit PCM and must have
+an even byte length.
+
 Storage (Phase 2)
 ─────────────────
 Results are now persisted to the database using persist_moderation_event(),
@@ -35,7 +43,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.logger import logger
+from auth.jwt_handler import get_current_user
+from auth.permissions import can_read_session, user_id_of
 from db.session import get_db
 from db import crud
 from pipeline.factory import get_pipeline_runtime_async
@@ -45,6 +56,20 @@ router = APIRouter(prefix="/moderation", tags=["Moderation"])
 
 
 # ── Request / Response schemas ─────────────────────────────────────────────────
+
+# Base64 length of the largest accepted decoded PCM payload.
+MAX_AUDIO_BASE64_CHARS = 4 * -(-settings.max_audio_bytes // 3)
+
+
+def _decode_pcm_base64(value: str, field: str) -> bytes:
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except Exception:
+        raise ValueError(f"{field} must be a valid base64-encoded string.")
+    if len(decoded) % settings.SAMPLE_WIDTH != 0:
+        raise ValueError(f"{field} must decode to 16-bit PCM (even byte length).")
+    return decoded
+
 
 class AudioModerationRequest(BaseModel):
     """Request body for POST /moderate/audio."""
@@ -58,6 +83,7 @@ class AudioModerationRequest(BaseModel):
     )
     audio_base64: str = Field(
         ...,
+        max_length=MAX_AUDIO_BASE64_CHARS,
         description="Base64-encoded raw 16-bit little-endian mono PCM audio bytes.",
     )
     sample_rate: int = Field(
@@ -68,6 +94,7 @@ class AudioModerationRequest(BaseModel):
     )
     rolling_window_base64: Optional[str] = Field(
         default=None,
+        max_length=MAX_AUDIO_BASE64_CHARS,
         description=(
             "Optional base64-encoded rolling context window (last N seconds of audio) "
             "to provide richer ASR context.  Falls back to audio_base64 when absent."
@@ -77,11 +104,8 @@ class AudioModerationRequest(BaseModel):
     @field_validator("audio_base64")
     @classmethod
     def validate_base64(cls, value: str) -> str:
-        """Ensure the audio_base64 field is valid base64."""
-        try:
-            decoded = base64.b64decode(value, validate=True)
-        except Exception:
-            raise ValueError("audio_base64 must be a valid base64-encoded string.")
+        """Ensure the audio_base64 field is valid base64 16-bit PCM."""
+        decoded = _decode_pcm_base64(value, "audio_base64")
         if len(decoded) == 0:
             raise ValueError("audio_base64 must not decode to empty bytes.")
         return value
@@ -92,10 +116,7 @@ class AudioModerationRequest(BaseModel):
         """Ensure the rolling_window_base64 field is valid base64 when provided."""
         if value is None:
             return value
-        try:
-            base64.b64decode(value, validate=True)
-        except Exception:
-            raise ValueError("rolling_window_base64 must be a valid base64-encoded string.")
+        _decode_pcm_base64(value, "rolling_window_base64")
         return value
 
 
@@ -172,7 +193,10 @@ def _decision_to_response_data(decision: ModerationDecision) -> ModerationResult
     responses={
         200: {"description": "Moderation decision returned successfully."},
         400: {"description": "Invalid audio encoding or empty audio."},
-        422: {"description": "Request validation error."},
+        401: {"description": "Missing or invalid access token."},
+        404: {"description": "Session belongs to another user."},
+        413: {"description": "Request body too large."},
+        422: {"description": "Request validation error (including oversized or odd-length audio)."},
         500: {"description": "Internal pipeline error."},
         503: {"description": "Moderation models are not loaded (see GET /health)."},
     },
@@ -180,8 +204,19 @@ def _decision_to_response_data(decision: ModerationDecision) -> ModerationResult
 async def moderate_audio(
     request: AudioModerationRequest,
     db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
 ) -> ModerationResponse:
     """Run the full moderation pipeline on a PCM audio segment."""
+    user_id = user_id_of(current_user)
+
+    # Ownership: decisions may only be attached to the caller's own session.
+    session_record = await crud.get_session_record(db, request.session_id)
+    if session_record is not None and session_record.user_id != user_id:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Session '{request.session_id}' not found.",
+        )
+
     runtime = await get_pipeline_runtime_async()
     if not runtime.ready:
         raise HTTPException(
@@ -228,9 +263,8 @@ async def moderate_audio(
     # Persist decision + audit entry transactionally
     try:
         # Ensure session record exists (create if not registered via WebSocket)
-        session_record = await crud.get_session_record(db, request.session_id)
         if session_record is None:
-            await crud.create_session_record(db, session_id=request.session_id)
+            await crud.create_session_record(db, session_id=request.session_id, user_id=user_id)
 
         await crud.persist_moderation_event(db, decision)
     except Exception as exc:
@@ -248,14 +282,23 @@ async def moderate_audio(
     description="Retrieves the most recently stored moderation decision for the given session ID from the database.",
     responses={
         200: {"description": "Last moderation result returned."},
+        401: {"description": "Missing or invalid access token."},
         404: {"description": "No moderation result found for this session."},
     },
 )
 async def get_moderation_result(
     session_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
 ) -> ModerationResponse:
     """Return the last stored moderation decision for a session from DB."""
+    session_record = await crud.get_session_record(db, session_id)
+    if session_record is None or not can_read_session(current_user, session_record.user_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"No moderation result found for session '{session_id}'.",
+        )
+
     decision_row = await crud.get_last_decision_for_session(db, session_id)
     if decision_row is None:
         raise HTTPException(

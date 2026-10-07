@@ -39,8 +39,13 @@ from pipeline.decision_engine import DecisionEngine
 
 @pytest.fixture
 def client():
-    """FastAPI test client."""
-    return TestClient(app)
+    """FastAPI test client authenticated as a regular user (moderation routes require a JWT)."""
+    c = TestClient(app)
+    creds = {"username": "pipeline_api_user", "password": "pipelinepass1"}
+    c.post("/auth/register", json=creds)
+    token = c.post("/auth/login", json=creds).json()["tokens"]["access_token"]
+    c.headers.update({"Authorization": f"Bearer {token}"})
+    return c
 
 
 def _make_pcm(duration_seconds: float = 0.5, tone_hz: float = 440.0) -> bytes:

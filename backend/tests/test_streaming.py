@@ -12,6 +12,12 @@ from app.session_manager import session_manager
 client = TestClient(app)
 
 
+def _access_token(username: str = "streaming_user", password: str = "streamingpass1") -> str:
+    client.post("/auth/register", json={"username": username, "password": password})
+    resp = client.post("/auth/login", json={"username": username, "password": password})
+    return resp.json()["tokens"]["access_token"]
+
+
 def test_health_endpoint():
     """Verify GET /health returns HTTP 200 and valid JSON payload."""
     response = client.get("/health")
@@ -22,14 +28,14 @@ def test_health_endpoint():
 
 
 def test_status_and_sessions_endpoints():
-    """Verify GET /status and GET /sessions return metrics."""
+    """Verify GET /status and (authenticated) GET /sessions return metrics."""
     res_status = client.get("/status")
     assert res_status.status_code == 200
     status_data = res_status.json()
     assert status_data["status"] == "operational"
     assert "metrics" in status_data
 
-    res_sessions = client.get("/sessions")
+    res_sessions = client.get("/sessions", headers={"Authorization": f"Bearer {_access_token()}"})
     assert res_sessions.status_code == 200
     sessions_data = res_sessions.json()
     assert "sessions" in sessions_data
@@ -163,8 +169,10 @@ def test_voice_activity_detection():
 
 def test_websocket_audio_streaming():
     """Verify WebSocket authentication and PCM binary streaming lifecycle."""
-    session_id = "test_ws_session"
-    token = settings.AUTH_SECRET_TOKEN
+    token = _access_token()
+    created = client.post("/sessions", headers={"Authorization": f"Bearer {token}"})
+    assert created.status_code == 201
+    session_id = created.json()["session_id"]
 
     # 1. Test unauthorized connection rejection
     with pytest.raises(Exception):
