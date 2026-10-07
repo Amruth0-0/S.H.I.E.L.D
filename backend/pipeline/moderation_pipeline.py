@@ -142,19 +142,19 @@ class ModerationPipeline:
         if not pcm_bytes:
             raise ValueError("pcm_bytes must not be empty.")
 
-        # Clamp chunk indices to the audio actually held by this stage so a
-        # decision can never be attributed to chunks with no underlying audio.
-        _held = rolling_pcm_window if rolling_pcm_window else pcm_bytes
-        _chunk_bytes = max(
-            1,
-            settings.SAMPLE_RATE
-            * settings.bytes_per_sample
-            * settings.CHUNK_DURATION_MS
-            // 1000,
+        # The decision's chunk range must span the audio that was actually
+        # analyzed: the full ASR rolling window when one is provided, else
+        # just the triggering chunk.  Window sizes (250 ms shell slots) are
+        # capped at the ASR window (≤ 16 slots) and clamped to the audio held.
+        _slot_bytes = max(
+            1, settings.SAMPLE_RATE * settings.bytes_per_sample * 250 // 1000
         )
-        _held_chunks = max(1, len(_held) // _chunk_bytes)
-        start_chunk_idx = max(0, min(start_chunk_idx, _held_chunks - 1))
-        end_chunk_idx = max(start_chunk_idx, min(end_chunk_idx, _held_chunks - 1))
+        _transcribed = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        _held_slots = max(0, len(_transcribed) // _slot_bytes)
+        _span = min(16, _held_slots)
+        # Clamp the whole range so it stays within >= 0 and inside the held audio.
+        start_chunk_idx = max(0, min(start_chunk_idx, max(0, _held_slots - _span)))
+        end_chunk_idx = start_chunk_idx + _span
 
         pipeline_start = time.perf_counter()
 

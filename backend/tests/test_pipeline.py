@@ -113,7 +113,29 @@ class TestChunkIndexClamp:
             end_chunk_idx=99,
         )
         assert decision.start_chunk_idx == 0
-        assert decision.end_chunk_idx == 0
+        assert decision.end_chunk_idx == 2  # 500 ms chunk = 2 × 250 ms slots
+
+    @pytest.mark.asyncio
+    async def test_range_spans_asr_window_up_to_16_slots(self):
+        pipeline = _build_pipeline(emotion="angry", emotion_conf=0.95, toxicity_label="hate_speech", toxicity_conf=0.95)
+        window = _make_pcm(duration_seconds=4.0)  # 4 s = 16 × 250 ms slots
+        decision = await pipeline.process(
+            _make_pcm(),
+            session_id="asr_window_range",
+            sample_rate=16000,
+            rolling_pcm_window=window,
+        )
+        assert decision.end_chunk_idx - decision.start_chunk_idx == 16
+
+    @pytest.mark.asyncio
+    async def test_fast_path_span_is_two_slots(self):
+        pipeline = _build_pipeline(emotion="neutral", emotion_conf=0.10)
+        decision = await pipeline.process(
+            _make_pcm(duration_seconds=0.5),
+            session_id="fastpath_span",
+            sample_rate=16000,
+        )
+        assert decision.end_chunk_idx - decision.start_chunk_idx == 2
 
 
 class TestPipelineNormalSpeech:
