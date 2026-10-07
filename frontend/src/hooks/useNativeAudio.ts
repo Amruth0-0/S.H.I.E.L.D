@@ -106,7 +106,12 @@ export function useNativeAudio(): UseNativeAudioReturn {
       (chunk) => {
         if (isPausedRef.current) return;
         if (wsService.status === 'connected') {
-          wsService.sendBinary(new Uint8Array(chunk.data).buffer);
+          // Binary frame = [uint32 LE seq][PCM payload] (see backend wire contract)
+          const pcm = new Uint8Array(chunk.data);
+          const buf = new ArrayBuffer(4 + pcm.byteLength);
+          new DataView(buf).setUint32(0, chunk.seq >>> 0, true);
+          new Uint8Array(buf, 4).set(pcm);
+          wsService.sendBinary(buf);
         }
       },
       // onError — surface native error in UI

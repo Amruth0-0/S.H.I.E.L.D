@@ -18,6 +18,13 @@
 //! # IPC Events emitted
 //! - `audio_chunk`   → `AudioChunkPayload`
 //! - `capture_error` → `CaptureErrorPayload`
+//!
+//! # Binary Frame Contract (native shell → backend)
+//! Each binary PCM frame sent over the webview WebSocket is prefixed with a
+//! little-endian uint32 sequence number (`seq`) identifying the 250 ms shell
+//! chunk — the webview packs it in before forwarding to the backend.
+//!
+//!   | uint32 seq LE (4 B) | 16 kHz i16 mono PCM payload |
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
@@ -63,6 +70,8 @@ pub struct AudioChunkPayload {
     data:      Vec<u8>,
     timestamp: String,  // ISO 8601
     source:    String,  // "microphone" | "system_audio"
+    /// Monotonic 1-based shell chunk index (250 ms frame counter).
+    seq:       u64,
 }
 
 /// Emitted when a non-recoverable capture error occurs.
@@ -191,6 +200,9 @@ pub async fn start_audio_capture(
     }
 
     let err_app = app.clone();
+    // Shell-side 250 ms frame counter — included in every `audio_chunk`
+    // payload so the webview can embed it in the binary WS frames.
+    let mut chunk_seq: u64 = 0;
     let stream = device
         .build_input_stream(
             &config,
@@ -210,6 +222,7 @@ pub async fn start_audio_capture(
                         .collect();
 
                     debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
+                    chunk_seq += 1;
 
                     let _ = app_cb.emit(
                         "audio_chunk",
@@ -217,6 +230,7 @@ pub async fn start_audio_capture(
                             data:      bytes.clone(),
                             timestamp: now_iso(),
                             source:    source_cb.clone(),
+                            seq:       chunk_seq,
                         },
                     );
 

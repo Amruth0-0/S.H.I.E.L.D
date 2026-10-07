@@ -214,11 +214,21 @@ async def websocket_audio_endpoint(
             if not data:
                 continue
 
+            # ── Wire contract: [uint32-LE shell seq (4 B)][PCM payload] ──────
+            if len(data) < 4:
+                logger.warning("[WS] Truncated frame (no seq header) — dropped")
+                continue
+            import struct
+
+            seq = struct.unpack_from("<I", data, 0)[0]
+            pcm = data[4:]
+            chunker.register_frame(seq)
+
             # Update session metrics
-            session.bytes_received += len(data)
+            session.bytes_received += len(pcm)
 
             # 6. Append to Rolling Buffer
-            buffer.append(data)
+            buffer.append(pcm)
 
             # 7. Extract fixed 500ms / 250ms overlap chunks
             new_chunks = chunker.process_buffer(buffer)
