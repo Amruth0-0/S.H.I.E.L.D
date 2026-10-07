@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.config import settings
 from app.logger import logger
 from app.websocket import router as websocket_router
@@ -15,6 +16,19 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    problems = settings.security_problems()
+    if problems:
+        for problem in problems:
+            logger.error(f"[Config] {problem}")
+        raise RuntimeError(
+            "Refusing to start with insecure configuration (set real secrets in backend/.env, "
+            "or DEBUG=true for local development): " + " | ".join(problems)
+        )
+    if settings.DEBUG:
+        logger.warning("[Config] DEBUG mode enabled — insecure defaults are permitted. Do not use in production.")
+    if settings.static_ws_token_enabled:
+        logger.warning("[Config] ALLOW_STATIC_WS_TOKEN enabled — /ws/audio accepts the shared static secret.")
+
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
     logger.info(
         f"Audio Contract: {settings.SAMPLE_RATE}Hz {settings.CHANNELS}ch | "
@@ -57,13 +71,27 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configure CORS Middleware
+@app.middleware("http")
+async def limit_request_body(request: Request, call_next):
+    """Reject requests whose declared Content-Length exceeds MAX_REQUEST_BODY_BYTES."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            too_large = int(content_length) > settings.MAX_REQUEST_BODY_BYTES
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+        if too_large:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large."})
+    return await call_next(request)
+
+
+# Configure CORS Middleware (explicit origins only — "*" is rejected at startup)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=[o for o in settings.CORS_ORIGINS if o != "*"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 # ── Routers ────────────────────────────────────────────────────────────────────

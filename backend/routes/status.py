@@ -1,6 +1,15 @@
-from fastapi import APIRouter
+import time
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.session_manager import session_manager
 from app.config import settings
+from auth.jwt_handler import get_current_user
+from auth.permissions import can_modify_session, can_read_session, is_admin, user_id_of
+from db import crud
+from db.session import get_db
 
 router = APIRouter()
 
@@ -22,23 +31,50 @@ async def get_system_status():
     }
 
 
+def _not_found(session_id: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Session '{session_id}' not found.")
+
+
+async def _session_owner(db: AsyncSession, session_id: str) -> tuple[bool, Optional[int]]:
+    """Return (exists, owner_user_id) from the live registry or the database."""
+    live = session_manager.get_session(session_id)
+    if live is not None:
+        return True, live.user_id
+    record = await crud.get_session_record(db, session_id)
+    if record is None:
+        return False, None
+    return True, record.user_id
+
+
 @router.get("/sessions", tags=["Monitoring"])
-async def get_active_sessions():
-    """Returns a list of all active streaming sessions and their statistics."""
-    active_sessions = session_manager.get_active_sessions()
+async def get_active_sessions(current_user: dict = Depends(get_current_user)):
+    """Live streaming sessions: the caller's own, or all of them for admins."""
+    owner_filter = None if is_admin(current_user) else user_id_of(current_user)
+    active_sessions = session_manager.get_active_sessions(user_id=owner_filter)
     return {
         "count": len(active_sessions),
         "sessions": active_sessions
     }
 
 
-@router.post("/sessions", tags=["Monitoring"])
-async def create_session():
-    """Create a new moderation session."""
-    import uuid
-    import time
-    session_id = f"session_{uuid.uuid4().hex[:8]}"
-    session = session_manager.create_session(session_id)
+@router.post("/sessions", tags=["Monitoring"], status_code=status.HTTP_201_CREATED)
+async def create_session(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Issue a new session id owned by the caller. Stream audio to it with
+    /ws/audio/{session_id}?token=<access token>.
+    """
+    session_id = session_manager.new_session_id()
+    user_id = user_id_of(current_user)
+    await crud.create_session_record(db, session_id=session_id, user_id=user_id)
+    await crud.create_audit_entry(
+        db,
+        event_type="session_created",
+        session_id=session_id,
+        payload={"session_id": session_id, "user_id": user_id},
+    )
     return {
         "id": session_id,
         "session_id": session_id,
@@ -50,8 +86,16 @@ async def create_session():
 
 
 @router.get("/sessions/{session_id}", tags=["Monitoring"])
-async def get_session_detail(session_id: str):
-    """Retrieve statistics for a specific session."""
+async def get_session_detail(
+    session_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """Retrieve live statistics for a session the caller may read."""
+    exists, owner_id = await _session_owner(db, session_id)
+    if not exists or not can_read_session(current_user, owner_id):
+        raise _not_found(session_id)
+
     session = session_manager.get_session(session_id)
     if not session:
         return {
@@ -73,11 +117,17 @@ async def get_session_detail(session_id: str):
 
 
 @router.delete("/sessions/{session_id}", tags=["Monitoring"])
-async def end_session(session_id: str):
-    """End an active moderation session."""
+async def end_session(
+    session_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """End a live session (owner, moderator or admin). Persisted history is kept."""
+    exists, owner_id = await _session_owner(db, session_id)
+    if not exists or not can_modify_session(current_user, owner_id):
+        raise _not_found(session_id)
     session_manager.remove_session(session_id)
     return {
         "success": True,
         "message": f"Session {session_id} ended."
     }
-

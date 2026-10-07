@@ -5,13 +5,8 @@ WebSocket endpoint for real-time PCM audio streaming.
 
 Changes from Phase 1
 ────────────────────
-- Token validation now accepts both:
-    a) Legacy static secret (AUTH_SECRET_TOKEN) — backwards-compatible.
-    b) JWT access token (preferred for Phase 2 auth) — via verify_websocket_token().
-  If either matches, the connection is accepted.
 - Session creation is persisted to the database via db/crud.create_session_record().
 - Session close/stats are persisted to the database on disconnect.
-- user_id is extracted from JWT claims if available and linked to the session row.
 - DB calls are wrapped in background coroutines so they never block the audio stream.
 
 Live moderation (Phase 2)
@@ -28,9 +23,25 @@ Live moderation (Phase 2)
   it no longer carries an action (decisions arrive asynchronously).
 - If the pipeline is not ready (models failed to load) the socket is closed
   with 1011 after an ``error`` message — audio is never silently unmoderated.
+
+Authentication & ownership
+──────────────────────────
+- /ws/audio/{session_id}?token=<JWT access token>. The legacy static
+  AUTH_SECRET_TOKEN is accepted only when DEBUG and ALLOW_STATIC_WS_TOKEN are
+  both enabled (dev-only); such sessions have no owner.
+- Session ids should be issued by POST /sessions (owned by the caller). A
+  client-chosen id is still accepted if unused, and becomes owned by the caller.
+- A connection is rejected (policy violation, before accept) when the id is
+  already live on another connection or its DB row belongs to another user.
+- The session row is created/verified synchronously before accept so the
+  ownership check cannot race; final stats are persisted fire-and-forget.
+- Binary frames larger than MAX_WS_FRAME_BYTES (close 1009) or with an odd
+  byte length (not 16-bit PCM, close 1003) end the connection.
+- /ws (generic control channel) requires the same token.
 """
 
 import asyncio
+import re
 import struct
 import time
 
@@ -52,13 +63,21 @@ _EBML_MAGIC = b"\x1a\x45\xdf\xa3"
 
 router = APIRouter()
 
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
+WS_1009_MESSAGE_TOO_BIG = 1009
+
 
 @router.websocket("/ws")
-async def generic_websocket_endpoint(websocket: WebSocket):
+async def generic_websocket_endpoint(websocket: WebSocket, token: Optional[str] = Query(None)):
     """
     Generic WebSocket endpoint for health / control signals on app mount.
     Once a session is created, the client reconnects to /ws/audio/{session_id}.
     """
+    is_valid, _ = _validate_ws_token(token)
+    if not is_valid:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized: Invalid token")
+        return
+
     await websocket.accept()
     logger.info("[WS] Client connected to generic /ws endpoint")
     try:
@@ -86,41 +105,43 @@ def _validate_ws_token(token: Optional[str]) -> tuple[bool, Optional[dict]]:
     Validate a WebSocket token.
 
     Accepts either:
-    1. A valid JWT access token (Phase 2 preferred path).
-    2. The legacy static AUTH_SECRET_TOKEN (Phase 1 backwards-compat path).
+    1. A valid JWT access token (normal path).
+    2. The legacy static AUTH_SECRET_TOKEN — only when the dev-only
+       ALLOW_STATIC_WS_TOKEN flag is enabled together with DEBUG.
 
     Returns (is_valid, jwt_claims_or_None).
     """
-    # Try JWT first
     claims = verify_websocket_token(token)
     if claims is not None:
         return True, claims
 
-    # Fall back to static secret
-    if session_manager.validate_token(token):
+    if session_manager.validate_static_token(token):
         return True, None
 
     return False, None
 
 
-async def _persist_session_open(session_id: str, user_id: Optional[int]) -> None:
-    """Persist session creation to DB — called as fire-and-forget background task."""
-    try:
-        from db.session import AsyncSessionLocal
-        from db import crud as db_crud
-        async with AsyncSessionLocal() as db:
-            existing = await db_crud.get_session_record(db, session_id)
-            if existing is None:
-                await db_crud.create_session_record(db, session_id=session_id, user_id=user_id)
-                await db_crud.create_audit_entry(
-                    db,
-                    event_type="session_created",
-                    session_id=session_id,
-                    payload={"session_id": session_id, "user_id": user_id},
-                )
-            await db.commit()
-    except Exception as exc:
-        logger.error(f"[WS] Failed to persist session record for '{session_id}': {exc}")
+async def _claim_session_record(session_id: str, user_id: Optional[int]) -> bool:
+    """
+    Create the DB row for session_id owned by user_id, or verify an existing
+    row already belongs to user_id. Returns False if it belongs to someone else.
+    Raises on DB errors so the caller fails closed.
+    """
+    from db.session import AsyncSessionLocal
+    from db import crud as db_crud
+    async with AsyncSessionLocal() as db:
+        existing = await db_crud.get_session_record(db, session_id)
+        if existing is not None:
+            return existing.user_id == user_id
+        await db_crud.create_session_record(db, session_id=session_id, user_id=user_id)
+        await db_crud.create_audit_entry(
+            db,
+            event_type="session_created",
+            session_id=session_id,
+            payload={"session_id": session_id, "user_id": user_id},
+        )
+        await db.commit()
+        return True
 
 
 async def _persist_session_close(
@@ -186,19 +207,52 @@ async def websocket_audio_endpoint(
     WebSocket endpoint for real-time PCM audio streaming.
     Accepts raw 16kHz 16-bit mono PCM binary frames directly from client/native shell.
     """
-    # 1. Validate Authentication Token (JWT or legacy static secret)
+    # 1. Validate Authentication Token (JWT, or static secret in dev-only mode)
     is_valid, jwt_claims = _validate_ws_token(token)
     if not is_valid:
         logger.warning(f"Rejecting unauthorized WebSocket connection for session_id: {session_id}")
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized: Invalid token")
         return
 
+    if not _SESSION_ID_RE.match(session_id):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid session_id")
+        return
+
+    user_id: Optional[int] = None
+    if jwt_claims is not None:
+        try:
+            user_id = int(jwt_claims["sub"])
+        except (KeyError, ValueError, TypeError):
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized: Invalid token")
+            return
+
+    # 2. Claim the live session in memory (synchronous, so no two connections can win)
+    session = session_manager.create_session(session_id, user_id=user_id)
+    if not session:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session already active")
+        return
+
+    # 3. Create or verify ownership of the persisted session row before accepting
+    try:
+        owned = await _claim_session_record(session_id, user_id)
+    except Exception as exc:
+        logger.error(f"[WS] Could not verify session record for '{session_id}': {exc}")
+        session_manager.remove_session(session_id, session)
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Session store unavailable")
+        return
+    if not owned:
+        logger.warning(f"[WS] Rejecting user_id={user_id}: session '{session_id}' belongs to another user")
+        session_manager.remove_session(session_id, session)
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session belongs to another user")
+        return
+
     await websocket.accept()
 
-    # Fail closed: never accept audio we cannot moderate.
+    # 4. Fail closed: never accept audio we cannot moderate.
     runtime = await get_pipeline_runtime_async()
     if not runtime.ready:
         logger.error(f"[WS] Rejecting session '{session_id}': pipeline not ready — {runtime.failure_summary()}")
+        session_manager.remove_session(session_id, session)
         await websocket.send_json({
             "type": "error",
             "payload": {
@@ -209,23 +263,6 @@ async def websocket_audio_endpoint(
         })
         await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Moderation models unavailable")
         return
-
-    # 2. Register Session in memory
-    session = session_manager.create_session(session_id, token)
-    if not session:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session creation failed")
-        return
-
-    # 3. Extract user_id from JWT claims if available
-    user_id: Optional[int] = None
-    if jwt_claims and "sub" in jwt_claims:
-        try:
-            user_id = int(jwt_claims["sub"])
-        except (ValueError, TypeError):
-            pass
-
-    # 4. Persist session record to database (fire-and-forget)
-    open_task = asyncio.create_task(_persist_session_open(session_id, user_id))
 
     buffer = RollingAudioBuffer(session_id=session_id)
     chunker = AudioChunker(session_id=session_id)
@@ -244,7 +281,7 @@ async def websocket_audio_endpoint(
             logger.debug(f"[WS] Could not deliver {message.get('type')} to '{session_id}': {exc}")
 
     async def persist(decision: ModerationDecision) -> None:
-        await open_task  # the session row must exist before decisions reference it
+        # The session row was claimed synchronously before accept().
         await _persist_decision(session_id, decision)
 
     asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
@@ -289,6 +326,11 @@ async def websocket_audio_endpoint(
             if not data:
                 continue
 
+            if len(data) > settings.MAX_WS_FRAME_BYTES:
+                logger.warning(f"[WS] Frame of {len(data)} bytes exceeds limit [session_id='{session_id}']")
+                await websocket.close(code=WS_1009_MESSAGE_TOO_BIG, reason="Frame too large")
+                break
+
             # ── Wire contract: [uint32-LE shell seq (4 B)][PCM payload] ──────
             if data[:4] == _EBML_MAGIC:
                 # Encoded webm/Matroska (e.g. a MediaRecorder client), not
@@ -307,11 +349,16 @@ async def websocket_audio_endpoint(
                 logger.warning("[WS] Truncated frame (no seq header) — dropped")
                 continue
             if (len(data) - 4) % settings.bytes_per_sample:
+                # Not whole 16-bit samples: a broken client, not recoverable.
                 logger.warning(
                     f"[WS] Frame payload of {len(data) - 4} B is not whole i16 "
-                    "samples (not PCM?) — dropped"
+                    f"samples [session_id='{session_id}'] — closing"
                 )
-                continue
+                await websocket.close(
+                    code=status.WS_1003_UNSUPPORTED_DATA,
+                    reason="PCM frames must be 16-bit aligned",
+                )
+                break
 
             seq = struct.unpack_from("<I", data, 0)[0]
             pcm = data[4:]
@@ -390,4 +437,4 @@ async def websocket_audio_endpoint(
             speech_chunks=session.speech_chunks,
             dropped_chunks=session.dropped_chunks,
         ))
-        session_manager.remove_session(session_id)
+        session_manager.remove_session(session_id, session)

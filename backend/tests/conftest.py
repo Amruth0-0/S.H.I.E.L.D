@@ -12,18 +12,28 @@ Runs before any test module imports ``app``:
 - ``DATABASE_URL`` defaults to a throwaway SQLite file, so a bare ``pytest``
   works.  The schema is reset once per session — but only against a temp or
   in-memory database; anything else aborts, protecting real databases.
+- ``DEBUG`` is enabled so the insecure default secrets are tolerated in tests.
+- The repo root is put on ``sys.path`` so analytics routes can import
+  ``shield_analytics``.
+- The login rate limiter is reset between tests so lockout tests cannot leak.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 os.environ.setdefault("PIPELINE_MODE", "mock")
+os.environ.setdefault("DEBUG", "true")
 if "DATABASE_URL" not in os.environ:
     _db_dir = tempfile.mkdtemp(prefix="shield-tests-")
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{Path(_db_dir) / 'test.db'}"
@@ -71,3 +81,29 @@ def _create_schema():
 
     asyncio.run(_reset())
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_rate_limiter():
+    from auth.rate_limit import login_rate_limiter
+
+    login_rate_limiter.reset()
+    yield
+    login_rate_limiter.reset()
+
+
+@pytest.fixture
+def ws_token() -> str:
+    """JWT access token of a freshly registered user, for /ws/audio tests."""
+    import uuid
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    username = f"ws_{uuid.uuid4().hex[:10]}"
+    password = "wstestpass1"
+    assert client.post("/auth/register", json={"username": username, "password": password}).status_code == 201
+    login = client.post("/auth/login", json={"username": username, "password": password})
+    return login.json()["tokens"]["access_token"]

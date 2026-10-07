@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { wsService } from '../services/websocket.service';
+import { authenticatedWsUrl } from '../services/wsAuth';
 import type { ConnectionStatus, WsMessageType } from '../types';
-
-const WS_BASE_URL = import.meta.env.VITE_WS_URL ?? 'ws://localhost:8000/ws';
-const WS_TOKEN    = import.meta.env.VITE_WS_TOKEN ?? 'shield_secret';
 
 /**
  * useWebSocket
@@ -11,11 +9,11 @@ const WS_TOKEN    = import.meta.env.VITE_WS_TOKEN ?? 'shield_secret';
  * Connects to the backend WebSocket and exposes connection status.
  * Manages the lifecycle: connect on mount, disconnect on unmount.
  *
- * - On mount it opens the generic base URL (`/ws`) which is sufficient for
- *   non-audio control messages.
+ * - On mount it opens the generic base URL (`/ws?token=<JWT>`) which is
+ *   sufficient for non-audio control messages (skipped when signed out).
  * - Call `reconnectToSession(sessionId)` after creating a REST session to
  *   upgrade the connection to the session-scoped audio endpoint:
- *   `ws://host/ws/audio/{sessionId}?token=...`
+ *   `ws://host/ws/audio/{sessionId}?token=<JWT access token>`
  *   (SessionContext does this automatically when `activeSession` changes.)
  *
  * All components should use this hook instead of interacting with
@@ -30,7 +28,9 @@ export function useWebSocket() {
   useEffect(() => {
     if (!connectedRef.current) {
       connectedRef.current = true;
-      wsService.connect({ url: WS_BASE_URL });
+      void authenticatedWsUrl('/ws').then((url) => {
+        if (url) wsService.connect({ url });
+      });
     }
 
     const cleanup = wsService.onStatusChange((status) => {
@@ -61,14 +61,13 @@ export function useWebSocket() {
   /**
    * Reconnect to a session-scoped audio endpoint.
    *
-   * Builds the URL: `{WS_BASE_URL_ROOT}/ws/audio/{sessionId}?token={WS_TOKEN}`
+   * Builds the URL: `{WS_ROOT}/ws/audio/{sessionId}?token=<JWT access token>`
    * All existing listeners are preserved across the reconnect.
    */
   const reconnectToSession = useCallback((sessionId: string) => {
-    // Strip any trailing path from the base URL to get the root
-    const wsRoot = WS_BASE_URL.replace(/\/ws\/?.*$/, '');
-    const sessionUrl = `${wsRoot}/ws/audio/${sessionId}?token=${WS_TOKEN}`;
-    wsService.reconnect(sessionUrl);
+    void authenticatedWsUrl(`/ws/audio/${sessionId}`).then((url) => {
+      if (url) wsService.reconnect(url);
+    });
   }, []);
 
   return { connectionStatus, subscribe, send, sendBinary, reconnectToSession };

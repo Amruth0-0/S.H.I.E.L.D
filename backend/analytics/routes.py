@@ -17,6 +17,13 @@ Endpoints
 Design
 ──────
 - All endpoints require JWT authentication (consistent with history/routes.py).
+- Authorization (auth/permissions.py):
+    trends/*, sessions/summary  → scoped to the caller's own sessions; admins
+                                  see everything (optional ?user_id= filter).
+    fp-fn/reviews (POST)        → session owner, moderator or admin; the
+                                  reviewer is recorded as the caller's username.
+    fp-fn/rates, bias/report    → moderator or admin (corpus-wide aggregates).
+    bias/annotated              → admin only (exposes raw transcripts).
 - Heavy aggregation is performed by shield_analytics modules using synchronous
   SQLAlchemy; run in a thread executor to avoid blocking the FastAPI event loop.
 - Response schemas use Pydantic models for type safety and auto-documentation.
@@ -40,9 +47,20 @@ from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from auth.jwt_handler import get_current_user
+from auth.permissions import (
+    ROLE_ADMIN,
+    ROLE_MODERATOR,
+    can_modify_session,
+    require_role,
+    scoped_user_id,
+)
+from db import crud
+from db.session import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -56,15 +74,15 @@ def _sync_db_url() -> str:
     Convert the async SQLAlchemy URL to a synchronous equivalent.
 
     The shield_analytics package uses synchronous SQLAlchemy; the FastAPI
-    backend uses async. We strip the +aiosqlite / +asyncpg driver suffix to
-    produce a URL compatible with create_engine().
+    backend uses async. We swap only the driver name (sqlite+aiosqlite →
+    sqlite, postgresql+asyncpg → postgresql) so the database path is kept
+    verbatim — relative sqlite paths stay relative.
     """
-    async_url = settings.async_database_url
-    return (
-        async_url
-        .replace("sqlite+aiosqlite://", "sqlite:///")
-        .replace("postgresql+asyncpg://", "postgresql://")
-    )
+    url = make_url(settings.async_database_url)
+    sync_driver = {"sqlite+aiosqlite": "sqlite", "postgresql+asyncpg": "postgresql"}.get(url.drivername)
+    if sync_driver is not None:
+        url = url.set(drivername=sync_driver)
+    return url.render_as_string(hide_password=False)
 
 
 async def _run_sync(func, *args, **kwargs):
@@ -108,7 +126,8 @@ class SessionSummaryResponse(BaseModel):
 
 class ReviewRequest(BaseModel):
     decision_id: int
-    reviewer: str
+    # Deprecated: ignored. The reviewer is always the authenticated caller's username.
+    reviewer: Optional[str] = None
     is_correct: bool
     correct_action: Optional[str] = None
     notes: Optional[str] = None
@@ -175,14 +194,17 @@ class BiasAnnotatedResponse(BaseModel):
 async def daily_trends(
     since: Optional[str] = Query(None, description="ISO date lower bound (YYYY-MM-DD)."),
     until: Optional[str] = Query(None, description="ISO date upper bound (YYYY-MM-DD)."),
+    user_id: Optional[int] = Query(None, description="Admin only: filter by user ID."),
     current_user: dict = Depends(get_current_user),
 ) -> TrendResponse:
     """Return daily decision counts by action type."""
     from shield_analytics.aggregation.trend_aggregator import TrendAggregator
 
+    owner_filter = scoped_user_id(current_user, user_id)
+
     def _compute():
         aggregator = TrendAggregator(_sync_db_url())
-        return aggregator.daily_action_counts(since=since, until=until)
+        return aggregator.daily_action_counts(since=since, until=until, user_id=owner_filter)
 
     try:
         df = await _run_sync(_compute)
@@ -212,14 +234,17 @@ async def daily_trends(
 async def weekly_trends(
     since: Optional[str] = Query(None, description="ISO date lower bound (YYYY-MM-DD)."),
     until: Optional[str] = Query(None, description="ISO date upper bound (YYYY-MM-DD)."),
+    user_id: Optional[int] = Query(None, description="Admin only: filter by user ID."),
     current_user: dict = Depends(get_current_user),
 ) -> TrendResponse:
     """Return weekly decision counts by action type."""
     from shield_analytics.aggregation.trend_aggregator import TrendAggregator
 
+    owner_filter = scoped_user_id(current_user, user_id)
+
     def _compute():
         aggregator = TrendAggregator(_sync_db_url())
-        return aggregator.weekly_action_counts(since=since, until=until)
+        return aggregator.weekly_action_counts(since=since, until=until, user_id=owner_filter)
 
     try:
         df = await _run_sync(_compute)
@@ -249,14 +274,17 @@ async def weekly_trends(
 async def action_totals(
     since: Optional[str] = Query(None),
     until: Optional[str] = Query(None),
+    user_id: Optional[int] = Query(None, description="Admin only: filter by user ID."),
     current_user: dict = Depends(get_current_user),
 ) -> ActionTotalsResponse:
     """Return aggregate action counts with percentage distribution."""
     from shield_analytics.aggregation.trend_aggregator import TrendAggregator
 
+    owner_filter = scoped_user_id(current_user, user_id)
+
     def _compute():
         aggregator = TrendAggregator(_sync_db_url())
-        return aggregator.action_totals(since=since, until=until)
+        return aggregator.action_totals(since=since, until=until, user_id=owner_filter)
 
     try:
         df = await _run_sync(_compute)
@@ -283,12 +311,14 @@ async def action_totals(
     ),
 )
 async def session_summary(
-    user_id: Optional[int] = Query(None, description="Filter by user ID."),
+    user_id: Optional[int] = Query(None, description="Admin only: filter by user ID."),
     include_active: bool = Query(True, description="Include active (live) sessions."),
     current_user: dict = Depends(get_current_user),
 ) -> SessionSummaryResponse:
     """Return per-session summary statistics."""
     from shield_analytics.aggregation.session_summary import SessionSummaryAggregator
+
+    user_id = scoped_user_id(current_user, user_id)
 
     def _compute():
         aggregator = SessionSummaryAggregator(_sync_db_url())
@@ -329,16 +359,26 @@ async def session_summary(
 )
 async def submit_review(
     body: ReviewRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ) -> ReviewResponse:
     """Record a human review for a pipeline decision."""
     from shield_analytics.evaluation.fp_fn_tracker import FPFNTracker
 
+    decision = await crud.get_decision_by_id(db, body.decision_id)
+    session = await crud.get_session_record(db, decision.session_id) if decision else None
+    if session is None or not can_modify_session(current_user, session.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Decision {body.decision_id} not found.",
+        )
+    reviewer = str(current_user.get("username") or current_user.get("sub"))
+
     def _mark():
         tracker = FPFNTracker(_sync_db_url())
         return tracker.mark_review(
             decision_id=body.decision_id,
-            reviewer=body.reviewer,
+            reviewer=reviewer,
             is_correct=body.is_correct,
             correct_action=body.correct_action,
             notes=body.notes,
@@ -377,7 +417,7 @@ async def submit_review(
     ),
 )
 async def fp_fn_rates(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role(ROLE_MODERATOR, ROLE_ADMIN)),
 ) -> FPFNRatesResponse:
     """Return FP/FN rates computed from reviewed decisions."""
     from shield_analytics.evaluation.fp_fn_tracker import FPFNTracker
@@ -413,7 +453,7 @@ async def fp_fn_rates(
 async def bias_report(
     since: Optional[str] = Query(None),
     until: Optional[str] = Query(None),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role(ROLE_MODERATOR, ROLE_ADMIN)),
 ) -> BiasReportResponse:
     """Return dialect-based disparity metrics."""
     from shield_analytics.evaluation.bias_evaluation import BiasEvaluator
@@ -464,7 +504,7 @@ async def bias_annotated(
     since: Optional[str] = Query(None),
     until: Optional[str] = Query(None),
     limit: int = Query(200, ge=1, le=1000),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role(ROLE_ADMIN)),
 ) -> BiasAnnotatedResponse:
     """Return dialect-annotated decisions."""
     from shield_analytics.evaluation.bias_evaluation import BiasEvaluator
