@@ -60,6 +60,7 @@ class TrendAggregator:
         since: Optional[str] = None,
         until: Optional[str] = None,
         force_refresh: bool = False,
+        user_id: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Return a DataFrame of daily decision counts broken down by action type.
@@ -79,13 +80,15 @@ class TrendAggregator:
             this date.
         force_refresh:
             Bypass the in-process cache and re-query the database.
+        user_id:
+            When given, only count decisions from sessions owned by this user.
         """
-        cache_key = ("daily", since, until)
+        cache_key = ("daily", since, until, user_id)
         if not force_refresh and cache_key in self._cache:
             logger.debug("TrendAggregator: returning cached daily counts.")
             return self._cache[cache_key]
 
-        raw_df = self._load_decisions(since=since, until=until)
+        raw_df = self._load_decisions(since=since, until=until, user_id=user_id)
         if raw_df.empty:
             result = self._empty_trend_dataframe()
             self._cache[cache_key] = result
@@ -113,6 +116,7 @@ class TrendAggregator:
         since: Optional[str] = None,
         until: Optional[str] = None,
         force_refresh: bool = False,
+        user_id: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Return a DataFrame of weekly decision counts broken down by action type.
@@ -131,13 +135,15 @@ class TrendAggregator:
             ISO date string (YYYY-MM-DD) for upper bound filtering.
         force_refresh:
             Bypass the in-process cache.
+        user_id:
+            When given, only count decisions from sessions owned by this user.
         """
-        cache_key = ("weekly", since, until)
+        cache_key = ("weekly", since, until, user_id)
         if not force_refresh and cache_key in self._cache:
             logger.debug("TrendAggregator: returning cached weekly counts.")
             return self._cache[cache_key]
 
-        raw_df = self._load_decisions(since=since, until=until)
+        raw_df = self._load_decisions(since=since, until=until, user_id=user_id)
         if raw_df.empty:
             result = self._empty_trend_dataframe(date_col="week_start")
             self._cache[cache_key] = result
@@ -168,6 +174,7 @@ class TrendAggregator:
         self,
         since: Optional[str] = None,
         until: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Return total decision counts per action type across the entire date range.
@@ -178,7 +185,7 @@ class TrendAggregator:
           count  — Total number of decisions.
           pct    — Percentage share of total decisions.
         """
-        raw_df = self._load_decisions(since=since, until=until)
+        raw_df = self._load_decisions(since=since, until=until, user_id=user_id)
         if raw_df.empty:
             return pd.DataFrame(columns=["action", "count", "pct"])
 
@@ -203,6 +210,7 @@ class TrendAggregator:
         self,
         since: Optional[str] = None,
         until: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Query the decisions table and return a DataFrame with required columns.
@@ -212,6 +220,10 @@ class TrendAggregator:
         """
         query = "SELECT session_id, action, created_at FROM decisions WHERE 1=1"
         params: dict = {}
+
+        if user_id is not None:
+            query += " AND session_id IN (SELECT session_id FROM sessions WHERE user_id = :user_id)"
+            params["user_id"] = user_id
 
         if since:
             query += " AND created_at >= :since"
