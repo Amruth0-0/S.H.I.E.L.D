@@ -12,7 +12,7 @@ This document records the key design decisions for S.H.I.E.L.D.'s persistent sto
 
 S.H.I.E.L.D. supports multiple user accounts so that research teams can maintain separate moderation histories. Each account has its own session history, and the history API is scoped by `user_id`.
 
-Single-user local mode still works with zero configuration — the default `JWT_SECRET_KEY` and a single registered account is sufficient for a local desktop deployment.
+Local development works with zero configuration only in `DEBUG=true` mode. Outside DEBUG the server refuses to start while `JWT_SECRET_KEY` or `AUTH_SECRET_TOKEN` are left at their built-in defaults (see §1.3). Copy `backend/.env.example` to `backend/.env` and fill in real secrets.
 
 ### Implementation
 
@@ -22,18 +22,63 @@ Single-user local mode still works with zero configuration — the default `JWT_
 | Access token lifetime | 60 minutes (configurable via `ACCESS_TOKEN_EXPIRE_MINUTES`) |
 | Refresh token lifetime | 7 days (configurable via `REFRESH_TOKEN_EXPIRE_DAYS`) |
 | Password storage | bcrypt hash (cost factor 12) — plain text never stored |
-| WebSocket auth | JWT access token as `?token=` query parameter (Phase 2 preferred), with fallback to legacy static `AUTH_SECRET_TOKEN` for backwards-compatibility |
+| WebSocket auth | JWT access token as `?token=` query parameter on `/ws` and `/ws/audio/{session_id}`. The legacy static `AUTH_SECRET_TOKEN` is accepted only with `DEBUG=true` **and** `ALLOW_STATIC_WS_TOKEN=true` (dev-only, default off) and creates unowned sessions |
 | Endpoints | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` |
+| Login lockout | 5 failed logins per username within 5 min (20 per client IP) → HTTP 429 with `Retry-After` for 5 min. In-memory, per process |
 
-### Secret key management
+### 1.1 Roles and ownership
 
-In production, always set `JWT_SECRET_KEY` via environment variable:
+Every session row stores the `user_id` of its creator (`POST /sessions`, the WebSocket handshake, or `POST /moderation/audio`).
+
+| Role | How assigned | Read sessions / decisions | Delete session, submit FP/FN review | Corpus-wide analytics |
+|------|--------------|---------------------------|-------------------------------------|-----------------------|
+| `user` | Default for `POST /auth/register` | Own only | Own only | No |
+| `moderator` | Operator updates `users.role` | Own only | Any session | `fp-fn/rates`, `bias/report` |
+| `admin` | Operator updates `users.role` | All | Any session | All, including `bias/annotated` (raw transcripts) |
+
+- A session the caller may not access is answered with **404**, so its existence is not revealed. A non-admin passing another user's `user_id` filter gets **403**.
+- Sessions with no owner (`user_id` NULL — created before ownership was enforced, by the dev-only static secret, or after their user was deleted) are visible to admins only.
+- FP/FN reviews record the caller's username as `reviewer`; the request's `reviewer` field is ignored.
+- Roles are read from the access token, so a role change takes effect at the next login / token refresh (≤ 60 min).
+- Accounts registered before this change kept the old default role `moderator`. Demote them if they should not delete other users' sessions:
+
+  ```sql
+  UPDATE users SET role = 'user' WHERE role = 'moderator';
+  UPDATE users SET role = 'admin' WHERE username = '<operator>';
+  ```
+
+### 1.2 Session ids and WebSocket rules
+
+- Preferred flow: `POST /sessions` → server-issued id `session_<32 hex>` owned by the caller → connect `/ws/audio/{id}?token=<access token>`.
+- A client-chosen id (`[A-Za-z0-9_-]{1,128}`) is still accepted when unused and becomes owned by the caller.
+- The handshake is rejected (policy violation, before accept) when the token is invalid, the id is already live on another connection, or its DB row belongs to a different user. The DB row is created/verified before the connection is accepted.
+- Binary frames over `MAX_WS_FRAME_BYTES` (64 KiB) close the socket with 1009; odd-length (non-16-bit) frames close it with 1003.
+
+### 1.3 Secret key management and startup checks
+
+Generate secrets and put them in `backend/.env` (git-ignored):
 
 ```bash
-export JWT_SECRET_KEY="$(openssl rand -hex 32)"
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-The default value (`shield_jwt_secret_key_change_in_production`) is intentionally weak and must not be used in any shared or cloud environment.
+At startup the server fails unless `DEBUG=true` when:
+
+- `JWT_SECRET_KEY` is the default (`shield_jwt_secret_key_change_in_production`) or shorter than 32 characters;
+- `AUTH_SECRET_TOKEN` is the default (`shield_secret`);
+- `ALLOW_STATIC_WS_TOKEN=true` (dev-only flag);
+- `CORS_ORIGINS` contains `"*"` (checked even in DEBUG, because credentials are allowed).
+
+`CORS_ORIGINS` is an explicit allow-list (default: Vite dev server and Tauri origins). The frontend holds no secrets: `VITE_*` variables are public, and `frontend/.env` is no longer tracked (`frontend/.env.example` is the template).
+
+### 1.4 Request size limits
+
+| Limit | Default | Behaviour |
+|-------|---------|-----------|
+| `MAX_REQUEST_BODY_BYTES` | 2 MiB | HTTP requests with a larger `Content-Length` → 413 |
+| `MAX_AUDIO_SECONDS` | 30 s | Each base64 audio field on `/moderation/audio` (≈1.28 MB base64) → 422 when exceeded |
+| PCM alignment | — | Decoded audio must have an even byte length → 422 |
+| `MAX_WS_FRAME_BYTES` | 64 KiB | WebSocket binary frame → close 1009 |
 
 ---
 
@@ -57,7 +102,7 @@ Phase 2 analytics (Issue #10) and the historical dashboard (Issue #11) require a
 
 ### User-initiated purge
 
-Users can delete their session history at any time via:
+Users can delete their own session history at any time (moderators and admins can delete any session) via:
 
 ```http
 DELETE /history/sessions/{session_id}
@@ -131,9 +176,22 @@ Every moderation decision persists the following derived data:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/history/sessions` | Paginated session list (`limit`, `offset`, `user_id` filter) |
+| GET | `/history/sessions` | Paginated list of the caller's sessions (`limit`, `offset`; `user_id` filter for admins) |
 | GET | `/history/sessions/{session_id}` | Session metadata and stream statistics |
 | GET | `/history/sessions/{session_id}/decisions` | Paginated moderation decisions for a session |
-| DELETE | `/history/sessions/{session_id}` | Permanently purge session and all associated records |
+| DELETE | `/history/sessions/{session_id}` | Permanently purge session and all associated records (owner, moderator, admin) |
 
-All history endpoints require a valid JWT Bearer token in the `Authorization` header.
+All history endpoints require a valid JWT Bearer token in the `Authorization` header and apply the ownership rules in §1.1.
+
+### Sessions and Moderation
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/sessions` | Caller's live streaming sessions (admins: all) |
+| POST | `/sessions` | Issue a new session id owned by the caller (201) |
+| GET | `/sessions/{session_id}` | Live stats for a readable session |
+| DELETE | `/sessions/{session_id}` | End a live session (owner, moderator, admin) |
+| POST | `/moderation/audio` | Moderate a PCM segment into one of the caller's sessions |
+| GET | `/moderation/{session_id}` | Last decision for a readable session |
+
+All require a JWT Bearer token (401 otherwise). `/health` and `/status` stay public.

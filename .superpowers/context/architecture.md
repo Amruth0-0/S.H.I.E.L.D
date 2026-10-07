@@ -466,6 +466,8 @@ backend/auth/
     __init__.py
     password.py     — bcrypt hash_password() / verify_password()
     jwt_handler.py  — create_access_token(), create_refresh_token(), decode_token(), FastAPI dependencies
+    permissions.py  — roles, require_role() dependency, session ownership rules
+    rate_limit.py   — in-memory failed-login lockout (per username and client IP)
     routes.py       — POST /auth/register, POST /auth/login, POST /auth/refresh
 ```
 
@@ -474,8 +476,36 @@ Token strategy:
 - Access token: 60-minute lifetime, used to authenticate all API calls.
 - Refresh token: 7-day lifetime, used to obtain a new access token.
 - Both signed with HS256 using `JWT_SECRET_KEY` from application settings.
-- WebSocket connections accept the access token as `?token=` query parameter, extending the Phase 1 static-secret pattern.
-- Legacy `AUTH_SECRET_TOKEN` static secret remains supported for backwards compatibility.
+- WebSocket connections (`/ws` and `/ws/audio/{session_id}`) authenticate with the access token as `?token=` query parameter.
+- The legacy static `AUTH_SECRET_TOKEN` is accepted on WebSockets only when `DEBUG=true` and `ALLOW_STATIC_WS_TOKEN=true` (dev-only, off by default).
+
+Authorization (`auth/permissions.py`):
+
+| Role | Granted by | Reads | Delete session / FP-FN review | Corpus-wide analytics |
+|------|-----------|-------|-------------------------------|-----------------------|
+| `user` | self-registration | own sessions | own sessions | — |
+| `moderator` | operator | own sessions | any session | FP/FN rates, bias report |
+| `admin` | operator | all sessions | any session | all, incl. annotated transcripts |
+
+Another user's session is reported as **404** (existence is not leaked); asking for another
+user's data via a `user_id` filter is **403**. Every session row carries `user_id`.
+
+Session lifecycle: `POST /sessions` issues an unguessable id owned by the caller; the client then
+streams to `/ws/audio/{id}`. The WebSocket handler claims the id in `SessionManager` (one live
+connection per id) and creates/verifies the DB row's owner **before** accepting. A client-chosen
+unused id is still accepted and becomes owned by the caller.
+
+Hardening:
+
+- Every route except `/health`, `/status` and `/auth/*` requires a JWT — including `/moderation/*` and `/sessions*`.
+- Startup fails (`settings.security_problems()`) when `JWT_SECRET_KEY` / `AUTH_SECRET_TOKEN` are the
+  built-in defaults outside `DEBUG`, or when `CORS_ORIGINS` contains `"*"`.
+- CORS uses an explicit origin list (`CORS_ORIGINS`, defaults to the Vite dev server and Tauri origins).
+- Size limits: `MAX_REQUEST_BODY_BYTES` (Content-Length, 413), `MAX_AUDIO_SECONDS` per base64 audio
+  field, `MAX_WS_FRAME_BYTES` per WebSocket frame (close 1009); PCM must have even length (422 / close 1003).
+- `/auth/login` locks a username after `LOGIN_MAX_FAILED_ATTEMPTS` failures in
+  `LOGIN_ATTEMPT_WINDOW_SECONDS` (an IP after 4x that) for `LOGIN_LOCKOUT_SECONDS` → 429 + `Retry-After`.
+- Configuration template: `backend/.env.example`; frontend: `frontend/.env.example` (no secrets in `VITE_*`).
 
 See `backend/docs/retention_and_auth_policy.md` for the full auth scope decision and data retention policy.
 
@@ -502,7 +532,8 @@ GET    /history/sessions/{session_id}/decisions  — Paginated decisions
 DELETE /history/sessions/{session_id}            — Purge session (cascade)
 ```
 
-All endpoints require a valid JWT Bearer token. Pagination uses `limit` / `offset` query parameters.
+All endpoints require a valid JWT Bearer token and apply the ownership rules above
+(non-admins only see their own sessions). Pagination uses `limit` / `offset` query parameters.
 
 ---
 
@@ -535,6 +566,10 @@ Analytics routes delegate heavy computation to the `shield_analytics` package vi
 `asyncio.run_in_executor` so the FastAPI event loop is never blocked.
 
 All endpoints require a valid JWT Bearer token (consistent with history routes).
+Trends and session summaries are scoped to the caller's sessions (admins: all, optional `user_id`).
+FP/FN review submission requires owning the decision's session or the moderator/admin role, and the
+reviewer is recorded as the caller's username. `fp-fn/rates` and `bias/report` require moderator/admin;
+`bias/annotated` (raw transcripts) requires admin.
 
 ---
 
