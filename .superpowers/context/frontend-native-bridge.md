@@ -84,7 +84,7 @@ Enumerate available audio input/output devices.
 
 ## `register_moderation_decision`
 
-Apply a backend decision to the inclusive slot range `[chunkIndex, endChunkIdx]` (absolute shell seqs). Called by `chunkDecisionBridge.ts` for every `chunk_processed` with an `action`.
+Apply a backend decision to the inclusive slot range `[chunkIndex, endChunkIdx]` (absolute shell seqs). Called by `chunkDecisionBridge.ts` for every `chunk_decision` WS message (see `delay-buffer-intercept.md`).
 
 **Input**
 

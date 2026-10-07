@@ -128,24 +128,49 @@ Clean Audio
 
 # Step 4 — Speech Emotion Recognition (SER)
 
-The processed audio is passed to the SER model.
+Every speech chunk (500 ms, after VAD) is passed to the SER model.  On the
+live WebSocket path this happens on a per-session worker task, never on the
+receive loop (see "Live Scheduling" below).
 
-Responsibilities:
+SER v2 (`shield_models/inference/ser_inference.py`, metadata in
+`shield_models/exported/ser_w2v_meta.json`):
 
-- Extract acoustic features.
-- Predict speaker emotion.
-- Return confidence scores.
+```text
+PCM int16 ─► float waveform (16 kHz)
+          ─► facebook/wav2vec2-base, hidden_states[3]   (blocks 4–12 dropped)
+          ─► mean + std pooling over time  → 1536-d
+          ─► (x − ser_w2v_norm_mean) / ser_w2v_norm_std
+          ─► ser_w2v_mlp_int8.onnx → logits
+          ─► softmax(logits / T)        T = meta.temperature[PIPELINE_SER_TEMPERATURE] ("clean" = 0.614)
+```
+
+Labels: neutral, happy, sad, angry, fearful, disgust, surprised.
+
+Trigger (emotion-aware): SER forwards audio to ASR only when
+
+```text
+max(P(angry), P(disgust), P(fearful)) ≥ anger_threshold   (meta: 0.40, override: PIPELINE_SER_AGGRESSION_THRESHOLD)
+```
+
+A confident "happy" or "surprised" prediction never triggers ASR.  When
+triggered, `SERResult.emotion/confidence` report the aggression emotion that
+fired; otherwise the top-1 prediction.
 
 Example output:
 
 ```json
 {
-    "emotion": "Angry",
-    "confidence": 0.94
+    "emotion": "angry",
+    "confidence": 0.81,
+    "triggered": true,
+    "raw_scores": {"neutral": 0.05, "angry": 0.81, "...": 0.0}
 }
 ```
 
-The backend should treat the model as a black box.
+The backend treats the model as a black box behind `RealSERInference`.
+
+Known limitation: SER v2 was trained on whole utterances but runs on 500 ms
+chunks live; accuracy on short chunks has not been measured yet.
 
 ---
 
@@ -184,9 +209,18 @@ Avoid aggressive cleaning that changes sentence intent.
 
 # Step 7 — Toxicity Classification
 
-The cleaned transcription is evaluated using a transformer-based NLP model.
+The cleaned transcription is evaluated using a transformer-based NLP model
+(DistilBERT, `toxicity_model_int8.onnx`), which outputs a single P(toxic).
+`RealToxicityInference` maps it onto pipeline labels:
 
-Possible predictions:
+| P(toxic) | Label | Confidence |
+|----------|-------|------------|
+| ≥ `PIPELINE_TOXICITY_THRESHOLD` (0.70) | `toxic` | P |
+| ≥ 0.50 | `offensive` | P |
+| otherwise | `safe` | 1 − P |
+
+Labels the decision engine understands (the binary model currently produces
+only safe / offensive / toxic):
 
 - Safe
 - Offensive
@@ -239,21 +273,40 @@ The decision logic should remain configurable and independent of individual mode
 
 # Step 9 — Moderation Event
 
-The backend creates a structured moderation event.
+For every decision on the ASR path (SER triggered), the worker:
 
-Example:
+1. persists it with `crud.persist_moderation_event` (decision row + audit entry),
+2. records it with `latency_logger.record`,
+3. sends a `moderation_event` message matching `frontend/src/types/index.ts → ModerationEvent`:
 
 ```json
 {
-    "session_id": "abc123",
-    "emotion": "Angry",
-    "toxicity": "High",
-    "severity": "Critical",
-    "action": "Notify Moderator"
+  "type": "moderation_event",
+  "payload": {
+    "id": "uuid-v4",
+    "sessionId": "abc123",
+    "timestamp": "2026-10-08T12:00:00+00:00",
+    "emotion":  {"emotion": "angry", "confidence": 0.81, "timestamp": "..."},
+    "toxicity": {"label": "toxic", "confidence": 0.97, "timestamp": "...", "isToxic": true},
+    "transcript": "…",
+    "severity": "mute",
+    "action": "mute",
+    "reason": "High anger and toxic language detected: …",
+    "fusionScore": 0.91,
+    "latencyMs": 412.3,
+    "chunkId": "abc123_000012",
+    "startSec": 2.75,
+    "endSec": 3.25
+  }
 }
 ```
 
-This event is sent to the frontend.
+Mappings: `fearful → fear`, `surprised → surprise`; action
+`flag_for_review → flag`; severity `allow → safe`, `mask / flag_for_review → flag`.
+
+Fast-path allows (SER not triggered) are only latency-logged — they are
+neither persisted nor emitted, to avoid four DB rows and UI events per
+second of speech.
 
 ---
 
@@ -283,7 +336,7 @@ Target:
 |--------|----------------|-------|
 | Audio Capture | < 20 ms | — |
 | Streaming | < 50 ms | — |
-| SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk |
+| SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk; wav2vec2 (3 layers) + MLP ≈ 40–90 ms per 500 ms chunk on CPU |
 | Whisper (tiny, CPU) | < 500 ms | Runs only when SER triggers |
 | Toxicity | < 80 ms (mock) / < 100 ms (real) | Runs only when ASR succeeds |
 | Decision Engine | < 20 ms | Pure logic, no IO |
@@ -307,10 +360,60 @@ This ensures the transcript covers the full utterance that triggered the alert,
 not just the final 500 ms fragment.
 
 The triggering chunk is always included as the final segment of the window.
+The window is cut from `RollingAudioBuffer.recent_audio()` when the chunk is
+enqueued, so worker lag never shifts it.
+
+## ASR Debounce
+
+Chunks overlap by 250 ms, so consecutive triggered chunks would send almost
+identical 4 s windows to Whisper.  The worker's `AsrDebouncer` instead:
+
+- starts each ASR window where the previous ASR window ended (windows never overlap), and
+- skips ASR until at least `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` (default 1.0 s)
+  of untranscribed audio exist (counted as `asr_debounced`).
+
+Example — 3 s of sustained shouting produces 12 triggered chunks but only
+3 Whisper calls, each on ~1 s of new audio.
+
+---
+
+# Live Scheduling (WebSocket)
+
+```text
+receive loop ──submit()──► per-session asyncio.Queue ──► SessionInferenceWorker
+```
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `PIPELINE_INFERENCE_QUEUE_SIZE` | 8 | When full, the oldest pending chunk is dropped (`inference_dropped_overflow`) |
+| `PIPELINE_STALE_CHUNK_SECONDS` | 2.0 | Chunks older than this when dequeued are dropped (`inference_dropped_stale`) |
+| `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | ASR debounce (above) |
+| `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
+
+Measuring SER-gating savings: `GET /status` → `metrics.pipeline_counters`
+(also `GET /health` → `counters`) reports cumulative `speech_chunks`,
+`ser_invocations`, `asr_invocations`, `asr_debounced` and
+`asr_per_speech_chunk` (ASR calls per speech chunk; 1.0 = no savings).
 
 ---
 
 # Failure Handling
+
+## Model loading
+
+Models are loaded once per process (`pipeline/factory.py`).  There is no
+silent mock fallback: if any model fails to load (missing weights, Git LFS
+pointer, missing dependency), the runtime is marked not ready and:
+
+- `GET /health` → `status: "degraded"`, `pipeline.models.<stage>.error` explains why;
+- `GET /health/ready` → 503;
+- `/ws/audio/*` sends an `error` (`code: "models_unavailable"`) and closes with 1011;
+- `POST /moderation/audio` → 503.
+
+Mocks run only with `PIPELINE_MODE=mock`, and `/health` then reports
+`pipeline.mode = "mock"`.
+
+## Per-call failures
 
 Each stage should fail independently.
 

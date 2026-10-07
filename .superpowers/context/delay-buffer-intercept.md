@@ -165,7 +165,14 @@ CLI script to evaluate intercept effectiveness from a JSONL events file.
 
 # IPC Contract (decision feedback)
 
-Decisions flow backend → webview (`chunk_processed` over the WS) → shell (`register_moderation_decision`, `frontend/src/services/chunkDecisionBridge.ts`):
+Decisions flow backend → webview → shell. The backend's per-session inference worker (`backend/app/inference_worker.py`) emits a `chunk_decision` WS message once a decision is ready (asynchronously — `chunk_processed` only acknowledges a window's own seq range and carries no action):
+
+```json
+{ "type": "chunk_decision", "chunk_id": "…", "session_id": "…",
+  "start_chunk_idx": 0, "end_chunk_idx": 3, "action": "mute" }
+```
+
+The range is inclusive and absolute (shell seqs). When ASR ran, it is extended back over the transcribed window, so it ends at the triggering window's last slot. `frontend/src/services/chunkDecisionBridge.ts` forwards it to the shell:
 
 ```typescript
 invoke('register_moderation_decision', {

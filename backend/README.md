@@ -170,11 +170,17 @@ Stream raw 16kHz 16-bit mono binary PCM audio frames over WebSocket.
   "session_id": "session_123",
   "start_ms": 0.0,
   "end_ms": 500.0,
+  "start_chunk_idx": 0,
+  "end_chunk_idx": 1,
   "is_speech": true,
   "speech_ratio": 0.84,
   "status": "forwarded_to_inference"
 }
 ```
+
+   Decisions arrive later, from the per-session inference worker, as
+   `chunk_decision` (backend action + inclusive absolute shell-seq range, for
+   the native shell's intercept) followed by `moderation_event` (dashboard).
 
 3. **Silent Chunk Filtered by VAD**:
 ```json

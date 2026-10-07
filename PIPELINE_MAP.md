@@ -42,8 +42,23 @@ PORT=8000
 
 **`GET /health`** → `backend/routes/health.py`
 ```json
-{ "status": "ok", "service": "S.H.I.E.L.D. Backend", "version": "0.1.0" }
+{
+  "status": "ok",
+  "service": "S.H.I.E.L.D. Backend",
+  "version": "0.1.0",
+  "pipeline": {
+    "mode": "real",
+    "ready": true,
+    "models": {
+      "ser":      { "loaded": true, "implementation": "RealSERInference", "mock": false, "detail": "ser_w2v_mlp_int8.onnx + facebook/wav2vec2-base layer 3, …", "error": null },
+      "asr":      { "loaded": true, "implementation": "WhisperASRService", "mock": false, "detail": "whisper-tiny", "error": null },
+      "toxicity": { "loaded": true, "implementation": "RealToxicityInference", "mock": false, "detail": "toxicity_model_int8.onnx", "error": null }
+    }
+  },
+  "counters": { "speech_chunks": 120, "asr_invocations": 9, "asr_per_speech_chunk": 0.075, "...": 0 }
+}
 ```
+`status` is `"degraded"` when any model failed to load. `GET /health/ready` returns 200 / 503 for readiness probes.
 
 **`GET /status`** → `backend/routes/status.py`
 ```json
@@ -132,7 +147,13 @@ Frontend                                         Backend
    |    start_ms, end_ms,                           |
    |    is_speech: true,                            |
    |    speech_ratio: 0.85,                         |
+   |    start_chunk_idx, end_chunk_idx,             |
    |    status: "forwarded_to_inference" }          |
+   | <--------------------------------------------- |
+   |                                                | (inference worker, async)
+   |  { type: "chunk_decision",                    |  <- when SER triggers
+   |    start_chunk_idx, end_chunk_idx, action }    |     → shell intercept
+   |  { type: "moderation_event", payload }        |     → dashboard
    | <--------------------------------------------- |
    |                                                |
    |  { type: "chunk_filtered",                    |  <- if silence
@@ -156,10 +177,12 @@ Frontend                                         Backend
 
 ---
 
-## 4. Inference Pipeline WebSocket Messages (To Be Implemented)
+## 4. Inference Pipeline WebSocket Messages
 
-When the ML models are integrated, the backend will send these additional message types
-(already defined in `frontend/src/types/index.ts`):
+`moderation_event` is emitted by `backend/app/inference_worker.py` for every decision on the
+ASR path (SER triggered). `processing_status` is not emitted yet. If the moderation models are
+not loaded, `/ws/audio/{id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
+and closes with code 1011.
 
 ### `moderation_event` (Backend -> Frontend)
 ```json
