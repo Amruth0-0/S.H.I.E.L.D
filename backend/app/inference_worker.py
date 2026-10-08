@@ -17,6 +17,10 @@ single worker task drains:
                                        persist ◄── decision ──► moderation_event
                                                            └──► chunk_decision (shell intercept)
 
+Each stage change is also reported as a ``processing_status`` message
+(emotion_detection → transcription → toxicity_analysis → decision → idle),
+deduplicated so consecutive fast-path chunks do not repeat the same stage.
+
 ASR debounce
 ────────────
 Consecutive 500 ms chunks overlap by 250 ms, and each SER trigger would
@@ -41,15 +45,16 @@ import asyncio
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Awaitable, Callable, Optional
 
 import anyio
 
 from app.logger import logger
+from app.moderation_events import moderation_event_payload, processing_status_message
 from pipeline.decision_engine import ModerationDecision
 from pipeline.latency_logger import latency_logger
-from pipeline.moderation_pipeline import ModerationPipeline
+from pipeline.moderation_pipeline import ModerationPipeline, StageCallback
+from pipeline.ser_service import SERResult
 
 
 @dataclass
@@ -91,42 +96,23 @@ class AsrDebouncer:
         self._last_end_byte = max(self._last_end_byte, end_byte)
 
 
-# Frontend vocabulary (frontend/src/types/index.ts) differs from model labels.
-_FRONTEND_EMOTION = {"fearful": "fear", "surprised": "surprise"}
-_FRONTEND_ACTION = {"flag_for_review": "flag"}
-_SEVERITY = {"allow": "safe", "warn": "warn", "mask": "flag", "flag_for_review": "flag", "mute": "mute"}
+def build_moderation_event(
+    decision: ModerationDecision, job: InferenceJob, event_id: Optional[str] = None
+) -> dict:
+    """Serialise a decision as the ``moderation_event`` message (PIPELINE_MAP.md §4).
 
-
-def build_moderation_event(decision: ModerationDecision, job: InferenceJob) -> dict:
-    """Serialise a decision as the ``moderation_event`` message (PIPELINE_MAP.md §4)."""
-    timestamp = datetime.fromtimestamp(decision.timestamp, tz=timezone.utc).isoformat()
+    ``event_id`` is the persisted Decision row id when available, so live
+    events and ``GET /sessions/{id}/events`` share ids.
+    """
     return {
         "type": "moderation_event",
-        "payload": {
-            "id": str(uuid.uuid4()),
-            "sessionId": decision.session_id,
-            "timestamp": timestamp,
-            "emotion": {
-                "emotion": _FRONTEND_EMOTION.get(decision.emotion, decision.emotion),
-                "confidence": decision.emotion_confidence,
-                "timestamp": timestamp,
-            },
-            "toxicity": {
-                "label": decision.toxicity_label,
-                "confidence": decision.toxicity_confidence,
-                "timestamp": timestamp,
-                "isToxic": decision.toxicity_label not in ("safe", "unknown"),
-            },
-            "transcript": decision.transcript,
-            "severity": _SEVERITY.get(decision.action, "flag"),
-            "action": _FRONTEND_ACTION.get(decision.action, decision.action),
-            "reason": decision.reason,
-            "fusionScore": decision.fusion_score,
-            "latencyMs": decision.total_latency_ms,
-            "chunkId": job.chunk_id,
-            "startSec": round(job.start_ms / 1000.0, 3),
-            "endSec": round(job.end_ms / 1000.0, 3),
-        },
+        "payload": moderation_event_payload(
+            decision,
+            event_id=event_id or str(uuid.uuid4()),
+            chunk_id=job.chunk_id,
+            start_sec=job.start_ms / 1000.0,
+            end_sec=job.end_ms / 1000.0,
+        ),
     }
 
 
@@ -147,6 +133,64 @@ def build_chunk_decision(decision: ModerationDecision, job: InferenceJob) -> dic
     }
 
 
+async def run_inference_job(
+    pipeline: ModerationPipeline,
+    session_id: str,
+    job: InferenceJob,
+    debouncer: AsrDebouncer,
+    sample_rate: int,
+    count: Callable[[str], None] = lambda _name: None,
+    on_stage: Optional[StageCallback] = None,
+) -> tuple[SERResult, Optional[ModerationDecision]]:
+    """Run SER, the ASR debounce and (if triggered) the rest of the pipeline on one job.
+
+    Shared by the live worker and ``POST /sessions/{id}/analyze``.
+
+    Returns:
+        (ser_result, decision) — ``decision`` is None for the SER fast path
+        (logged for latency analysis only) and for debounced chunks.
+    """
+    if on_stage is not None:
+        await on_stage("emotion_detection")
+    ser_result = await pipeline.analyze_emotion(job.pcm, sample_rate)
+    count("ser_invocations")
+
+    if not ser_result.triggered:
+        # Fast path: allow.  Logged for latency analysis, not persisted/emitted.
+        decision = await pipeline.process(
+            job.pcm,
+            session_id,
+            sample_rate,
+            start_chunk_idx=job.start_chunk_idx,
+            end_chunk_idx=job.end_chunk_idx,
+            ser_result=ser_result,
+        )
+        latency_logger.record(decision, chunk_index=job.chunk_index)
+        return ser_result, None
+
+    asr_window = debouncer.select(job)
+    if asr_window is None:
+        count("asr_debounced")
+        return ser_result, None
+    debouncer.commit(job.end_byte)
+    count("asr_invocations")
+
+    decision = await pipeline.process(
+        job.pcm,
+        session_id,
+        sample_rate,
+        rolling_pcm_window=asr_window,
+        start_chunk_idx=job.start_chunk_idx,
+        end_chunk_idx=job.end_chunk_idx,
+        ser_result=ser_result,
+        on_stage=on_stage,
+    )
+    latency_logger.record(decision, chunk_index=job.chunk_index)
+    if on_stage is not None:
+        await on_stage("decision")
+    return ser_result, decision
+
+
 class SessionInferenceWorker:
     """Runs the moderation pipeline for one WebSocket session off the receive loop.
 
@@ -154,7 +198,8 @@ class SessionInferenceWorker:
         session_id:     Session being moderated.
         pipeline:       Shared ModerationPipeline (real or explicitly mocked).
         send:           Coroutine sending a JSON message to the client.
-        persist:        Coroutine persisting a ModerationDecision.
+        persist:        Coroutine persisting a ModerationDecision; returns the
+                        Decision row id (None if persistence failed).
         count:          Callback incrementing a named counter (SessionStats field).
         queue_size:     Max pending jobs; the oldest is dropped when full.
         stale_after_s:  Jobs older than this when dequeued are dropped.
@@ -168,7 +213,7 @@ class SessionInferenceWorker:
         session_id: str,
         pipeline: ModerationPipeline,
         send: Callable[[dict], Awaitable[None]],
-        persist: Callable[[ModerationDecision], Awaitable[None]],
+        persist: Callable[[ModerationDecision], Awaitable[Optional[int]]],
         count: Callable[[str], None],
         queue_size: int,
         stale_after_s: float,
@@ -248,42 +293,32 @@ class SessionInferenceWorker:
                 raise
             except Exception as exc:  # noqa: BLE001 — one bad chunk must not kill the worker
                 logger.error(f"[InferenceWorker] session={self._session_id} chunk {job.chunk_id} failed: {exc}")
+            if self._queue.empty():
+                await self._emit_stage("idle", job)
+
+    async def _emit_stage(self, stage: str, job: InferenceJob) -> None:
+        """Send ``processing_status`` on stage changes only (no per-chunk repeats)."""
+        if stage == self._last_stage:
+            return
+        self._last_stage = stage
+        elapsed_ms = (time.monotonic() - self._job_started_at) * 1000.0
+        await self._send(processing_status_message(stage, self._session_id, job.chunk_index, elapsed_ms))
 
     async def _process(self, job: InferenceJob) -> None:
-        ser_result = await self._pipeline.analyze_emotion(job.pcm, self._sample_rate)
-        self._count("ser_invocations")
-
-        if not ser_result.triggered:
-            # Fast path: allow.  Logged for latency analysis, not persisted/emitted.
-            decision = await self._pipeline.process(
-                job.pcm,
-                self._session_id,
-                self._sample_rate,
-                start_chunk_idx=job.start_chunk_idx,
-                end_chunk_idx=job.end_chunk_idx,
-                ser_result=ser_result,
-            )
-            latency_logger.record(decision, chunk_index=job.chunk_index)
-            return
-
-        asr_window = self._debouncer.select(job)
-        if asr_window is None:
-            self._count("asr_debounced")
-            return
-        self._debouncer.commit(job.end_byte)
-        self._count("asr_invocations")
-
-        decision = await self._pipeline.process(
-            job.pcm,
+        self._job_started_at = time.monotonic()
+        _, decision = await run_inference_job(
+            self._pipeline,
             self._session_id,
+            job,
+            self._debouncer,
             self._sample_rate,
-            rolling_pcm_window=asr_window,
-            start_chunk_idx=job.start_chunk_idx,
-            end_chunk_idx=job.end_chunk_idx,
-            ser_result=ser_result,
+            count=self._count,
+            on_stage=lambda stage: self._emit_stage(stage, job),
         )
         latency_logger.record(decision, chunk_index=job.chunk_index)
         await self._persist_shielded(decision)
         await self._send(build_chunk_decision(decision, job))
-        await self._send(build_moderation_event(decision, job))
+        await self._send(build_moderation_event(
+            decision, job, event_id=str(decision_id) if decision_id is not None else None
+        ))
         self._count("decisions_emitted")

@@ -39,7 +39,10 @@ class PipelineConfig:
 
     # ── Toxicity stage ────────────────────────────────────────────────────────
     toxicity_threshold: float = settings.PIPELINE_TOXICITY_THRESHOLD
-    """Minimum toxicity confidence to trigger a non-allow action."""
+    """P(toxic) at/above which the binary classifier's output is labelled ``toxic``."""
+
+    offensive_threshold: float = settings.PIPELINE_OFFENSIVE_THRESHOLD
+    """P(toxic) at/above which (and below ``toxicity_threshold``) the label is ``offensive``."""
 
     toxicity_timeout_seconds: float = settings.PIPELINE_TOXICITY_TIMEOUT_SECONDS
     """Hard timeout for the toxicity classification call."""
@@ -50,6 +53,19 @@ class PipelineConfig:
 
     toxicity_weight: float = settings.PIPELINE_TOXICITY_WEIGHT
     """Contribution of toxicity confidence to the fusion score (0–1)."""
+
+    # ── Decision engine fusion bands ──────────────────────────────────────────
+    mute_fusion_threshold: float = settings.PIPELINE_FUSION_MUTE_THRESHOLD
+    """Fusion score at/above which a toxic-tier label is muted."""
+
+    mask_fusion_threshold: float = settings.PIPELINE_FUSION_MASK_THRESHOLD
+    """Fusion score at/above which a non-safe label is masked (below: warn)."""
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.offensive_threshold <= self.toxicity_threshold <= 1.0:
+            raise ValueError("Require 0 <= offensive_threshold <= toxicity_threshold <= 1.")
+        if not 0.0 <= self.mask_fusion_threshold <= self.mute_fusion_threshold <= 1.0:
+            raise ValueError("Require 0 <= mask_fusion_threshold <= mute_fusion_threshold <= 1.")
 
 
 # Module-level default — used by the pipeline when no override is provided.

@@ -419,3 +419,194 @@ class TestAuditLog:
         ]
         for part in required_parts:
             assert part in audit_line, f"Missing '{part}' in audit log: {audit_line}"
+
+
+# ── Toxic outcomes are never allowed ───────────────────────────────────────────
+
+_NON_SAFE_LABELS = ("toxic", "offensive", "hate_speech", "threat", "harassment", "insult")
+
+
+class TestToxicNeverAllowed:
+    """A triggered chunk with any non-safe label must yield at least warn."""
+
+    @pytest.mark.parametrize("label", _NON_SAFE_LABELS)
+    @pytest.mark.parametrize("ser_conf", [0.60, 0.75, 0.95])
+    @pytest.mark.parametrize("tox_conf", [0.0, 0.30, 0.55, 0.72, 0.99])
+    def test_non_safe_label_is_never_allow(self, label, ser_conf, tox_conf):
+        ser = _make_ser(emotion="angry", confidence=ser_conf)
+        tox = _make_tox(label=label, confidence=tox_conf)
+        d = _decide(ser, _make_asr("text"), tox)
+        assert d.action in ("warn", "mask", "mute")
+
+    def test_toxic_below_mute_band_is_mask(self):
+        # Previously fell through to allow: fusion = 0.24 + 0.378 = 0.618 < 0.70.
+        config = PipelineConfig(emotion_weight=0.40, toxicity_weight=0.60)
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.63)
+        d = _decide(ser, _make_asr("toxic text"), tox, config=config)
+        assert d.fusion_score == pytest.approx(0.618, abs=1e-4)
+        assert d.action == "mask"
+
+    def test_toxic_below_mask_band_is_warn(self):
+        config = PipelineConfig(emotion_weight=0.40, toxicity_weight=0.60)
+        # fusion = 0.24 + 0.30 = 0.54 < 0.55
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.50)
+        d = _decide(ser, _make_asr("toxic text"), tox, config=config)
+        assert d.action == "warn"
+        assert "toxic" in d.reason
+
+    def test_hate_speech_between_mute_and_old_severe_threshold_is_mute(self):
+        # fusion = 0.4×0.70 + 0.6×0.80 = 0.76: was allow (needed ≥ 0.85).
+        ser = _make_ser(emotion="angry", confidence=0.70)
+        tox = _make_tox(label="hate_speech", confidence=0.80)
+        d = _decide(ser, _make_asr("slur"), tox)
+        assert d.action == "mute"
+        assert "Critical severity" in d.reason
+
+    def test_offensive_is_capped_at_mask(self):
+        ser = _make_ser(emotion="angry", confidence=0.95)
+        tox = _make_tox(label="offensive", confidence=0.99)
+        d = _decide(ser, _make_asr("rude"), tox)
+        assert d.fusion_score >= 0.70
+        assert d.action == "mask"
+
+    def test_unrecognised_label_uses_toxic_tier(self):
+        ser = _make_ser(emotion="angry", confidence=0.90)
+        tox = _make_tox(label="insult", confidence=0.90)
+        d = _decide(ser, _make_asr("insult"), tox)
+        assert d.action == "mute"
+
+    def test_safe_synonym_label_warns(self):
+        ser = _make_ser(emotion="angry", confidence=0.80)
+        tox = _make_tox(label="non-toxic", confidence=0.95)
+        d = _decide(ser, _make_asr("hello"), tox)
+        assert d.action == "warn"
+
+
+class TestConfigurableThresholds:
+    """Fusion bands come from PipelineConfig, not hard-coded constants."""
+
+    def test_raised_mute_threshold_masks_instead(self):
+        config = PipelineConfig(mute_fusion_threshold=0.90, mask_fusion_threshold=0.55)
+        ser = _make_ser(emotion="angry", confidence=0.70)
+        tox = _make_tox(label="toxic", confidence=0.80)  # fusion 0.76
+        d = _decide(ser, _make_asr("toxic"), tox, config=config)
+        assert d.action == "mask"
+        assert "0.90" in d.reason
+
+    def test_lowered_mute_threshold_mutes(self):
+        config = PipelineConfig(mute_fusion_threshold=0.50, mask_fusion_threshold=0.40)
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.50)  # fusion 0.54
+        d = _decide(ser, _make_asr("toxic"), tox, config=config)
+        assert d.action == "mute"
+
+    def test_mask_threshold_applies_to_offensive(self):
+        config = PipelineConfig(mask_fusion_threshold=0.70, mute_fusion_threshold=0.80)
+        ser = _make_ser(emotion="angry", confidence=0.65)
+        tox = _make_tox(label="offensive", confidence=0.72)  # fusion 0.692
+        d = _decide(ser, _make_asr("rude"), tox, config=config)
+        assert d.action == "warn"
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"mask_fusion_threshold": 0.8, "mute_fusion_threshold": 0.7},
+            {"mute_fusion_threshold": 1.5},
+            {"offensive_threshold": 0.8, "toxicity_threshold": 0.7},
+        ],
+    )
+    def test_inconsistent_thresholds_rejected(self, kwargs):
+        with pytest.raises(ValueError):
+            PipelineConfig(**kwargs)
+
+    def test_settings_feed_pipeline_config(self, tmp_path):
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        cfg = Settings(
+            PIPELINE_FUSION_MUTE_THRESHOLD=0.8,
+            PIPELINE_FUSION_MASK_THRESHOLD=0.6,
+            PIPELINE_TOXICITY_THRESHOLD=0.75,
+            PIPELINE_OFFENSIVE_THRESHOLD=0.4,
+        )
+        config = build_pipeline_config(cfg)
+        assert config.mute_fusion_threshold == 0.8
+        assert config.mask_fusion_threshold == 0.6
+        assert config.toxicity_threshold == 0.75
+        assert config.offensive_threshold == 0.4
+
+    def test_thresholds_file_fusion_theta_sets_mute_threshold(self, tmp_path):
+        import json
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        path = tmp_path / "thresholds.json"
+        path.write_text(json.dumps({"fusion_theta": 0.62}))
+        config = build_pipeline_config(Settings(PIPELINE_THRESHOLDS_FILE=str(path)))
+        assert config.mute_fusion_threshold == pytest.approx(0.62)
+        assert config.mask_fusion_threshold <= config.mute_fusion_threshold
+
+    def test_missing_thresholds_file_keeps_setting(self, tmp_path):
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        cfg = Settings(
+            PIPELINE_THRESHOLDS_FILE=str(tmp_path / "absent.json"),
+            PIPELINE_FUSION_MUTE_THRESHOLD=0.72,
+        )
+        assert build_pipeline_config(cfg).mute_fusion_threshold == 0.72
+
+
+class TestDecideText:
+    """Text-only decisions (POST /sessions/{id}/analyze-text)."""
+
+    def _decide_text(self, label: str, confidence: float) -> ModerationDecision:
+        return DecisionEngine().decide_text(
+            session_id="text_session",
+            transcript="typed text",
+            toxicity_result=_make_tox(label=label, confidence=confidence),
+            config=PipelineConfig(),
+        )
+
+    def test_safe_text_is_allowed(self):
+        d = self._decide_text("safe", 0.95)
+        assert d.action == "allow"
+        assert d.fusion_score == pytest.approx(0.05, abs=1e-4)
+
+    def test_toxic_text_is_muted(self):
+        d = self._decide_text("toxic", 0.90)
+        assert d.action == "mute"
+        assert d.transcript == "typed text"
+        assert d.ser_triggered is False
+
+    def test_offensive_text_is_masked(self):
+        assert self._decide_text("offensive", 0.60).action == "mask"
+
+    def test_weak_toxic_text_is_warned(self):
+        assert self._decide_text("toxic", 0.50).action == "warn"
+
+
+class TestRealToxicityBands:
+    """RealToxicityInference maps P(toxic) with the configured thresholds."""
+
+    class _Engine:
+        model_path = type("P", (), {"name": "fake.onnx"})()
+
+        def __init__(self, score: float) -> None:
+            self.score = score
+
+        def predict(self, text: str) -> dict:
+            return {"toxicity_score": self.score, "latency_ms": 1.0}
+
+    @pytest.mark.parametrize(
+        "score,label",
+        [(0.80, "toxic"), (0.65, "offensive"), (0.45, "offensive"), (0.35, "safe")],
+    )
+    async def test_bands(self, score, label):
+        from pipeline.toxicity_service import RealToxicityInference
+
+        tox = RealToxicityInference(self._Engine(score), toxic_threshold=0.70, offensive_threshold=0.40)
+        result = await tox.classify("some text")
+        assert result.label == label

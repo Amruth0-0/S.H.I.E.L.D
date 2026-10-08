@@ -194,18 +194,23 @@ async def _persist_session_close(
         logger.error(f"[WS] Failed to persist session end stats for '{session_id}': {exc}")
 
 
-async def _persist_decision(session_id: str, decision: ModerationDecision) -> None:
-    """Persist a moderation decision + audit entry; failures are logged, not raised."""
+async def _persist_decision(session_id: str, decision: ModerationDecision) -> Optional[int]:
+    """Persist a moderation decision + audit entry and return the Decision row id.
+
+    Failures are logged, not raised (returns None).
+    """
     try:
         from db.session import AsyncSessionLocal
         from db import crud as db_crud
         async with AsyncSessionLocal() as db:
             if await db_crud.get_session_record(db, session_id) is None:
                 await db_crud.create_session_record(db, session_id=session_id)
-            await db_crud.persist_moderation_event(db, decision)
+            decision_row, _ = await db_crud.persist_moderation_event(db, decision)
             await db.commit()
+            return decision_row.id
     except Exception as exc:
         logger.error(f"[WS] Failed to persist decision for '{session_id}': {exc}")
+        return None
 
 
 @router.websocket("/ws/audio/{session_id}")
@@ -291,9 +296,9 @@ async def websocket_audio_endpoint(
         except Exception as exc:  # client gone mid-inference
             logger.debug(f"[WS] Could not deliver {message.get('type')} to '{session_id}': {exc}")
 
-    async def persist(decision: ModerationDecision) -> None:
+    async def persist(decision: ModerationDecision) -> Optional[int]:
         # The session row was claimed synchronously before accept().
-        await _persist_decision(session_id, decision)
+        return await _persist_decision(session_id, decision)
 
     asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
     worker = SessionInferenceWorker(

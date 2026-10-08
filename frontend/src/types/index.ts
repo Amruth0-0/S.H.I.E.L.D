@@ -59,6 +59,10 @@ export interface ModerationEvent {
   audioUrl?: string;
   startSec?: number;
   endSec?: number;
+  /** Decision engine explanation (backend `ModerationDecision.reason`). */
+  reason?: string;
+  fusionScore?: number;
+  chunkId?: string | null;
 }
 
 // ─── Session ─────────────────────────────────────────────────────────────────
@@ -203,6 +207,7 @@ export type ProcessingStage =
   | 'toxicity_analysis'
   | 'decision';
 
+/** Payload of `processing_status` messages, emitted by the backend inference worker on stage changes. */
 export interface ProcessingStatusEvent {
   stage: ProcessingStage;
   sessionId: string;
@@ -214,6 +219,11 @@ export interface ProcessingStatusEvent {
 
 export type AudioFileFormat = 'wav' | 'mp3' | 'flac';
 
+/**
+ * Response of POST /sessions/{id}/analyze and /analyze-text: the most severe
+ * decision as the summary, plus every persisted decision as an event.
+ * `eventId` is '' when nothing triggered moderation.
+ */
 export interface AudioUploadResult {
   sessionId: string;
   eventId: string;
@@ -222,6 +232,11 @@ export interface AudioUploadResult {
   toxicity: ToxicityPrediction;
   severity: Severity;
   action: ModerationAction;
+  reason?: string;
+  events?: ModerationEvent[];
+  chunksAnalyzed?: number;
+  speechChunks?: number;
+  durationSec?: number;
 }
 
 // ─── Dashboard — Issue #6 ─────────────────────────────────────────────────────

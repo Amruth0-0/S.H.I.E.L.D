@@ -10,6 +10,7 @@ from routes.moderation import router as moderation_router
 from auth.routes import router as auth_router
 from history.routes import router as history_router
 from analytics.routes import router as analytics_router
+from sessions.routes import router as sessions_router
 
 from contextlib import asynccontextmanager
 
@@ -73,11 +74,19 @@ app = FastAPI(
 
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
-    """Reject requests whose declared Content-Length exceeds MAX_REQUEST_BODY_BYTES."""
+    """Reject requests whose declared Content-Length exceeds the route's body cap.
+
+    Audio uploads (POST /sessions/{id}/analyze) use MAX_UPLOAD_BYTES; the route
+    also enforces it while streaming the body. Everything else uses
+    MAX_REQUEST_BODY_BYTES.
+    """
+    path = request.url.path
+    is_upload = path.startswith("/sessions/") and path.endswith("/analyze")
+    limit = settings.MAX_UPLOAD_BYTES if is_upload else settings.MAX_REQUEST_BODY_BYTES
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
-            too_large = int(content_length) > settings.MAX_REQUEST_BODY_BYTES
+            too_large = int(content_length) > limit
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
         if too_large:
@@ -102,3 +111,4 @@ app.include_router(moderation_router)
 app.include_router(auth_router)
 app.include_router(history_router)
 app.include_router(analytics_router)
+app.include_router(sessions_router)

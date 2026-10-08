@@ -7,15 +7,16 @@ interface ModerationContextValue {
   stats: ModerationStats;
   latestEvent: ModerationEvent | null;
   clearEvents: () => void;
+  addEvents: (events: ModerationEvent[]) => void;
 }
 
 const ModerationContext = createContext<ModerationContextValue | null>(null);
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
-  const { events, stats, latestEvent, clearEvents } = useModerationEvents();
+  const { events, stats, latestEvent, clearEvents, addEvents } = useModerationEvents();
 
   return (
-    <ModerationContext.Provider value={{ events, stats, latestEvent, clearEvents }}>
+    <ModerationContext.Provider value={{ events, stats, latestEvent, clearEvents, addEvents }}>
       {children}
     </ModerationContext.Provider>
   );

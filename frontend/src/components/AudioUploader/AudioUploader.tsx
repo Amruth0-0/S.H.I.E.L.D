@@ -14,7 +14,7 @@ interface AudioUploaderProps {
  * AudioUploader
  *
  * Drag-and-drop + click-to-browse audio file uploader.
- * Accepted formats: WAV, MP3, FLAC (up to 100 MB).
+ * Accepted formats: WAV, MP3, FLAC (up to 25 MB / 2 min of audio).
  *
  * Emits onUploadComplete with the moderation result on success.
  */
@@ -156,7 +156,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
           <p className="text-sm font-medium text-white/70">
             {isDragOver ? 'Drop to analyze' : 'Drag & drop an audio file'}
           </p>
-          <p className="mt-0.5 text-xs text-white/30">WAV, MP3, FLAC — up to 100 MB</p>
+          <p className="mt-0.5 text-xs text-white/30">WAV, MP3, FLAC — up to 25 MB, 2 min</p>
         </div>
         <button
           id="browse-file-button"

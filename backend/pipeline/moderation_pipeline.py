@@ -73,7 +73,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from app.logger import logger
 from app.config import settings
@@ -82,6 +82,10 @@ from pipeline.ser_service import SERInference, SERResult
 from pipeline.asr_service import ASRService, ASRResult
 from pipeline.toxicity_service import ToxicityInference, ToxicityResult
 from pipeline.decision_engine import DecisionEngine, ModerationDecision, decision_engine
+
+# Awaited with a stage name ("transcription", "toxicity_analysis") as the
+# pipeline enters it; drives the frontend's processing_status indicator.
+StageCallback = Callable[[str], Awaitable[None]]
 
 
 class ModerationPipeline:
@@ -138,6 +142,7 @@ class ModerationPipeline:
         start_chunk_idx: int = 0,
         end_chunk_idx: int = 0,
         ser_result: Optional[SERResult] = None,
+        on_stage: Optional[StageCallback] = None,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -152,6 +157,8 @@ class ModerationPipeline:
             end_chunk_idx:     Last shell seq of ``pcm_bytes`` (inclusive).
             ser_result:        SER output already computed for ``pcm_bytes``
                                via :meth:`analyze_emotion`; skips stage 1.
+            on_stage:          Optional callback awaited before ASR and
+                               toxicity (see :data:`StageCallback`).
 
         Returns:
             ModerationDecision with action, reason, and full audit trail.
@@ -201,6 +208,8 @@ class ModerationPipeline:
         # ── Stage 2: ASR ───────────────────────────────────────────────────────
         # Use the rolling window for richer transcript context when available.
         asr_audio = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        if on_stage is not None:
+            await on_stage("transcription")
         asr_result = await self._run_asr(asr_audio, sample_rate)
         start_chunk_idx, end_chunk_idx = asr_window_range(
             start_chunk_idx, end_chunk_idx, window_bytes=len(asr_audio)
@@ -225,6 +234,8 @@ class ModerationPipeline:
             )
 
         # ── Stage 3: Toxicity ──────────────────────────────────────────────────
+        if on_stage is not None:
+            await on_stage("toxicity_analysis")
         toxicity_result = await self._run_toxicity(asr_result.transcript)
 
         # ── Stage 4: Decision engine ───────────────────────────────────────────
@@ -246,6 +257,18 @@ class ModerationPipeline:
             total_latency_ms=total_ms,
             start_chunk_idx=start_chunk_idx,
             end_chunk_idx=end_chunk_idx,
+        )
+
+    async def process_text(self, text: str, session_id: str) -> ModerationDecision:
+        """Moderate typed text: toxicity classification + text-only decision rules."""
+        start = time.perf_counter()
+        toxicity_result = await self._run_toxicity(text)
+        return self._engine.decide_text(
+            session_id=session_id,
+            transcript=text,
+            toxicity_result=toxicity_result,
+            config=self._config,
+            total_latency_ms=(time.perf_counter() - start) * 1000.0,
         )
 
     # ── Private stage runners with timeout handling ────────────────────────────

@@ -32,13 +32,43 @@ PORT=8000
 |---|---|---|---|---|
 | `frontend/src/services/api.service.ts` | `healthApi.check()` | `GET` | `/health` | `backend/routes/health.py` |
 | `frontend/src/services/api.service.ts` | `sessionApi.list()` | `GET` | `/sessions` | `backend/routes/status.py` |
-| `frontend/src/services/api.service.ts` | `sessionApi.create()` | `POST` | `/sessions` | `backend/routes/status.py` *(stub — needs implementation)* |
-| `frontend/src/services/api.service.ts` | `sessionApi.get(id)` | `GET` | `/sessions/:id` | `backend/routes/status.py` *(stub)* |
-| `frontend/src/services/api.service.ts` | `sessionApi.end(id)` | `DELETE` | `/sessions/:id` | `backend/routes/status.py` *(stub)* |
-| `frontend/src/services/api.service.ts` | `eventsApi.list(sessionId)` | `GET` | `/sessions/:id/events` | *(not yet implemented)* |
-| `frontend/src/services/api.service.ts` | `moderationApi.uploadFile()` | `POST` multipart | `/sessions/:id/analyze` | *(not yet implemented)* |
+| `frontend/src/services/api.service.ts` | `sessionApi.create()` | `POST` | `/sessions` | `backend/routes/status.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.get(id)` | `GET` | `/sessions/:id` | `backend/routes/status.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.end(id)` | `DELETE` | `/sessions/:id` | `backend/routes/status.py` |
+| `frontend/src/services/api.service.ts` | `eventsApi.list(sessionId)` | `GET` | `/sessions/:id/events` | `backend/sessions/routes.py` |
+| `frontend/src/services/api.service.ts` | `moderationApi.uploadFile()` | `POST` raw body (`Content-Type` = file type) | `/sessions/:id/analyze` | `backend/sessions/routes.py` |
+| `frontend/src/services/api.service.ts` | `moderationApi.analyzeText()` | `POST` JSON | `/sessions/:id/analyze-text` | `backend/sessions/routes.py` |
+| `frontend/src/services/analytics.service.ts` | `getActionTotals()` / `getDailyTrends()` / `getSessionSummary()` (via `useAnalytics`) | `GET` | `/analytics/trends/totals`, `/analytics/trends/daily`, `/analytics/sessions/summary` | `backend/analytics/routes.py` |
+| `frontend/src/services/history.service.ts` | `listHistorySessions()` … | `GET` / `DELETE` | `/history/sessions[/:id[/decisions]]` | `backend/history/routes.py` |
+
+All of these except `/health` require `Authorization: Bearer <access token>`.
 
 ### Backend REST Response Shapes
+
+**`GET /sessions/:id/events`** → `backend/sessions/routes.py` — `ModerationEvent[]` (same shape as the
+`moderation_event` payload in §4), oldest first; `?limit=` (default 500, max 2000). Owner or admin, else 404.
+
+**`POST /sessions/:id/analyze`** → `backend/sessions/routes.py` — body is the file itself
+(`audio/wav`, `audio/flac`, `audio/mpeg`, … any rate/channels; or raw 16 kHz mono s16le as
+`application/octet-stream`), ≤ 25 MB and ≤ 120 s. Runs the live chunk path (500 ms / 250 ms → VAD →
+SER → ASR debounce → ASR → toxicity → decision engine) and persists triggered decisions. The session
+is created (owned by the caller) if missing; another user's session → 404; undecodable → 415;
+too large → 413; models not loaded → 503.
+```json
+{
+  "sessionId": "upload-…", "eventId": "42", "transcript": "…",
+  "emotion": {"emotion": "angry", "confidence": 0.9, "timestamp": "…"},
+  "toxicity": {"label": "toxic", "confidence": 0.9, "timestamp": "…", "isToxic": true},
+  "severity": "mute", "action": "mute", "reason": "Toxic language detected: …",
+  "events": [ /* ModerationEvent[] */ ],
+  "chunksAnalyzed": 11, "speechChunks": 11, "durationSec": 3.0
+}
+```
+Summary fields describe the most severe decision; with no decision, `eventId` is `""`, action
+`allow`, and `emotion` is the peak SER result.
+
+**`POST /sessions/:id/analyze-text`** → `{"text": "..."}` (1–5000 chars); same response shape with one
+event. Fusion is P(toxic) (no audio); safe text → `allow`, otherwise the decision-engine tiers.
 
 **`GET /health`** → `backend/routes/health.py`
 ```json
@@ -180,7 +210,8 @@ Frontend                                         Backend
 ## 4. Inference Pipeline WebSocket Messages
 
 `moderation_event` is emitted by `backend/app/inference_worker.py` for every decision on the
-ASR path (SER triggered). `processing_status` is not emitted yet. If the moderation models are
+ASR path (SER triggered); its `id` is the persisted Decision row id. `processing_status` is emitted
+by the same worker whenever its stage changes. If the moderation models are
 not loaded, `/ws/audio/{id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
 and closes with code 1011.
 
@@ -189,26 +220,28 @@ and closes with code 1011.
 {
   "type": "moderation_event",
   "payload": {
-    "id": "uuid-v4",
+    "id": "42",
     "sessionId": "session-abc",
-    "timestamp": "2025-01-01T12:00:00.000Z",
-    "emotion": {
-      "emotion": "angry",
-      "confidence": 0.91,
-      "timestamp": "..."
-    },
-    "toxicity": {
-      "label": "harassment",
-      "confidence": 0.78,
-      "timestamp": "..."
-    },
+    "timestamp": "2026-10-08T12:00:00+00:00",
+    "emotion": { "emotion": "angry", "confidence": 0.91, "timestamp": "..." },
+    "toxicity": { "label": "toxic", "confidence": 0.78, "timestamp": "...", "isToxic": true },
     "transcript": "You're the worst player I've ever seen.",
-    "severity": "flag",
-    "action": "flag",
-    "latencyMs": 145
+    "severity": "mute",
+    "action": "mute",
+    "reason": "Toxic language detected: emotion='angry' (0.91), toxicity='toxic' (0.78), fusion=0.83. Muting.",
+    "fusionScore": 0.832,
+    "latencyMs": 145,
+    "chunkId": "session-abc_000012",
+    "startSec": 2.75,
+    "endSec": 3.25
   }
 }
 ```
+
+Decision engine actions (`backend/pipeline/decision_engine.py`): a toxic or offensive label never
+yields `allow`. Toxic-tier labels mute at fusion ≥ `PIPELINE_FUSION_MUTE_THRESHOLD` (0.70), mask at
+≥ `PIPELINE_FUSION_MASK_THRESHOLD` (0.55), else warn; `offensive` masks or warns; a safe transcript
+with triggered emotion warns. See `.superpowers/context/inference-pipeline.md` Step 8.
 
 ### `processing_status` (Backend -> Frontend)
 ```json
@@ -223,8 +256,10 @@ and closes with code 1011.
 }
 ```
 
-**Valid stages:** `idle` | `capturing` | `emotion_detection` | `transcription` | `toxicity_analysis` | `decision`
-**Defined in:** `frontend/src/types/index.ts -> ProcessingStage`
+**Emitted stages:** `emotion_detection` → `transcription` → `toxicity_analysis` → `decision` → `idle`
+(only on change; `transcription`…`decision` only for SER-triggered chunks that pass the ASR debounce;
+`idle` once the worker queue is empty). `capturing` is used by the frontend demo mode only.
+**Defined in:** `frontend/src/types/index.ts -> ProcessingStage`, consumed by `useProcessingStatus`
 
 ---
 
@@ -242,10 +277,19 @@ backend/
 │   ├── audio_buffer.py         <- RollingAudioBuffer (PCM accumulation)
 │   ├── chunk_processor.py      <- AudioChunker (500ms/250ms extractor)
 │   ├── vad.py                  <- VoiceActivityDetector (WebRTC + RMS fallback)
+│   ├── inference_worker.py     <- Per-session queue + run_inference_job (SER → ASR debounce → pipeline)
+│   ├── moderation_events.py    <- ModerationEvent / processing_status serialisation
 │   └── session_manager.py      <- SessionManager (auth, lifecycle, metrics)
+├── pipeline/                   <- SER / ASR / toxicity services, decision engine, factory
+├── sessions/
+│   ├── routes.py               <- /sessions/{id}/events, /analyze, /analyze-text
+│   └── audio_file.py           <- Upload decoding to 16 kHz mono PCM
+├── history/routes.py           <- /history/sessions…
+├── analytics/routes.py         <- /analytics/…
 ├── routes/
 │   ├── health.py               <- GET /health
-│   └── status.py               <- GET /status, GET /sessions
+│   ├── moderation.py           <- POST /moderation/audio, GET /moderation/{id}
+│   └── status.py               <- GET /status, GET/POST /sessions, GET/DELETE /sessions/{id}
 ├── tests/
 │   └── test_streaming.py       <- Pytest: health, chunker, VAD, WS streaming
 ├── requirements.txt            <- Python dependencies
@@ -260,6 +304,7 @@ frontend/src/
 │
 ├── services/
 │   ├── api.service.ts          <- REST API calls (healthApi, sessionApi, eventsApi, moderationApi)
+│   ├── analytics.service.ts    <- /analytics/* wrappers (totals, daily trend, session summary)
 │   ├── websocket.service.ts    <- Singleton WS client with reconnect
 │   ├── nativeAudioBridge.ts    <- Tauri IPC bridge for mic/system audio
 │   ├── demo.service.ts         <- In-browser pipeline simulation (no backend needed)
@@ -270,10 +315,11 @@ frontend/src/
 │   ├── useWebSocket.ts         <- Subscribes to wsService events
 │   ├── useAudioStream.ts       <- Mic capture + PCM streaming to backend WS
 │   ├── useNativeAudio.ts       <- Tauri audio capture lifecycle
-│   ├── useModerationEvents.ts  <- Accumulates moderation_event messages
+│   ├── useModerationEvents.ts  <- Accumulates moderation_event messages (+ addEvents for REST results)
+│   ├── useAnalytics.ts         <- Loads /analytics/* for AnalyticsPage, 30 s refresh
 │   ├── useProcessingStatus.ts  <- Listens to processing_status messages
 │   ├── useSessions.ts          <- REST session CRUD
-│   ├── useFileUpload.ts        <- Audio file upload with progress
+│   ├── useFileUpload.ts        <- Audio file upload with progress (POST /sessions/:id/analyze)
 │   ├── useHealthCheck.ts       <- Polls /health endpoint
 │   └── useSystemStatus.ts      <- Aggregates service health states
 │
@@ -288,7 +334,7 @@ frontend/src/
 │   ├── UploadPage.tsx          <- Route: /upload    (File analysis)
 │   ├── SessionsPage.tsx        <- Route: /sessions  (Session list)
 │   ├── SessionDetailPage.tsx   <- Route: /sessions/:id
-│   ├── AnalyticsPage.tsx       <- Route: /analytics
+│   ├── AnalyticsPage.tsx       <- Route: /analytics (persisted /analytics/* + live feed charts)
 │   ├── SettingsPage.tsx        <- Route: /settings
 │   └── NotFoundPage.tsx        <- Route: *
 │
