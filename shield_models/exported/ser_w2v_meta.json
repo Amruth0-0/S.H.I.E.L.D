@@ -17,5 +17,24 @@
   "layer": 3,
   "pooling": "mean+std",
   "embedding_dim": 1536,
-  "final_model": "aug"
+  "final_model": "aug",
+  "onnx_file": "ser_w2v_full.onnx",
+  "onnx_int8": "ser_w2v_full_int8.onnx",
+  "normalisation_inside_onnx": true,
+  "input": {
+    "name": "audio",
+    "shape": [
+      1,
+      "samples"
+    ],
+    "sample_rate": 16000,
+    "dtype": "float32"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [
+      1,
+      7
+    ]
+  }
 }
