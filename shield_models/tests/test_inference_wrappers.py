@@ -5,53 +5,60 @@ Contract tests for the production inference wrappers:
 
 - artifact paths resolve relative to the package, not the CWD;
 - missing weights / Git LFS pointers raise ModelUnavailableError (no mock mode);
+- SER loads the single-file ONNX (int8, fp32 fallback) and runs at the
+  temperature its anger_threshold was calibrated at;
 - the SER trigger is emotion-aware (angry/disgust/fearful), not "any emotion".
 """
+
+import json
 
 import numpy as np
 import pytest
 
 from shield_models.inference import EXPORTED_DIR, ModelUnavailableError, SERInference, ToxicityInference
 from shield_models.inference.artifacts import PACKAGE_ROOT, require_weights
-from shield_models.inference.ser_inference import DEFAULT_MODEL_PATH, TRIGGER_EMOTIONS
+from shield_models.inference.ser_inference import (
+    DEFAULT_META_PATH,
+    DEFAULT_MODEL_PATH,
+    FALLBACK_MODEL_PATH,
+    MIN_SAMPLES,
+    TRIGGER_EMOTIONS,
+)
 
 
-class FixedExtractor:
-    """Feature-extractor stand-in returning a preset embedding."""
-
-    def __init__(self, embedding=None):
-        self.embedding = embedding
-
-    def __call__(self, waveform, sample_rate):
-        return self.embedding
-
-
-@pytest.fixture
+@pytest.fixture(scope="module")
 def ser_engine():
     try:
-        return SERInference(feature_extractor=FixedExtractor())
+        return SERInference()
     except ModelUnavailableError as exc:
-        pytest.skip(f"SER head unavailable: {exc}")
+        pytest.skip(f"SER model unavailable: {exc}")
 
 
-def _random_embeddings(n, seed=0):
-    mean = np.load(EXPORTED_DIR / "ser_w2v_norm_mean.npy").reshape(-1)
-    std = np.load(EXPORTED_DIR / "ser_w2v_norm_std.npy").reshape(-1)
-    rng = np.random.default_rng(seed)
-    for _ in range(n):
-        yield (mean + std * rng.standard_normal(mean.shape[0])).astype(np.float32)
+def _logits(engine, **values):
+    logits = np.zeros(len(engine.emotions))
+    for label, value in values.items():
+        logits[engine.emotions.index(label)] = value
+    return logits
 
 
 def test_artifact_paths_are_package_relative():
     assert EXPORTED_DIR.is_absolute()
     assert EXPORTED_DIR == PACKAGE_ROOT / "exported"
-    assert DEFAULT_MODEL_PATH.parent == EXPORTED_DIR
+    assert DEFAULT_MODEL_PATH.parent == FALLBACK_MODEL_PATH.parent == EXPORTED_DIR
+    assert DEFAULT_MODEL_PATH.name == "ser_w2v_full_int8.onnx"
 
 
 def test_engine_loads_from_any_working_directory(tmp_path, monkeypatch, ser_engine):
     monkeypatch.chdir(tmp_path)
-    engine = SERInference(feature_extractor=FixedExtractor())
+    engine = SERInference()
     assert engine.model_path == DEFAULT_MODEL_PATH
+
+
+def test_fp32_fallback_when_int8_is_an_lfs_pointer(tmp_path, monkeypatch, ser_engine):
+    pointer = tmp_path / "ser_w2v_full_int8.onnx"
+    pointer.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n")
+    monkeypatch.setattr("shield_models.inference.ser_inference.DEFAULT_MODEL_PATH", pointer)
+    assert SERInference().model_path == FALLBACK_MODEL_PATH
 
 
 def test_lfs_pointer_is_rejected(tmp_path):
@@ -60,51 +67,63 @@ def test_lfs_pointer_is_rejected(tmp_path):
     with pytest.raises(ModelUnavailableError, match="git lfs pull"):
         require_weights(pointer)
     with pytest.raises(ModelUnavailableError):
-        SERInference(model_path=pointer, feature_extractor=FixedExtractor())
+        SERInference(model_path=pointer)
     with pytest.raises(ModelUnavailableError):
         ToxicityInference(model_path=pointer)
 
 
-def test_missing_weights_raise_instead_of_mocking(tmp_path):
+def test_missing_weights_raise_instead_of_mocking(tmp_path, monkeypatch):
     with pytest.raises(ModelUnavailableError, match="not found"):
-        SERInference(model_path=tmp_path / "absent.onnx", feature_extractor=FixedExtractor())
+        SERInference(model_path=tmp_path / "absent.onnx")
+    monkeypatch.setattr("shield_models.inference.ser_inference.DEFAULT_MODEL_PATH", tmp_path / "a.onnx")
+    monkeypatch.setattr("shield_models.inference.ser_inference.FALLBACK_MODEL_PATH", tmp_path / "b.onnx")
+    with pytest.raises(ModelUnavailableError, match="git lfs pull"):
+        SERInference()
 
 
 def test_ser_uses_calibrated_metadata(ser_engine):
-    assert ser_engine.trigger_threshold == pytest.approx(ser_engine.meta["anger_threshold"])
-    assert ser_engine.temperature == pytest.approx(ser_engine.meta["temperature"]["clean"])
-    assert ser_engine.embedding_dim == 1536
+    meta = json.loads(DEFAULT_META_PATH.read_text())
+    assert ser_engine.trigger_threshold == pytest.approx(meta["anger_threshold"])
+    # Default temperature is the condition the threshold was tuned at (T = 1.0).
+    assert ser_engine.temperature_condition == meta["anger_threshold_condition"] == "degraded"
+    assert ser_engine.temperature == pytest.approx(meta["temperature"]["degraded"]) == 1.0
 
 
 def test_trigger_is_emotion_aware(ser_engine):
     """A confident non-aggressive emotion must not trigger; aggression must."""
-    confident_calm = aggressive = None
-    for emb in _random_embeddings(5000):
-        r = ser_engine.predict_embedding(emb)
-        if (confident_calm is None and r["emotion"] not in TRIGGER_EMOTIONS
-                and r["confidence"] >= 0.6 and r["trigger_score"] < ser_engine.trigger_threshold):
-            confident_calm = r
-        if aggressive is None and r["trigger_score"] >= ser_engine.trigger_threshold:
-            aggressive = r
-        if confident_calm and aggressive:
-            break
-    assert confident_calm is not None and aggressive is not None
+    calm = ser_engine.predict_logits(_logits(ser_engine, happy=5.0))
+    assert calm["emotion"] == "happy" and calm["confidence"] >= 0.9
+    assert calm["trigger_flag"] is False
 
-    assert confident_calm["trigger_flag"] is False
-    assert aggressive["trigger_flag"] is True
-    assert aggressive["trigger_emotion"] in TRIGGER_EMOTIONS
+    aggressive = ser_engine.predict_logits(_logits(ser_engine, neutral=2.0, disgust=1.8, angry=1.0))
+    assert aggressive["emotion"] == "neutral"  # top-1 is not aggressive …
+    assert aggressive["trigger_emotion"] == "disgust"  # … but the aggression mass is
+    assert aggressive["trigger_flag"] is (aggressive["trigger_score"] >= ser_engine.trigger_threshold)
     assert aggressive["trigger_score"] == pytest.approx(
         max(aggressive["scores"][e] for e in TRIGGER_EMOTIONS), abs=1e-4
     )
+    assert ser_engine.predict_logits(_logits(ser_engine, angry=3.0))["trigger_flag"] is True
 
 
-def test_predict_runs_extractor_and_accepts_int16(ser_engine):
-    ser_engine._feature_extractor = FixedExtractor(next(_random_embeddings(1)))
-    result = ser_engine.predict(np.zeros(8000, dtype=np.int16))
+def test_predict_runs_onnx_on_raw_audio_and_accepts_int16(ser_engine):
+    rng = np.random.default_rng(0)
+    pcm = (rng.standard_normal(8000) * 3000).astype(np.int16)
+    result = ser_engine.predict(pcm)
     assert set(result["scores"]) == set(ser_engine.emotions)
     assert sum(result["scores"].values()) == pytest.approx(1.0, abs=1e-3)
+    assert result["latency_ms"] > 0
+    assert ser_engine.predict(pcm.astype(np.float32) / 32768.0)["scores"] == result["scores"]
+
+
+def test_predict_rejects_bad_input(ser_engine):
     with pytest.raises(ValueError):
         ser_engine.predict(np.zeros((2, 8000), dtype=np.float32))
+    with pytest.raises(ValueError, match="needs >="):
+        ser_engine.predict(np.zeros(MIN_SAMPLES - 1, dtype=np.float32))
+    with pytest.raises(ValueError, match="16000 Hz"):
+        ser_engine.predict(np.zeros(8000, dtype=np.float32), sample_rate=8000)
+    with pytest.raises(RuntimeError, match="non-finite"):
+        ser_engine.predict_logits(_logits(ser_engine, angry=np.nan))
 
 
 def test_toxicity_has_no_substring_keyword_matching():

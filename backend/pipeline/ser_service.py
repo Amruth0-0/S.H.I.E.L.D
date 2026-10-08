@@ -13,7 +13,7 @@ Implementations
 - MockSERInference   : Deterministic mock for testing and parallel development.
                        No ML libraries needed.
 - RealSERInference   : Async adapter around shield_models SER v2
-                       (wav2vec2 layer-3 embedding + ONNX MLP head).
+                       (single-file ONNX: raw audio → wav2vec2 layer 3 → MLP).
 """
 
 from __future__ import annotations
@@ -159,7 +159,7 @@ class MockSERInference(SERInference):
 class RealSERInference(SERInference):
     """Async adapter around ``shield_models.inference.SERInference`` (SER v2).
 
-    The wrapped engine is synchronous (wav2vec2 + ONNX head), so every call is
+    The wrapped engine is synchronous (single-file ONNX), so every call is
     dispatched to ``executor`` to keep the event loop free.
 
     Triggering is emotion-aware and decided by the engine: it fires when

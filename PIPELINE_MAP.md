@@ -50,7 +50,7 @@ PORT=8000
     "mode": "real",
     "ready": true,
     "models": {
-      "ser":      { "loaded": true, "implementation": "RealSERInference", "mock": false, "detail": "ser_w2v_mlp_int8.onnx + facebook/wav2vec2-base layer 3, …", "error": null },
+      "ser":      { "loaded": true, "implementation": "RealSERInference", "mock": false, "detail": "ser_w2v_full_int8.onnx, T(degraded)=1.000, trigger P(angry|disgust|fearful)>=0.40", "error": null },
       "asr":      { "loaded": true, "implementation": "WhisperASRService", "mock": false, "detail": "whisper-tiny", "error": null },
       "toxicity": { "loaded": true, "implementation": "RealToxicityInference", "mock": false, "detail": "toxicity_model_int8.onnx", "error": null }
     }

@@ -7,17 +7,26 @@ Follows S.H.I.E.L.D. ML Inference Template (.superpowers/templates/ml-inference-
 
 Model (SER v2, see ``exported/ser_w2v_meta.json``)
 ──────────────────────────────────────────────────
-    waveform (16 kHz) ──► wav2vec2-base layer 3 ──► mean+std pool (1536-d)
-                      ──► z-normalise (ser_w2v_norm_mean/std.npy)
-                      ──► ser_w2v_mlp_int8.onnx ──► logits / T ──► softmax
+One self-contained ONNX graph per precision:
 
-``T`` is the calibrated temperature for the chosen condition ("clean" by
-default). The trigger is emotion-aware: it fires when the probability of any
+    raw 16 kHz float32 audio ──► ser_w2v_full_int8.onnx (fp32: ser_w2v_full.onnx)
+        [wav2vec2-base layer 3 ─► mean+std pool ─► z-normalise ─► MLP head]
+    ──► 7 logits ──► logits / T ──► softmax
+
+No Hugging Face download is needed; the backbone is inside the ONNX file.
+
+``T`` is the temperature of a calibration condition in the metadata. The
+default is the condition ``anger_threshold`` was tuned at
+(``meta["anger_threshold_condition"]`` = "degraded", T = 1.0): the live
+module cannot tell clean from degraded audio, and the threshold is only
+valid at the temperature it was chosen with.
+
+The trigger is emotion-aware: it fires when the probability of any
 aggression-related emotion (angry, disgust, fearful) reaches
 ``anger_threshold``, not when *any* emotion is confident.
 
-There is no mock fallback: missing weights or dependencies raise
-:class:`ModelUnavailableError` at construction time.
+There is no mock fallback: missing weights, Git LFS pointers or a missing
+onnxruntime raise :class:`ModelUnavailableError` at construction time.
 """
 
 from __future__ import annotations
@@ -26,11 +35,16 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as np
 
-from shield_models.inference.artifacts import EXPORTED_DIR, ModelUnavailableError, require_weights
+from shield_models.inference.artifacts import (
+    EXPORTED_DIR,
+    ModelUnavailableError,
+    first_real_weights,
+    require_weights,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,15 +55,18 @@ except ImportError:  # pragma: no cover
     _ORT_AVAILABLE = False
 
 
-DEFAULT_MODEL_PATH = EXPORTED_DIR / "ser_w2v_mlp_int8.onnx"
+DEFAULT_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full_int8.onnx"
+FALLBACK_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full.onnx"
 DEFAULT_META_PATH = EXPORTED_DIR / "ser_w2v_meta.json"
-DEFAULT_NORM_MEAN_PATH = EXPORTED_DIR / "ser_w2v_norm_mean.npy"
-DEFAULT_NORM_STD_PATH = EXPORTED_DIR / "ser_w2v_norm_std.npy"
+
+SAMPLE_RATE = 16_000
+# 0.1 s. Shorter input yields too few wav2vec2 frames for mean+std pooling
+# (a single frame gives a NaN std; < 400 samples fails in the conv front-end).
+MIN_SAMPLES = 1_600
 
 # Emotions whose probability drives the moderation trigger.
 TRIGGER_EMOTIONS = ("angry", "disgust", "fearful")
 
-FeatureExtractor = Callable[[np.ndarray, int], np.ndarray]
 PathLike = Union[str, Path]
 
 
@@ -57,89 +74,85 @@ class SERInference:
     """Production runtime wrapper for Speech Emotion Recognition (SER v2).
 
     Args:
-        model_path: ONNX classifier head. Defaults to ``ser_w2v_mlp_int8.onnx``.
-        meta_path: JSON metadata (labels, temperature, anger_threshold, backbone).
-        norm_mean_path / norm_std_path: Embedding normalisation statistics.
-        feature_extractor: Callable ``(waveform, sample_rate) -> embedding``.
-            Defaults to the wav2vec2 layer extractor described in the metadata.
+        model_path: Single-file SER ONNX (raw audio → logits). Defaults to
+            ``ser_w2v_full_int8.onnx``, falling back to ``ser_w2v_full.onnx``.
+        meta_path: JSON metadata (labels, temperatures, anger_threshold).
         trigger_threshold: Aggression probability needed to trigger. Defaults
             to the calibrated ``anger_threshold`` from the metadata.
-        temperature_condition: Key into ``meta["temperature"]``.
+        temperature_condition: Key into ``meta["temperature"]``. Defaults to
+            ``meta["anger_threshold_condition"]``, the condition the threshold
+            was tuned at.
 
     Raises:
-        ModelUnavailableError: weights, metadata or dependencies are missing.
+        ModelUnavailableError: weights, metadata or onnxruntime are missing.
+        ValueError: unknown temperature condition.
     """
 
     def __init__(
         self,
         model_path: Optional[PathLike] = None,
         meta_path: Optional[PathLike] = None,
-        norm_mean_path: Optional[PathLike] = None,
-        norm_std_path: Optional[PathLike] = None,
-        feature_extractor: Optional[FeatureExtractor] = None,
         trigger_threshold: Optional[float] = None,
-        temperature_condition: str = "clean",
+        temperature_condition: Optional[str] = None,
     ) -> None:
         if not _ORT_AVAILABLE:
             raise ModelUnavailableError("onnxruntime is not installed; SER cannot run.")
 
-        self.model_path = require_weights(Path(model_path or DEFAULT_MODEL_PATH))
+        if model_path is None:
+            self.model_path = first_real_weights([DEFAULT_MODEL_PATH, FALLBACK_MODEL_PATH])
+        else:
+            self.model_path = require_weights(Path(model_path))
+
         meta_file = Path(meta_path or DEFAULT_META_PATH)
         if not meta_file.is_file():
             raise ModelUnavailableError(f"SER metadata not found: {meta_file}")
         self.meta: Dict[str, Any] = json.loads(meta_file.read_text())
 
         self.emotions = list(self.meta["labels"])
+        threshold_condition = self.meta.get("anger_threshold_condition")
+        condition = temperature_condition or threshold_condition
         temperatures = self.meta.get("temperature", {})
-        if temperature_condition not in temperatures:
+        if condition not in temperatures:
             raise ValueError(
-                f"Unknown temperature condition '{temperature_condition}'; "
-                f"expected one of {sorted(temperatures)}."
+                f"Unknown temperature condition '{condition}'; expected one of {sorted(temperatures)}."
             )
-        self.temperature = float(temperatures[temperature_condition])
+        self.temperature_condition = condition
+        self.temperature = float(temperatures[condition])
         self.trigger_threshold = float(
             trigger_threshold if trigger_threshold is not None else self.meta["anger_threshold"]
         )
+        if trigger_threshold is None and condition != threshold_condition:
+            logger.warning(
+                "SER runs at T(%s)=%.3f but anger_threshold=%.2f was tuned at T(%s); "
+                "the trigger rate will differ from the calibrated one.",
+                condition, self.temperature, self.trigger_threshold, threshold_condition,
+            )
         self._trigger_indices = [self.emotions.index(e) for e in TRIGGER_EMOTIONS if e in self.emotions]
 
-        self._norm_mean = self._load_stats(norm_mean_path or DEFAULT_NORM_MEAN_PATH)
-        self._norm_std = self._load_stats(norm_std_path or DEFAULT_NORM_STD_PATH)
-
         self._session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-        head_input = self._session.get_inputs()[0]
-        self._input_name = head_input.name
-        self.embedding_dim = int(head_input.shape[-1])
-        if self._norm_mean.shape[0] != self.embedding_dim or self._norm_std.shape[0] != self.embedding_dim:
+        self._input_name = self._session.get_inputs()[0].name
+        num_logits = self._session.get_outputs()[0].shape[-1]
+        if num_logits != len(self.emotions):
             raise ModelUnavailableError(
-                f"Normalisation stats do not match the {self.embedding_dim}-d SER head input."
+                f"{self.model_path.name} outputs {num_logits} logits but the metadata lists "
+                f"{len(self.emotions)} labels."
             )
 
-        if feature_extractor is None:
-            from shield_models.inference.wav2vec2_features import Wav2Vec2LayerFeatureExtractor
-
-            feature_extractor = Wav2Vec2LayerFeatureExtractor(
-                backbone=self.meta["backbone"], layer=int(self.meta["layer"])
-            )
-        self._feature_extractor = feature_extractor
+        # The first ORT run allocates buffers; keep that cost off the first live chunk.
+        self._logits(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))
 
         logger.info(
-            "SERInference ready: head=%s T=%.3f trigger=%.2f on %s",
-            self.model_path.name, self.temperature, self.trigger_threshold, TRIGGER_EMOTIONS,
+            "SERInference ready: %s T(%s)=%.3f trigger=%.2f on %s",
+            self.model_path.name, condition, self.temperature, self.trigger_threshold, TRIGGER_EMOTIONS,
         )
 
-    @staticmethod
-    def _load_stats(path: PathLike) -> np.ndarray:
-        path = Path(path)
-        if not path.is_file():
-            raise ModelUnavailableError(f"SER normalisation stats not found: {path}")
-        return np.load(path).astype(np.float32).reshape(-1)
-
-    def predict(self, waveform: np.ndarray, sample_rate: int = 16_000) -> Dict[str, Any]:
+    def predict(self, waveform: np.ndarray, sample_rate: int = SAMPLE_RATE) -> Dict[str, Any]:
         """Classify the emotion of a mono waveform.
 
         Args:
-            waveform: 1-D float waveform in [-1, 1] (int16 PCM is rescaled).
-            sample_rate: Sampling rate in Hz (the backbone requires 16 000).
+            waveform: 1-D float waveform in [-1, 1] (int16 PCM is rescaled),
+                at least ``MIN_SAMPLES`` long.
+            sample_rate: Sampling rate in Hz (the model requires 16 000).
 
         Returns:
             Dict containing:
@@ -148,30 +161,36 @@ class SERInference:
                 aggression-related emotion and its probability.
               - ``'trigger_flag'``: ``trigger_score >= trigger_threshold``.
               - ``'scores'``: Probability per label.
-              - ``'latency_ms'``: Feature extraction + classification time.
+              - ``'latency_ms'``: Model + post-processing time.
+
+        Raises:
+            ValueError: wrong shape, sample rate, or fewer than ``MIN_SAMPLES``.
+            RuntimeError: the model produced non-finite logits.
         """
         waveform = np.asarray(waveform)
-        if waveform.ndim != 1 or waveform.size == 0:
-            raise ValueError("waveform must be a non-empty 1-D array.")
-        if waveform.dtype == np.int16:
+        if waveform.ndim != 1:
+            raise ValueError("waveform must be a 1-D array.")
+        if sample_rate != SAMPLE_RATE:
+            raise ValueError(f"Expected {SAMPLE_RATE} Hz audio, got {sample_rate} Hz.")
+        if waveform.shape[0] < MIN_SAMPLES:
+            raise ValueError(f"waveform has {waveform.shape[0]} samples; SER needs >= {MIN_SAMPLES}.")
+        if np.issubdtype(waveform.dtype, np.integer):
             waveform = waveform.astype(np.float32) / 32768.0
 
         start = time.perf_counter()
-        embedding = self._feature_extractor(waveform.astype(np.float32), sample_rate)
-        result = self.predict_embedding(embedding)
+        result = self.predict_logits(self._logits(waveform.astype(np.float32)))
         result["latency_ms"] = round((time.perf_counter() - start) * 1000.0, 2)
         return result
 
-    def predict_embedding(self, embedding: np.ndarray) -> Dict[str, Any]:
-        """Classify a pre-computed pooled embedding (shape ``(embedding_dim,)``)."""
-        embedding = np.asarray(embedding, dtype=np.float32).reshape(-1)
-        if embedding.shape[0] != self.embedding_dim:
-            raise ValueError(f"Expected a {self.embedding_dim}-d embedding, got {embedding.shape[0]}.")
+    def predict_logits(self, logits: np.ndarray) -> Dict[str, Any]:
+        """Turn raw model logits (shape ``(len(emotions),)``) into a prediction dict."""
+        logits = np.asarray(logits, dtype=np.float64).reshape(-1)
+        if logits.shape[0] != len(self.emotions):
+            raise ValueError(f"Expected {len(self.emotions)} logits, got {logits.shape[0]}.")
+        if not np.all(np.isfinite(logits)):
+            raise RuntimeError("SER model produced non-finite logits.")
 
-        normalised = (embedding - self._norm_mean) / self._norm_std
-        logits = self._session.run(None, {self._input_name: normalised[np.newaxis, :]})[0][0]
         probs = self._softmax(logits / self.temperature)
-
         top_idx = int(np.argmax(probs))
         trigger_idx = max(self._trigger_indices, key=lambda i: probs[i])
         trigger_score = float(probs[trigger_idx])
@@ -185,6 +204,10 @@ class SERInference:
             "scores": {label: round(float(p), 4) for label, p in zip(self.emotions, probs)},
             "latency_ms": 0.0,
         }
+
+    def _logits(self, waveform: np.ndarray) -> np.ndarray:
+        """Run the ONNX graph on one float32 waveform; returns ``(len(emotions),)`` logits."""
+        return self._session.run(None, {self._input_name: waveform[np.newaxis, :]})[0][0]
 
     @staticmethod
     def _softmax(logits: np.ndarray) -> np.ndarray:
@@ -200,4 +223,4 @@ class SERInference:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     infer = SERInference()
-    print("Result:", infer.predict(np.random.randn(16_000 * 3).astype(np.float32) * 0.1))
+    print("Result:", infer.predict(np.random.randn(SAMPLE_RATE // 2).astype(np.float32) * 0.1))

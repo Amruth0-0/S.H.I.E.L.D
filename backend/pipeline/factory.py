@@ -6,7 +6,7 @@ models actually loaded, so readiness is visible via ``GET /health``.
 
 Modes (``PIPELINE_MODE``)
 ─────────────────────────
-- ``real`` (default): SER v2 (wav2vec2 + ONNX), Whisper, DistilBERT toxicity.
+- ``real`` (default): SER v2 (single-file ONNX), Whisper, DistilBERT toxicity.
   A model that fails to load is reported with its error and the runtime is
   marked not ready — there is no silent fallback to a mock.
 - ``mock``: deterministic mock services.  Must be opted into explicitly and
@@ -116,8 +116,8 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
             temperature_condition=cfg.PIPELINE_SER_TEMPERATURE,
         )
         detail = (
-            f"{engine.model_path.name} + {engine.meta['backbone']} layer {engine.meta['layer']}, "
-            f"T={engine.temperature:.3f}, trigger P(angry|disgust|fearful)>={engine.trigger_threshold:.2f}"
+            f"{engine.model_path.name}, T({engine.temperature_condition})={engine.temperature:.3f}, "
+            f"trigger P(angry|disgust|fearful)>={engine.trigger_threshold:.2f}"
         )
         return RealSERInference(engine, executor), ModelStatus(True, "RealSERInference", detail=detail)
 

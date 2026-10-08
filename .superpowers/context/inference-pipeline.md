@@ -133,16 +133,25 @@ live WebSocket path this happens on a per-session worker task, never on the
 receive loop (see "Live Scheduling" below).
 
 SER v2 (`shield_models/inference/ser_inference.py`, metadata in
-`shield_models/exported/ser_w2v_meta.json`):
+`shield_models/exported/ser_w2v_meta.json`) is one self-contained ONNX graph —
+no Hugging Face download, works offline (only `onnxruntime` + `numpy`):
 
 ```text
-PCM int16 ─► float waveform (16 kHz)
-          ─► facebook/wav2vec2-base, hidden_states[3]   (blocks 4–12 dropped)
-          ─► mean + std pooling over time  → 1536-d
-          ─► (x − ser_w2v_norm_mean) / ser_w2v_norm_std
-          ─► ser_w2v_mlp_int8.onnx → logits
-          ─► softmax(logits / T)        T = meta.temperature[PIPELINE_SER_TEMPERATURE] ("clean" = 0.614)
+PCM int16 ─► float waveform (16 kHz, ≥ 1 600 samples = 0.1 s)
+          ─► ser_w2v_full_int8.onnx   (fp32 fallback: ser_w2v_full.onnx; Git LFS)
+               [wav2vec2-base layers 0–3 ─► mean+std pool (1536-d) ─► z-normalise ─► MLP]
+          ─► 7 logits (non-finite → error, pipeline falls back to neutral)
+          ─► softmax(logits / T)   T = meta.temperature[PIPELINE_SER_TEMPERATURE]
+                                   default "degraded" = 1.0
 ```
+
+Calibration: `anger_threshold` (0.40) was tuned at T = 1.0
+(`meta.anger_threshold_condition = "degraded"`), and the live path cannot
+tell clean from degraded audio, so the default `PIPELINE_SER_TEMPERATURE` is
+`"degraded"`.  The offline "clean" temperature (T = 0.614) sharpens the
+distribution and would raise the trigger rate at the same threshold; only
+switch it together with `PIPELINE_SER_AGGRESSION_THRESHOLD`.
+`backend/tests/test_ser_calibration.py` guards this.
 
 Labels: neutral, happy, sad, angry, fearful, disgust, surprised.
 
@@ -336,7 +345,7 @@ Target:
 |--------|----------------|-------|
 | Audio Capture | < 20 ms | — |
 | Streaming | < 50 ms | — |
-| SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk; wav2vec2 (3 layers) + MLP ≈ 40–90 ms per 500 ms chunk on CPU |
+| SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk; measured ≈ 24 ms p50 / 30 ms p95 per 500 ms chunk (int8, see below) |
 | Whisper (tiny, CPU) | < 500 ms | Runs only when SER triggers |
 | Toxicity | < 80 ms (mock) / < 100 ms (real) | Runs only when ASR succeeds |
 | Decision Engine | < 20 ms | Pure logic, no IO |
@@ -344,6 +353,29 @@ Target:
 | **End-to-end (full path)** | **< 1 000 ms** | SER + ASR + Toxicity + Decision |
 
 These targets may evolve as the system matures.
+
+## Measured SER latency (2026-10-09)
+
+`python -m shield_models.benchmarks.benchmark_ser --precision {int8,fp32} --runs 500`
+— `SERInference.predict` on a 0.5 s chunk, batch 1, warm (20 warm-up calls),
+onnxruntime 1.29.0 CPU provider with default intra-op threads.
+
+Hardware: 11th Gen Intel Core i5-1155G7 @ 2.50 GHz (4 cores / 8 threads),
+15 GB RAM, Linux, `powersave` governor, laptop with other workloads running
+(load average 2–5).
+
+| Model | p50 (median of 5 runs) | p95 (median of 5 runs) | p50 range | p95 range | Process RSS | File |
+|-------|------------------------|------------------------|-----------|-----------|-------------|------|
+| `ser_w2v_full_int8.onnx` (default) | 24.1 ms | 30.0 ms | 13.8–37.6 ms | 15.7–51.8 ms | ≈ 895 MB | 58 MB |
+| `ser_w2v_full.onnx` (fallback) | 26.9 ms | 35.4 ms | 17.6–34.2 ms | 29.1–53.7 ms | ≈ 970 MB | 126 MB |
+
+Both are well inside the 150 ms real-model budget and below 10 % of real time
+(RTF ≈ 0.05).  int8 is only ~10 % faster here, but it is half the size and
+~80 MB lighter in RAM, so it stays the default.  Run-to-run spread is large
+on this laptop (CPU frequency scaling + background load); re-measure on the
+demo machine.  Most of the RSS (~740 MB) is the `shield_models.inference`
+import (torch/transformers/pandas pulled in by other modules), not SER: the
+int8 session itself adds ~100 MB.
 
 ---
 

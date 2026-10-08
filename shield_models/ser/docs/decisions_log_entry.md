@@ -39,3 +39,18 @@
 9. **Accuracy/latency trade-off.** 3 layers is about 1.9x faster than the full 12 (PyTorch p50 125 ms vs 237 ms at 1 s). Under noise + mic the clean head scores 19.8% overall and the augmented head 81.2%; the deployed head is `aug`.
 
 10. **Single-file export.** The final model is exported as one ONNX file, `ser_w2v_full.onnx` (raw 16 kHz audio -> 7 logits; normalisation, backbone and head inside), plus an int8 version `ser_w2v_full_int8.onnx`. These two files are what is pushed to the repo.
+
+11. **Deployment consolidation (2026-10-09).** The backend now runs `ser_w2v_full_int8.onnx` (fp32 fallback) directly
+    through `shield_models/inference/ser_inference.py` — one SER implementation, no Hugging Face backbone download.
+    The separate head-only artifacts (`ser_w2v_mlp*.onnx`, `ser_w2v_norm_*.npy`), the HF feature extractor and the
+    standalone `shield_models/ser/ser_w2v_inference.py` were removed; its input checks (>= 1600 samples, non-finite
+    output) live in `ser_inference.py`. Verified: the full fp32 graph gives the same probabilities as the old
+    HF layer-3 extractor + head path (to 3 decimals on noise and tone inputs).
+    Calibration fix: the live path previously ran at T = 0.614 ("clean") against a threshold tuned at T = 1.0. It now
+    defaults to T = 1.0 (`PIPELINE_SER_TEMPERATURE="degraded"`, `meta.anger_threshold_condition`), as item 5 requires.
+12. **Latency on a laptop CPU (2026-10-09).** 11th Gen Intel Core i5-1155G7 @ 2.50 GHz (4C/8T), onnxruntime 1.29.0,
+    default threads, batch 1, warm, 0.5 s chunk, `SERInference.predict`, median of 5 x 500 runs:
+    - int8 (`ser_w2v_full_int8.onnx`): p50 24.1 ms / p95 30.0 ms (p50 range 13.8–37.6 ms)
+    - fp32 (`ser_w2v_full.onnx`): p50 26.9 ms / p95 35.4 ms (p50 range 17.6–34.2 ms)
+    Both are far below the Colab numbers in item 6 (1 thread, shared 2-vCPU VM) and inside the 150 ms per-chunk SER
+    budget. Command: `python -m shield_models.benchmarks.benchmark_ser`.
