@@ -34,10 +34,18 @@ Authentication & ownership
 - A connection is rejected (policy violation, before accept) when the id is
   already live on another connection or its DB row belongs to another user.
 - The session row is created/verified synchronously before accept so the
-  ownership check cannot race; final stats are persisted fire-and-forget.
+  ownership check cannot race.
 - Binary frames larger than MAX_WS_FRAME_BYTES (close 1009) or with an odd
   byte length (not 16-bit PCM, close 1003) end the connection.
 - /ws (generic control channel) requires the same token.
+
+Disconnect cleanup
+──────────────────
+- On disconnect the worker is stopped (pending jobs discarded, an in-flight
+  decision write completes) and the final stats are written, each in its own
+  task waited on with a shielded, bounded wait.  A client disconnect can cancel
+  the endpoint task, but never splits a DB transaction (no decision without its
+  audit entry, no SQLite write lock left held) and never hangs the endpoint.
 """
 
 import asyncio
@@ -45,6 +53,7 @@ import re
 import struct
 import time
 
+import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 from typing import Optional
 from app.config import settings
@@ -65,6 +74,8 @@ router = APIRouter()
 
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WS_1009_MESSAGE_TOO_BIG = 1009
+# Upper bound on waiting for the final session-stats write during cleanup.
+_SESSION_CLOSE_TIMEOUT_S = 10.0
 
 
 @router.websocket("/ws")
@@ -151,7 +162,7 @@ async def _persist_session_close(
     speech_chunks: int,
     dropped_chunks: int,
 ) -> None:
-    """Persist session final stats and audit log — called as fire-and-forget background task."""
+    """Persist session final stats and audit log; failures are logged, not raised."""
     try:
         from db.session import AsyncSessionLocal
         from db import crud as db_crud
@@ -432,14 +443,20 @@ async def websocket_audio_endpoint(
     except Exception as e:
         logger.error(f"Error in WebSocket streaming loop [session_id='{session_id}']: {e}")
     finally:
-        await worker.stop()
-        buffer.clear()
-        # Persist final session statistics (fire-and-forget — does not block cleanup)
-        asyncio.create_task(_persist_session_close(
-            session_id=session_id,
-            bytes_received=session.bytes_received,
-            chunks_produced=session.chunks_produced,
-            speech_chunks=session.speech_chunks,
-            dropped_chunks=session.dropped_chunks,
-        ))
-        session_manager.remove_session(session_id, session)
+        # A disconnect may cancel this task (repeatedly, under anyio), so every
+        # DB write below runs in its own task and is waited on shielded and
+        # bounded: cancellation never splits a transaction, and never hangs here.
+        try:
+            await worker.stop()
+            buffer.clear()
+            close_task = asyncio.ensure_future(_persist_session_close(
+                session_id=session_id,
+                bytes_received=session.bytes_received,
+                chunks_produced=session.chunks_produced,
+                speech_chunks=session.speech_chunks,
+                dropped_chunks=session.dropped_chunks,
+            ))
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({close_task}, timeout=_SESSION_CLOSE_TIMEOUT_S)
+        finally:
+            session_manager.remove_session(session_id, session)
