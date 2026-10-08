@@ -89,8 +89,11 @@ class Settings(BaseSettings):
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
     # audio to ASR. None = calibrated anger_threshold from ser_w2v_meta.json.
     PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = None
-    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded")
-    PIPELINE_SER_TEMPERATURE: str = "clean"
+    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded").
+    # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
+    # tell clean from degraded audio, so only change this together with
+    # PIPELINE_SER_AGGRESSION_THRESHOLD.
+    PIPELINE_SER_TEMPERATURE: str = "degraded"
     # Toxicity: the binary classifier's P(toxic) is labelled "toxic" at/above
     # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,
     # "safe" otherwise.
