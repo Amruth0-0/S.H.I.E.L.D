@@ -13,6 +13,7 @@
     "degraded": 1.0
   },
   "anger_threshold": 0.4,
+  "anger_threshold_condition": "degraded",
   "backbone": "facebook/wav2vec2-base",
   "layer": 3,
   "pooling": "mean+std",

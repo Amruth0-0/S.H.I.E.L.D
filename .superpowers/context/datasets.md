@@ -19,7 +19,9 @@ Datasets should be:
 - Documented.
 - Kept independent from model code.
 
-Large datasets should **not** be committed to Git.
+Large datasets should **not** be committed to Git. `datasets/raw/` and
+`datasets/metadata/jigsaw_manifest.json` are in `.gitignore`; `datasets/README.md`
+explains how to get each untracked file back.
 
 ---
 
@@ -74,6 +76,11 @@ Native emotions → S.H.I.E.L.D. labels
 
 Source: https://zenodo.org/record/1188976
 
+Licence: CC BY-NC-SA 4.0 (non-commercial).
+
+Use in SER v2: speaker-independent split. Test = 5 actors (300 clips), validation = 2 actors.
+RAVDESS test accuracy is the headline SER figure because its test speakers are unseen.
+
 ---
 
 ### TESS
@@ -93,6 +100,21 @@ Native emotions → S.H.I.E.L.D. labels
 - sad → sad
 
 Source: University of Toronto
+
+Use in SER v2: only 2 female speakers, and the same speakers appear in train, validation and
+test. TESS accuracy (100 %) therefore does not measure generalisation and inflates any combined
+RAVDESS+TESS figure.
+
+---
+
+### Known Limitations of the SER Data
+
+- Both corpora are acted speech; spontaneous call audio is expected to be harder.
+- Speakers are North American (RAVDESS) or female (TESS); other accents and ages are not covered.
+- Noisy / cheap-microphone test conditions are simulated, not real recordings.
+- Models are trained on whole utterances; the live pipeline scores 0.5 s chunks.
+
+Details and numbers: `shield_models/ser/docs/bias_caveats.md` and `shield_models/exported/model_card.md`.
 
 ---
 
@@ -139,11 +161,28 @@ Label mapping: ANY of (toxic, severe_toxic, obscene, threat, insult, identity_ha
 
 Source: https://www.kaggle.com/c/jigsaw-toxic-comment-classification-challenge/data
 
+Licence: obtained under the Kaggle competition rules; the comment text comes from Wikipedia
+(CC BY-SA). The repository does not redistribute the text, so the full-text manifest
+(`datasets/metadata/jigsaw_manifest.json`, ~80 MB) is not tracked.
+
+Known limitations
+
+- Written Wikipedia talk-page comments, not speech transcripts.
+- English only.
+- Jigsaw-trained classifiers are known to over-score non-toxic text that mentions identity terms;
+  the released model has not been audited for this.
+
+Released model: DistilBERT fine-tuned on Jigsaw (binary). Test split: 23,814 comments.
+Metrics: `shield_models/exported/toxicity_evaluation.json`.
+
 ## Future Datasets
 
 - Davidson et al. (2017) — hate_speech/offensive_language → toxic, neither → non_toxic
 - OLID — OFF → toxic, NOT → non_toxic
 - Waseem & Hovy (2016) — racism/sexism → toxic, neither → non_toxic
+
+The `davidson`, `olid` and `waseem` manifests in `datasets/metadata/` are synthetic mock data, not
+the real corpora.
 - Civil Comments
 - GoEmotions (auxiliary emotion signals)
 
@@ -155,13 +194,13 @@ Implemented structure
 
 ```text
 datasets/
-├── raw/
+├── raw/          # git-ignored; download locally
 │   ├── ravdess/
 │   ├── tess/
-│   ├── iemocap/
-│   ├── davidson/
-│   ├── olid/
-│   └── waseem/
+│   ├── jigsaw/
+│   ├── davidson/  # mock CSV only
+│   ├── olid/      # mock CSV only
+│   └── waseem/    # mock CSV only
 ├── processed/
 │   ├── audio/
 │   └── text/
@@ -169,7 +208,7 @@ datasets/
 │   ├── mfcc/     # (39, T) arrays
 │   ├── mel/      # (128, T) arrays
 │   └── chroma/   # (12, T) arrays
-└── metadata/     # JSON manifests
+└── metadata/     # JSON manifests (jigsaw_manifest.json is git-ignored)
 ```
 
 See `datasets/README.md` for full documentation.

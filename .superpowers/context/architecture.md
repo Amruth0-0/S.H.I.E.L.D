@@ -677,8 +677,7 @@ Production inference wrappers live in `shield_models/inference/`:
 | Module | Responsibility |
 |--------|----------------|
 | `artifacts.py` | Package-relative `EXPORTED_DIR`, LFS-pointer detection, `ModelUnavailableError` |
-| `wav2vec2_features.py` | `facebook/wav2vec2-base` hidden state of layer 3, mean+std pooled → 1536-d (blocks above layer 3 are dropped after loading) |
-| `ser_inference.py` | SER v2: embedding → z-normalise → `ser_w2v_mlp_int8.onnx` → temperature-scaled softmax; emotion-aware trigger |
+| `ser_inference.py` | SER v2: raw 16 kHz audio → single-file `ser_w2v_full_int8.onnx` (fp32 `ser_w2v_full.onnx` fallback; wav2vec2-base layer 3 + pooling + normalisation + MLP inside) → temperature-scaled softmax; emotion-aware trigger. No Hugging Face download. |
 | `toxicity_inference.py` | DistilBERT toxicity ONNX (`toxicity_model_int8.onnx`) → P(toxic) |
 
 Artifact paths resolve relative to the package, never the CWD.  Missing

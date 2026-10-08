@@ -70,3 +70,12 @@ models/weights/
 src-tauri/target/
 **/src-tauri/target/
 shield.db
+
+# ─── Datasets ─────────────────────────────────────────────────────────────────
+# Raw corpora are downloaded locally (see datasets/README.md), never committed.
+datasets/raw/
+# Full Jigsaw comment text (~80 MB); rebuild locally, see datasets/README.md.
+datasets/metadata/jigsaw_manifest.json
+
+# ─── Claude Code ──────────────────────────────────────────────────────────────
+.claude/
