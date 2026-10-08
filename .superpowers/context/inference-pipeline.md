@@ -225,7 +225,7 @@ The cleaned transcription is evaluated using a transformer-based NLP model
 | P(toxic) | Label | Confidence |
 |----------|-------|------------|
 | ≥ `PIPELINE_TOXICITY_THRESHOLD` (0.70) | `toxic` | P |
-| ≥ 0.50 | `offensive` | P |
+| ≥ `PIPELINE_OFFENSIVE_THRESHOLD` (0.50) | `offensive` | P |
 | otherwise | `safe` | 1 − P |
 
 Labels the decision engine understands (the binary model currently produces
@@ -251,32 +251,45 @@ Example output:
 
 # Step 8 — Decision Engine
 
-The Decision Engine combines outputs from multiple models.
-
-Inputs include:
-
-- Emotion prediction
-- Emotion confidence
-- Toxicity prediction
-- Toxicity confidence
-- Session metadata
-- Historical context (future)
-
-The Decision Engine determines the final moderation action.
-
-Example:
+The Decision Engine (`backend/pipeline/decision_engine.py`) combines the SER
+and toxicity outputs into one **fusion score**:
 
 ```text
-Emotion : Angry
-Toxicity : High
-Confidence : 0.95
-
-↓
-
-Warn Moderator
+fusion = PIPELINE_EMOTION_WEIGHT × emotion_confidence
+       + PIPELINE_TOXICITY_WEIGHT × P(toxic)        (P(toxic) = 1 − confidence for safe labels)
 ```
 
-The decision logic should remain configurable and independent of individual models.
+Rules, highest priority first:
+
+| # | Condition | Action |
+|---|-----------|--------|
+| 1 | ASR fallback (transcription failed / timed out) | `flag_for_review` |
+| 2 | SER did not trigger | `allow` (fast path) |
+| 3 | toxic-tier label (`toxic`, `harassment`, `hate_speech`, `threat`, any unrecognised non-safe label) | fusion ≥ mute threshold → `mute`; ≥ mask threshold → `mask`; else `warn` |
+| 4 | `offensive` | fusion ≥ mask threshold → `mask`; else `warn` |
+| 5 | safe / unknown label (emotion triggered) | `warn` |
+
+A toxic or offensive label therefore never yields `allow`. The tiers cover
+everything the binary classifier produces (safe / offensive / toxic) while
+multi-class labels from other classifiers fall into the toxic tier
+(`hate_speech` / `threat` are reported as "Critical severity" in the reason).
+
+Thresholds (`PipelineConfig`, from Settings / `.env`):
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `PIPELINE_FUSION_MUTE_THRESHOLD` | 0.70 | toxic-tier label muted at/above |
+| `PIPELINE_FUSION_MASK_THRESHOLD` | 0.55 | non-safe label masked at/above (warn below) |
+| `PIPELINE_THRESHOLDS_FILE` | unset | calibrated `thresholds.json`; its `fusion_theta` replaces the mute threshold |
+| `PIPELINE_TOXICITY_THRESHOLD` / `PIPELINE_OFFENSIVE_THRESHOLD` | 0.70 / 0.50 | P(toxic) label bands (Step 7) |
+
+`PipelineConfig` rejects `mask > mute` or `offensive > toxicity` thresholds.
+
+Text-only moderation (`POST /sessions/{id}/analyze-text`) uses
+`DecisionEngine.decide_text`: no audio, so fusion = P(toxic) and a safe label
+is `allow`; non-safe labels follow rules 3–4.
+
+The decision logic stays configurable and independent of individual models.
 
 ---
 
@@ -292,7 +305,7 @@ For every decision on the ASR path (SER triggered), the worker:
 {
   "type": "moderation_event",
   "payload": {
-    "id": "uuid-v4",
+    "id": "42",
     "sessionId": "abc123",
     "timestamp": "2026-10-08T12:00:00+00:00",
     "emotion":  {"emotion": "angry", "confidence": 0.81, "timestamp": "..."},
@@ -300,7 +313,7 @@ For every decision on the ASR path (SER triggered), the worker:
     "transcript": "…",
     "severity": "mute",
     "action": "mute",
-    "reason": "High anger and toxic language detected: …",
+    "reason": "Toxic language detected: emotion='angry' (0.81), toxicity='toxic' (0.97), fusion=0.91. Muting.",
     "fusionScore": 0.91,
     "latencyMs": 412.3,
     "chunkId": "abc123_000012",
@@ -310,12 +323,38 @@ For every decision on the ASR path (SER triggered), the worker:
 }
 ```
 
+`id` is the persisted Decision row id (a UUID only if persistence failed), so
+live events and `GET /sessions/{id}/events` share ids. Serialisation lives in
+`backend/app/moderation_events.py`.
+
 Mappings: `fearful → fear`, `surprised → surprise`; action
 `flag_for_review → flag`; severity `allow → safe`, `mask / flag_for_review → flag`.
 
 Fast-path allows (SER not triggered) are only latency-logged — they are
 neither persisted nor emitted, to avoid four DB rows and UI events per
 second of speech.
+
+The worker also reports its progress as `processing_status` messages, sent
+only when the stage changes:
+
+```json
+{"type": "processing_status",
+ "payload": {"stage": "transcription", "sessionId": "abc123", "chunkIndex": 12, "elapsedMs": 18.4}}
+```
+
+Stages: `emotion_detection` → (`transcription` → `toxicity_analysis` →
+`decision`, only for SER-triggered chunks past the ASR debounce) → `idle`
+when the queue is empty. (`capturing` exists in the frontend type for the
+demo mode only.)
+
+### Offline analysis (same path)
+
+`POST /sessions/{id}/analyze` decodes an uploaded file to 16 kHz mono PCM and
+feeds it in 250 ms frames through the same `AudioChunker` (500 ms / 250 ms
+overlap) → VAD → `run_inference_job` (SER → ASR debounce → ASR → toxicity →
+decision) used by the live worker, so offline and live decisions are
+identical. Triggered decisions are persisted; the response carries them as
+`ModerationEvent`s plus a most-severe summary.
 
 ---
 

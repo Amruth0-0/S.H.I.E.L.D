@@ -15,8 +15,8 @@ const ACCEPTED_TYPES: Record<string, AudioFileFormat> = {
 // Accepted file extensions (fallback for browsers that don't report correct MIME)
 const ACCEPTED_EXTENSIONS = ['.wav', '.mp3', '.flac'];
 
-// 100 MB hard limit
-const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
+// Matches the backend's MAX_UPLOAD_BYTES (POST /sessions/{id}/analyze)
+const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
 
 type UploadStatus = 'idle' | 'validating' | 'uploading' | 'success' | 'error';
 
@@ -66,7 +66,7 @@ export function useFileUpload(): UseFileUploadReturn {
       return `Unsupported format "${ext}". Please upload a WAV, MP3, or FLAC file.`;
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      return `File too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Maximum allowed is 100 MB.`;
+      return `File too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Maximum allowed is 25 MB.`;
     }
     return null;
   }

@@ -49,6 +49,18 @@ function UploadResultPanel({ result }: { result: AudioUploadResult }) {
         </div>
       )}
 
+      {/* Decision engine explanation */}
+      {result.reason && (
+        <p className="text-xs leading-relaxed text-white/50">
+          {result.reason}
+          {result.events && result.events.length > 1 && (
+            <span className="text-white/30">
+              {' '}· {result.events.length} decisions across {result.durationSec?.toFixed(1)} s
+            </span>
+          )}
+        </p>
+      )}
+
       {/* Metrics grid */}
       <div className="grid grid-cols-3 gap-3">
         <StatusCard
@@ -85,17 +97,17 @@ function UploadGuide() {
           {
             icon: <Upload className="h-4 w-4 text-indigo-400" />,
             title: 'Upload Audio',
-            description: 'Drop a WAV, MP3, or FLAC file. Max 100 MB.',
+            description: 'Drop a WAV, MP3, or FLAC file. Max 25 MB / 2 min.',
           },
           {
             icon: <Brain className="h-4 w-4 text-violet-400" />,
             title: 'Emotion + Transcription',
-            description: 'SER and Whisper process your audio in parallel.',
+            description: 'SER scores each 500 ms chunk; Whisper transcribes when emotion triggers.',
           },
           {
             icon: <Zap className="h-4 w-4 text-amber-400" />,
             title: 'Toxicity Analysis',
-            description: 'Text is classified across 8 harm categories.',
+            description: 'The transcript is scored for toxicity (toxic / offensive / safe).',
           },
           {
             icon: <Shield className="h-4 w-4 text-emerald-400" />,
@@ -179,7 +191,10 @@ const UploadPage: React.FC = () => {
   const { activeSession, isLoading: sessionLoading } = useSessionContext();
   const { isDemoMode, demoSessionId } = useDemoContext();
 
-  const sessionId = isDemoMode ? (demoSessionId ?? 'demo') : (activeSession?.id ?? 'pending');
+  // Without an active session the upload creates one: the backend makes a new
+  // session id owned by the caller on first use.
+  const [uploadSessionId] = useState(() => `upload-${crypto.randomUUID()}`);
+  const sessionId = isDemoMode ? (demoSessionId ?? 'demo') : (activeSession?.id ?? uploadSessionId);
   const { currentStage, elapsedMs } = useProcessingStatus(
     isDemoMode ? (demoSessionId ?? undefined) : activeSession?.id,
   );

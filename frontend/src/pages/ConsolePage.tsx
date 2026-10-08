@@ -208,7 +208,7 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 const ConsolePage: React.FC = () => {
-  const { events, latestEvent } = useModerationContext();
+  const { events, latestEvent, addEvents } = useModerationContext();
   const { activeSession, startSession, endSession } = useSessionContext();
   const { isDemoMode, demoSessionId } = useDemoContext();
   const { currentStage, elapsedMs } = useProcessingStatus(
@@ -251,6 +251,7 @@ const ConsolePage: React.FC = () => {
 
     if (result.success) {
       setManualText('');
+      addEvents(result.data.events ?? []);
     } else {
       setAnalyzeError(result.error.message);
     }

@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     MAX_REQUEST_BODY_BYTES: int = 2 * 1024 * 1024   # Content-Length cap for HTTP requests
     MAX_AUDIO_SECONDS: float = 30.0                 # per decoded audio field on /moderation/audio
     MAX_WS_FRAME_BYTES: int = 64 * 1024             # per binary PCM frame on /ws/audio (~2 s)
+    MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024        # body cap for POST /sessions/{id}/analyze
+    MAX_UPLOAD_AUDIO_SECONDS: float = 120.0         # decoded audio cap for the same route
 
     # Database Persistence
     DATABASE_URL: str = "sqlite+aiosqlite:///./shield.db"
@@ -87,13 +89,21 @@ class Settings(BaseSettings):
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
     # audio to ASR. None = calibrated anger_threshold from ser_w2v_meta.json.
     PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = None
-    # Temperature condition from ser_w2v_meta.json ("clean" T=0.614 | "degraded" T=1.0).
-    # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
-    # tell clean from degraded audio, so only change this together with
-    # PIPELINE_SER_AGGRESSION_THRESHOLD.
-    PIPELINE_SER_TEMPERATURE: str = "degraded"
-    # Toxicity: minimum confidence to apply a non-allow action
+    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded")
+    PIPELINE_SER_TEMPERATURE: str = "clean"
+    # Toxicity: the binary classifier's P(toxic) is labelled "toxic" at/above
+    # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,
+    # "safe" otherwise.
     PIPELINE_TOXICITY_THRESHOLD: float = 0.70
+    PIPELINE_OFFENSIVE_THRESHOLD: float = 0.50
+    # Decision engine fusion bands for non-safe labels (see pipeline/decision_engine.py):
+    # toxic-tier label → mute at/above MUTE, mask at/above MASK, warn below;
+    # offensive label  → mask at/above MASK, warn below.
+    PIPELINE_FUSION_MUTE_THRESHOLD: float = 0.70
+    PIPELINE_FUSION_MASK_THRESHOLD: float = 0.55
+    # Optional calibrated thresholds.json (shield_models/pipeline/thresholds.py).
+    # When set and present, its fusion_theta replaces PIPELINE_FUSION_MUTE_THRESHOLD.
+    PIPELINE_THRESHOLDS_FILE: Optional[str] = None
     # Rolling context window sent to Whisper when SER triggers (seconds)
     PIPELINE_ASR_WINDOW_SECONDS: float = 4.0
     # Hard timeouts for each inference stage

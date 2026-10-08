@@ -258,6 +258,22 @@ async def list_decisions_for_session(
     return list(result.scalars().all()), total
 
 
+async def list_session_decisions_chronological(
+    db: AsyncSession,
+    session_id: str,
+    *,
+    limit: int = 500,
+) -> List[Decision]:
+    """Return a session's decisions oldest-first (timeline order), capped at ``limit``."""
+    result = await db.execute(
+        select(Decision)
+        .where(Decision.session_id == session_id)
+        .order_by(Decision.timestamp.asc(), Decision.id.asc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
 # ── Audit Log ─────────────────────────────────────────────────────────────────
 
 async def create_audit_entry(

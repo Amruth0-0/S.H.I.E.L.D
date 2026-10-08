@@ -73,9 +73,9 @@ export const sessionApi = {
 // ─── Events API ───────────────────────────────────────────────────────────────
 
 export const eventsApi = {
-  /** Get historical moderation events for a session */
+  /** Persisted moderation events for a session, oldest first (GET /sessions/{id}/events). */
   list(sessionId: string): Promise<ApiResponse<ModerationEvent[]>> {
-    return request<ModerationEvent[]>(`/sessions/${sessionId}/events`);
+    return request<ModerationEvent[]>(`/sessions/${encodeURIComponent(sessionId)}/events`);
   },
 };
 
@@ -88,23 +88,22 @@ export const moderationApi = {
    * Uses axios so we can report upload progress via onProgress.
    *
    * Backend endpoint: POST /sessions/{sessionId}/analyze
-   * Content-Type: multipart/form-data
+   * Body: the raw file (WAV / FLAC / MP3, or raw 16 kHz mono s16le PCM as
+   * application/octet-stream). The session is created (owned by the caller)
+   * if it does not exist yet.
    */
   async uploadFile(
     sessionId: string,
     file: File,
     onProgress?: (percentComplete: number) => void,
   ): Promise<ApiResponse<AudioUploadResult>> {
-    const formData = new FormData();
-    formData.append('audio', file);
-
     try {
       const response = await axios.post<AudioUploadResult>(
-        `${BASE_URL}/sessions/${sessionId}/analyze`,
-        formData,
+        `${BASE_URL}/sessions/${encodeURIComponent(sessionId)}/analyze`,
+        file,
         {
           headers: {
-            'Content-Type': 'multipart/form-data',
+            'Content-Type': file.type || 'application/octet-stream',
             ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
           },
           onUploadProgress: (event) => {
@@ -129,17 +128,16 @@ export const moderationApi = {
    * Submit plain text for moderation (manual test input on the Console page).
    *
    * Backend endpoint: POST /sessions/{sessionId}/analyze-text
-   * Body: { text: string }
-   *
-   * NOTE: This endpoint is planned for Issue #4 completion.  If the backend
-   * returns 404 the error is surfaced gracefully in the UI.
+   * Body: { text: string } — toxicity model + text-only decision rules;
+   * the decision is persisted to the session.
    */
   async analyzeText(
     sessionId: string,
     text: string,
   ): Promise<ApiResponse<AudioUploadResult>> {
-    return request<AudioUploadResult>(`/sessions/${sessionId}/analyze-text`, {
+    return request<AudioUploadResult>(`/sessions/${encodeURIComponent(sessionId)}/analyze-text`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
   },

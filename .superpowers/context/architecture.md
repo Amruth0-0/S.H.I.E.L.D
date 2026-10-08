@@ -342,7 +342,7 @@ backend/pipeline/
     ser_service.py          — SERInference ABC + MockSERInference + RealSERInference (SER v2 adapter)
     asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
     toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + RealToxicityInference
-    decision_engine.py      — Fusion score + rule table + audit log emission
+    decision_engine.py      — Fusion score + label-tier rules (configurable mute/mask bands) + audit log
     moderation_pipeline.py  — Orchestrator (SER → ASR → Toxicity → Decision)
     factory.py              — Builds the process-wide pipeline from Settings; per-model load status
     latency_logger.py       — [LATENCY] JSON record per decision
@@ -414,6 +414,11 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
 - Only triggered (ASR-path) decisions are persisted and emitted; fast-path
   allows are recorded in the latency log only.
 - Pending jobs are discarded when the client disconnects.
+- Stage changes are sent as `processing_status` (`emotion_detection` →
+  `transcription` → `toxicity_analysis` → `decision` → `idle`), deduplicated.
+- `run_inference_job` (SER → debounce → pipeline) is shared with
+  `POST /sessions/{id}/analyze`, which replays uploaded audio through the
+  same chunker/VAD path.
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
   `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
   `decisions_emitted`) are kept per session and cumulatively, exposed via
@@ -534,6 +539,34 @@ DELETE /history/sessions/{session_id}            — Purge session (cascade)
 
 All endpoints require a valid JWT Bearer token and apply the ownership rules above
 (non-admins only see their own sessions). Pagination uses `limit` / `offset` query parameters.
+
+---
+
+### Sessions API Module
+
+The `backend/sessions/` package serves per-session events and offline
+analysis in the frontend's `ModerationEvent` vocabulary
+(`frontend/src/services/api.service.ts`).
+
+```text
+backend/sessions/
+    __init__.py
+    audio_file.py   — Upload decoding (soundfile: WAV/FLAC/MP3 → 16 kHz mono s16le; raw PCM passthrough)
+    routes.py       — /sessions/{id}/events, /analyze, /analyze-text
+```
+
+```http
+GET    /sessions/{session_id}/events        — Persisted decisions as ModerationEvents, oldest first
+POST   /sessions/{session_id}/analyze       — Raw-body audio upload → chunked pipeline → events + summary
+POST   /sessions/{session_id}/analyze-text  — {"text": "..."} → toxicity + text-only decision
+```
+
+Reads follow the history rules (owner or admin, otherwise 404). Writes attach
+decisions to a session owned by the caller (created on first use; another
+user's session is 404). Uploads are capped at `MAX_UPLOAD_BYTES` (25 MB,
+exempt from the 2 MB `MAX_REQUEST_BODY_BYTES`) and `MAX_UPLOAD_AUDIO_SECONDS`
+(120 s); undecodable audio is 415; unloaded models are 503. Session
+create/list/end live in `backend/routes/status.py` (`/sessions`).
 
 ---
 
