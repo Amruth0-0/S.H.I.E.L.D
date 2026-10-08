@@ -80,6 +80,7 @@ Deliverables
 - Late-decision fallback handling and audit logging
 - Evaluation scripts: p50/p95/p99 latency, miss rate, false-mute rate, buffer trade-off table
 - Research paper evaluation data for live-intervention claim
+  (end-to-end latency, live-call accuracy and SER-gating compute savings are not yet measured)
 
 See `context/delay-buffer-intercept.md` for full design details.
 
@@ -89,19 +90,30 @@ See `context/delay-buffer-intercept.md` for full design details.
 
 Goals
 
-Improve model quality.
+Improve model quality, and make every reported number reproducible.
 
-Possible work
+Current state (2026-10-09; details in `shield_models/exported/model_card.md`)
 
-- Fine-tune SER models
-- Fine-tune toxicity classifier
-- Hyperparameter tuning
-- Data augmentation
-- Model benchmarking
-- Model comparison
+- SER v2 (wav2vec2-base layer 3 + MLP, trained externally): 72.7 % on unseen RAVDESS speakers;
+  latency measured on a Colab VM only.
+- Toxicity (DistilBERT, binary, trained externally): Jigsaw test macro-F1 0.913.
+- `shield_models/training/` cannot reproduce either model: its entry points fail with
+  "not implemented" and offer only `--smoke-test`. No hyperparameter search has been run.
+
+Next steps
+
+- Reproducible training scripts for SER v2 and the toxicity model, committed with their configs
+- Live-style SER test set; SER accuracy on 0.5 s chunks vs whole utterances (or a 1–2 s window)
+- Accuracy of the int8 SER and toxicity models
+- Toxicity accuracy on Whisper transcripts; toxicity latency benchmark with recorded hardware
+- SER latency on the demo machine
+- Identity-term bias audit of the toxicity model
+- Multi-class toxicity (hate speech / threat / harassment) so all decision-engine rules are reachable
+- Fine-tune the top wav2vec2 layers; hyperparameter search once training is reproducible
 
 Deliverables
 
+- Every metric in the model card traceable to a committed evaluation artifact
 - Better accuracy
 - Faster inference
 - Improved robustness
