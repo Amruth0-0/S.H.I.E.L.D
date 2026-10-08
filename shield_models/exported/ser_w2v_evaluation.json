@@ -703,9 +703,9 @@
   },
   "phase1": {
     "ravdess_acc": null,
-    "overall_acc": null,
-    "macro_f1": null,
+    "overall_acc": 0.8375,
+    "macro_f1": 0.8349,
     "ece": null,
-    "latency_ms": null
+    "latency_ms": 0.0436
   }
 }

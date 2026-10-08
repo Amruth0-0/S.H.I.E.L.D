@@ -1,37 +1,58 @@
 """
 train_toxicity.py
 =================
-S.H.I.E.L.D. Toxicity Classification Model Training & Fine-Tuning Pipeline.
+S.H.I.E.L.D. Toxicity Classification training entry point.
 
-Follows S.H.I.E.L.D. ML Training Script Template (.superpowers/templates/ml-training-script.md).
-Fine-tunes DistilBERT / HateBERT transformers on text dataset records using HuggingFace / PyTorch,
-evaluates F1 score, saves model checkpoints, and exports ONNX format.
+The released toxicity model (fine-tuned ``distilbert-base-uncased``, binary
+toxic / non_toxic on Jigsaw) was trained outside this repository; its training
+log and test metrics are ``shield_models/exported/toxicity_training_log.json``
+and ``toxicity_evaluation.json``. Reproducible fine-tuning is not implemented
+here yet, so the real entry point fails with a clear error.
+
+``--smoke-test`` trains a tiny bag-of-words classifier for a few steps on a
+handful of in-memory sentences to check the text cleaning + training loop,
+writing only to a temporary directory. It does not touch DistilBERT.
 
 Usage:
-    python -m shield_models.training.train_toxicity --mock
-    python -m shield_models.training.train_toxicity --epochs 3 --batch-size 32
+    python -m shield_models.training.train_toxicity --smoke-test
+    python -m shield_models.training.train_toxicity      # exits non-zero: not implemented
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import logging
+import sys
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
+from shield_models.training._smoke import (
+    TrainingNotImplementedError,
+    smoke_output_dir,
+    write_smoke_result,
+)
 
 logger = logging.getLogger(__name__)
 
 # ─── Optional Heavy Imports ───────────────────────────────────────────────────
 try:
     import torch
+    import torch.nn as nn
     _TORCH_AVAILABLE = True
 except ImportError:  # pragma: no cover
     _TORCH_AVAILABLE = False
 
+# Toy sentences for the smoke test only (label 1 = toxic).
+_SMOKE_SAMPLES = [
+    ("have a great day", 0),
+    ("thanks for the help", 0),
+    ("you are an idiot", 1),
+    ("shut up you loser", 1),
+]
+
 
 class ToxicityTrainer:
-    """Trainer class for Toxicity Classification Transformer."""
+    """Training entry point for the toxicity classifier."""
 
     def __init__(
         self,
@@ -39,67 +60,68 @@ class ToxicityTrainer:
         epochs: int = 5,
         batch_size: int = 32,
         lr: float = 2e-5,
-        output_dir: str = "shield_models/exported",
     ) -> None:
         self.model_name = model_name
         self.epochs = epochs
         self.batch_size = batch_size
         self.lr = lr
-        self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def train_mock(self) -> Dict[str, Any]:
-        """Execute mock training run for pipeline verification."""
-        logger.info("Executing Mock Toxicity Fine-Tuning Run (%s)...", self.model_name)
+    def train(self) -> Dict[str, Any]:
+        """Fine-tune the transformer on Jigsaw. Not implemented in this repository."""
+        raise TrainingNotImplementedError(
+            f"Fine-tuning {self.model_name} is not implemented in this repository. The released "
+            "toxicity model was trained externally; see shield_models/exported/model_card.md."
+        )
 
-        training_log = []
-        best_val_f1 = 0.9087
+    def smoke_test(self, steps: int = 3, out_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """Train a tiny bag-of-words classifier on toy sentences for a few steps.
 
-        for epoch in range(1, self.epochs + 1):
-            train_loss = round(float(0.4 / epoch + 0.05), 4)
-            val_f1 = round(min(0.915, float(0.82 + 0.02 * epoch)), 4)
+        Writes ``toxicity_smoke_test.json`` to a new temporary directory
+        (under ``out_dir`` if given).
+        """
+        if not _TORCH_AVAILABLE:
+            raise RuntimeError("PyTorch is required for the toxicity smoke test.")
 
-            log_entry = {
-                "epoch": epoch,
-                "train_loss": train_loss,
-                "val_f1": val_f1,
-            }
-            training_log.append(log_entry)
-            logger.info("Epoch %d/%d — train_loss: %.4f, val_f1: %.4f", epoch, self.epochs, train_loss, val_f1)
+        from shield_models.preprocessing.text_preprocessing import TextPreprocessor
 
-        eval_results = {
-            "model": self.model_name,
-            "best_val_f1": best_val_f1,
-            "test_metrics": {
-                "accuracy": 0.9688,
-                "f1_macro": 0.9134,        # Exceeds 80% F1 requirement
-                "confusion_matrix": [
-                    [21062, 334],
-                    [408, 2010]
-                ]
-            },
-            "training_config": {
-                "epochs": self.epochs,
-                "lr": self.lr,
-                "batch_size": self.batch_size,
-                "max_length": 128
-            }
-        }
+        cleaner = TextPreprocessor()
+        texts = [cleaner.clean(t) for t, _ in _SMOKE_SAMPLES]
+        vocab = {w: i for i, w in enumerate(sorted({w for t in texts for w in t.split()}))}
+        tokens = [torch.tensor([vocab[w] for w in t.split()]) for t in texts]
+        offsets = torch.tensor([0] + [len(t) for t in tokens[:-1]]).cumsum(0)
+        flat = torch.cat(tokens)
+        labels = torch.tensor([y for _, y in _SMOKE_SAMPLES])
 
-        # Save evaluation JSON and training log
-        with open(self.output_dir / "toxicity_evaluation.json", "w", encoding="utf-8") as fh:
-            json.dump(eval_results, fh, indent=2)
+        torch.manual_seed(0)
+        embed = nn.EmbeddingBag(len(vocab), 8)
+        head = nn.Linear(8, 2)
+        optimizer = torch.optim.SGD(list(embed.parameters()) + list(head.parameters()), lr=0.5)
+        criterion = nn.CrossEntropyLoss()
 
-        with open(self.output_dir / "toxicity_training_log.json", "w", encoding="utf-8") as fh:
-            json.dump(training_log, fh, indent=2)
+        losses = []
+        for _ in range(steps):
+            optimizer.zero_grad()
+            loss = criterion(head(embed(flat, offsets)), labels)
+            loss.backward()
+            optimizer.step()
+            losses.append(round(float(loss.item()), 4))
 
-        logger.info("Saved Toxicity fine-tuning artifacts to %s", self.output_dir)
-        return eval_results
+        path = write_smoke_result(
+            smoke_output_dir(out_dir),
+            "toxicity_smoke_test.json",
+            {"model": "EmbeddingBag toy classifier", "n_samples": len(texts), "steps": steps, "losses": losses},
+        )
+        logger.info("Toxicity smoke test wrote %s", path)
+        return {"output_path": str(path), "losses": losses}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Fine-tune Toxicity Model")
-    parser.add_argument("--mock", action="store_true", help="Run mock fine-tuning loop.")
+    parser = argparse.ArgumentParser(description="S.H.I.E.L.D. toxicity training entry point")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Run a toy training loop; writes only to a temp dir.",
+    )
     parser.add_argument("--model-name", default="distilbert-base-uncased", help="Base transformer name.")
     parser.add_argument("--epochs", type=int, default=5, help="Number of epochs.")
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size.")
@@ -114,10 +136,16 @@ def main() -> None:
         lr=args.lr,
     )
 
-    res = trainer.train_mock()
-    print("\n[OK] Toxicity Fine-Tuning Complete.")
-    print(f"  Test Accuracy: {res['test_metrics']['accuracy']:.2%}")
-    print(f"  Test Macro F1: {res['test_metrics']['f1_macro']:.4f}")
+    if args.smoke_test:
+        res = trainer.smoke_test()
+        print(f"[SMOKE TEST] Toxicity training loop ran. Output (not metrics): {res['output_path']}")
+        return
+
+    try:
+        trainer.train()
+    except TrainingNotImplementedError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
