@@ -60,6 +60,20 @@ const TABS: { id: DashboardTab; label: string }[] = [
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+/** Generic explanation for events without an engine `reason` (demo scenarios). */
+function fallbackReason(severity: ModerationEvent['severity']): string {
+  switch (severity) {
+    case 'mute':
+      return 'High emotional intensity combined with high toxicity confidence triggered an automatic mute action.';
+    case 'flag':
+      return 'Emotionally charged speech with potentially harmful content was detected. Manual review recommended.';
+    case 'warn':
+      return 'Mildly elevated emotion or toxicity score detected. No immediate action required.';
+    default:
+      return 'Content passed all moderation thresholds. No action required.';
+  }
+}
+
 const DashboardPage: React.FC = () => {
   const { events, stats, latestEvent } = useModerationContext();
   const { activeSession, startSession, endSession, isLoading } = useSessionContext();
@@ -169,14 +183,14 @@ const DashboardPage: React.FC = () => {
           <div>
             <span className="text-slate-500 font-medium block">Action Decision</span>
             <span className="font-semibold text-indigo-300 uppercase">
-              {latestEvent?.actionTaken ?? 'Monitoring'}
+              {latestEvent?.actionTaken ?? latestEvent?.action ?? 'Monitoring'}
             </span>
           </div>
           <div>
             <span className="text-slate-500 font-medium block">Processing Latency</span>
             <span className="font-mono text-slate-200 flex items-center gap-1">
               <Clock className="h-3 w-3 text-indigo-400" />
-              {latestEvent?.latencyMs ?? 145} ms
+              {latestEvent?.latencyMs != null ? `${Math.round(latestEvent.latencyMs)} ms` : '—'}
             </span>
           </div>
           <div className="col-span-2 sm:col-span-4 lg:col-span-1">
@@ -340,15 +354,7 @@ const DashboardPage: React.FC = () => {
             latestEvent ? (
               <DecisionCard
                 event={latestEvent}
-                reason={
-                  latestEvent.severity === 'mute'
-                    ? 'High emotional intensity combined with high toxicity confidence triggered an automatic mute action.'
-                    : latestEvent.severity === 'flag'
-                      ? 'Emotionally charged speech with potentially harmful content was detected. Manual review recommended.'
-                      : latestEvent.severity === 'warn'
-                        ? 'Mildly elevated emotion or toxicity score detected. No immediate action required.'
-                        : 'Content passed all moderation thresholds. No action required.'
-                }
+                reason={latestEvent.reason ?? fallbackReason(latestEvent.severity)}
               />
             ) : (
               <div className="flex items-center justify-center rounded-xl border border-white/6 bg-white/2 py-12">
