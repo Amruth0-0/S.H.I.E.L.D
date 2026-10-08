@@ -22,7 +22,7 @@ figures and listed `.h5` / `.keras` files had no source artifact.
 | Input | Raw 16 kHz mono float32 audio |
 | Training data | RAVDESS + TESS; augmented with white noise (5/10/20 dB) and a cheap-microphone model (training audio only) |
 | Selected head | `aug` (chosen on validation, clean + degraded) |
-| Files | `ser_w2v_full.onnx`, `ser_w2v_full_int8.onnx` (single file: normalisation + backbone + head); `ser_w2v_mlp.onnx`, `ser_w2v_mlp_int8.onnx` + `ser_w2v_norm_mean.npy` / `ser_w2v_norm_std.npy` (head only); `ser_w2v_meta.json` |
+| Files | `ser_w2v_full_int8.onnx` (58 MB, deployed) and `ser_w2v_full.onnx` (126 MB, fallback): single file, raw audio → logits, normalisation + backbone + head inside; `ser_w2v_meta.json`. Git LFS (`git lfs pull`) |
 | Sources | `shield_models/ser/docs/decisions_log_entry.md`, `ser_w2v_evaluation.json`, `ser_w2v_latency.json`, `layer_sweep_results.csv` |
 
 ### Accuracy (offline test sets)
@@ -55,12 +55,23 @@ Source: `ser_w2v_meta.json`, `decisions_log_entry.md` item 5.
 |-----------|-------|-------------------|
 | Temperature, clean audio | T = 0.614 | Fitted on clean validation data. Lowers clean-test ECE from 0.0838 to 0.0397 |
 | Temperature, degraded audio | T = 1.0 | Left uncalibrated. A validation-fitted value did not transfer to test in an earlier run, so this choice was informed by test results |
-| Temperature in deployment | T = 1.0 | The module cannot tell clean from degraded audio |
+| Temperature in deployment | T = 1.0 | The module cannot tell clean from degraded audio. Backend default `PIPELINE_SER_TEMPERATURE="degraded"`; `meta.anger_threshold_condition` records it |
 | Anger threshold | 0.40 | Chosen on validation at T = 1.0 (highest threshold within 0.005 F1 of the best) |
 
 ### Latency (measured)
 
-Source: `ser_w2v_latency.json`. Shared Colab VM (Intel Xeon @ 2.00 GHz, 2 vCPUs), batch 1, warm, 1 ONNX Runtime
+**Demo laptop (2026-10-09).** 11th Gen Intel Core i5-1155G7 @ 2.50 GHz (4 cores / 8 threads), onnxruntime
+1.29.0, default intra-op threads, batch 1, warm, 0.5 s chunk, full `SERInference.predict` call. Median of 5 runs
+of 500 calls (`python -m shield_models.benchmarks.benchmark_ser`):
+
+| Model | p50 | p95 | p50 range over runs |
+|-------|-----|-----|---------------------|
+| `ser_w2v_full_int8.onnx` | 24.1 ms | 30.0 ms | 13.8 – 37.6 ms |
+| `ser_w2v_full.onnx` | 26.9 ms | 35.4 ms | 17.6 – 34.2 ms |
+
+The laptop used the `powersave` governor with other work running (load average 2–5), so runs vary.
+
+**Colab (original export).** Source: `ser_w2v_latency.json`. Shared Colab VM (Intel Xeon @ 2.00 GHz, 2 vCPUs), batch 1, warm, 1 ONNX Runtime
 thread. Backbone + head, layer 3.
 
 | Window | ONNX fp32 p50 / p95 | ONNX int8 p50 / p95 |
@@ -127,7 +138,7 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 | Toxicity accuracy on Whisper transcripts | Not yet measured |
 | End-to-end latency (audio in → decision) | Not yet measured |
 | Compute savings from gating ASR + toxicity on SER | Not yet measured |
-| Latency on the demo machine | Not yet measured |
+| Latency on the demo machine | SER measured on the laptop above; toxicity and end-to-end not yet measured |
 
 ---
 
@@ -173,5 +184,11 @@ tox = ToxicityInference()   # loads toxicity_model_int8.onnx
 print(tox.predict("Sample transcribed speech snippet"))
 ```
 
-SER v2 is loaded through `shield_models.inference.SERInference`; see `shield_models/ser/` and
-`ser_w2v_meta.json` for the input contract.
+```python
+from shield_models.inference import SERInference
+
+ser = SERInference()        # loads ser_w2v_full_int8.onnx (fp32 fallback), T = 1.0
+print(ser.predict(waveform_16k_float32))   # >= 1600 samples
+```
+
+See `ser_w2v_meta.json` for the input contract.
