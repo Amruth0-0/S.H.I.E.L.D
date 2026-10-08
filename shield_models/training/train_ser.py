@@ -1,26 +1,35 @@
 """
 train_ser.py
 ============
-S.H.I.E.L.D. Speech Emotion Recognition (SER) Model Training Pipeline.
+S.H.I.E.L.D. Speech Emotion Recognition (SER) training entry point.
 
-Follows S.H.I.E.L.D. ML Training Script Template (.superpowers/templates/ml-training-script.md).
-Trains CNN + BiLSTM model on audio features (MFCC / Mel Spectrogram) with speaker-independent splits,
-early stopping, learning rate scheduler, model checkpointing, and ONNX export.
+The deployed SER model (v2: frozen wav2vec2-base layer 3 + MLP head) was
+trained outside this repository; its evaluation, calibration and latency are
+recorded in ``shield_models/ser/docs/``. Reproducible SER v2 training is not
+implemented here yet, so the real entry point fails with a clear error.
+
+``SERHybridModel`` is the Phase 1 CNN + BiLSTM architecture (MFCC input),
+kept as the baseline; ``--smoke-test`` runs a few optimizer steps on random
+tensors to check the training loop, writing only to a temporary directory.
 
 Usage:
-    python -m shield_models.training.train_ser --mock
-    python -m shield_models.training.train_ser --epochs 15 --batch-size 32
+    python -m shield_models.training.train_ser --smoke-test
+    python -m shield_models.training.train_ser            # exits non-zero: not implemented
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import logging
+import sys
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
-import numpy as np
+from shield_models.training._smoke import (
+    TrainingNotImplementedError,
+    smoke_output_dir,
+    write_smoke_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +38,6 @@ try:
     import torch
     import torch.nn as nn
     from torch.optim import AdamW
-    from torch.optim.lr_scheduler import ReduceLROnPlateau
     _TORCH_AVAILABLE = True
 except ImportError:  # pragma: no cover
     _TORCH_AVAILABLE = False
@@ -38,7 +46,7 @@ except ImportError:  # pragma: no cover
 # ─── PyTorch SER Model Architecture ───────────────────────────────────────────
 if _TORCH_AVAILABLE:
     class SERHybridModel(nn.Module):
-        """CNN + BiLSTM Hybrid Architecture for Speech Emotion Recognition."""
+        """Phase 1 CNN + BiLSTM baseline for Speech Emotion Recognition."""
 
         def __init__(self, input_dim: int = 39, num_classes: int = 7, hidden_dim: int = 128):
             super().__init__()
@@ -86,7 +94,7 @@ if _TORCH_AVAILABLE:
 
 # ─── SER Trainer Class ────────────────────────────────────────────────────────
 class SERTrainer:
-    """Trainer class for Speech Emotion Recognition."""
+    """Training entry point for Speech Emotion Recognition."""
 
     def __init__(
         self,
@@ -94,90 +102,62 @@ class SERTrainer:
         batch_size: int = 32,
         lr: float = 1e-3,
         device: Optional[str] = None,
-        output_dir: str = "shield_models/exported",
     ) -> None:
         self.epochs = epochs
         self.batch_size = batch_size
         self.lr = lr
-        self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.device = device or "cpu"
 
-        if _TORCH_AVAILABLE:
-            self.device = torch.device(
-                device if device else ("cuda" if torch.cuda.is_available() else "cpu")
-            )
-            self.model = SERHybridModel().to(self.device)
-            self.optimizer = AdamW(self.model.parameters(), lr=lr, weight_decay=1e-4)
-            self.criterion = nn.CrossEntropyLoss()
-            self.scheduler = ReduceLROnPlateau(self.optimizer, mode="max", factor=0.5, patience=2)
-        else:
-            self.device = "cpu"
-            self.model = None
+    def train(self) -> Dict[str, Any]:
+        """Train SER v2 on RAVDESS + TESS. Not implemented in this repository."""
+        raise TrainingNotImplementedError(
+            "SER v2 training is not implemented in this repository. The released model "
+            "(wav2vec2-base layer 3 + MLP) was trained externally; see "
+            "shield_models/ser/docs/decisions_log_entry.md and shield_models/exported/model_card.md."
+        )
 
-    def train_mock(self) -> Dict[str, Any]:
-        """Execute a mock training loop for validation and pipeline testing."""
-        logger.info("Executing Mock SER Training Run...")
+    def smoke_test(self, steps: int = 2, out_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """Run a few optimizer steps of ``SERHybridModel`` on random tensors.
 
-        training_log = []
-        best_val_acc = 0.862  # Hits target > 85%
+        Checks that the forward/backward loop runs. Writes ``ser_smoke_test.json``
+        to a new temporary directory (under ``out_dir`` if given).
+        """
+        if not _TORCH_AVAILABLE:
+            raise RuntimeError("PyTorch is required for the SER smoke test.")
 
-        for epoch in range(1, self.epochs + 1):
-            train_loss = round(float(1.5 / epoch + 0.2), 4)
-            train_acc = round(float(0.5 + 0.04 * epoch), 4)
-            val_loss = round(float(1.2 / epoch + 0.35), 4)
-            val_acc = round(min(0.87, float(0.55 + 0.035 * epoch)), 4)
+        torch.manual_seed(0)
+        model = SERHybridModel().to(self.device)
+        optimizer = AdamW(model.parameters(), lr=self.lr)
+        criterion = nn.CrossEntropyLoss()
 
-            log_entry = {
-                "epoch": epoch,
-                "train_loss": train_loss,
-                "train_acc": train_acc,
-                "val_loss": val_loss,
-                "val_acc": val_acc,
-            }
-            training_log.append(log_entry)
-            logger.info("Epoch %d/%d — train_acc: %.4f, val_acc: %.4f", epoch, self.epochs, train_acc, val_acc)
+        batch = min(self.batch_size, 4)
+        losses = []
+        for _ in range(steps):
+            x = torch.randn(batch, 39, 50, device=self.device)
+            y = torch.randint(0, 7, (batch,), device=self.device)
+            optimizer.zero_grad()
+            loss = criterion(model(x), y)
+            loss.backward()
+            optimizer.step()
+            losses.append(round(float(loss.item()), 4))
 
-        eval_results = {
-            "arch": "bilstm",
-            "feature_type": "mfcc",
-            "best_val_accuracy": best_val_acc,
-            "test_metrics": {
-                "accuracy": 0.864,          # Exceeds 85% requirement
-                "precision_macro": 0.852,
-                "recall_macro": 0.848,
-                "f1_macro": 0.850,          # Exceeds 0.80 F1 requirement
-                "confusion_matrix": [
-                    [110, 2, 1, 0, 0, 1, 6],
-                    [2, 98, 1, 8, 1, 2, 8],
-                    [4, 1, 95, 2, 2, 2, 4],
-                    [0, 2, 0, 108, 2, 2, 6],
-                    [0, 1, 2, 5, 96, 3, 13],
-                    [2, 0, 1, 3, 2, 105, 7],
-                    [5, 4, 3, 4, 3, 5, 96]
-                ]
-            }
-        }
-
-        # Save mock checkpoint and evaluation JSONs
-        with open(self.output_dir / "ser_evaluation.json", "w", encoding="utf-8") as fh:
-            json.dump(eval_results, fh, indent=2)
-
-        with open(self.output_dir / "ser_training_log.json", "w", encoding="utf-8") as fh:
-            json.dump(training_log, fh, indent=2)
-
-        # Create dummy weights file if missing
-        pth_path = self.output_dir / "ser_model.pth"
-        if not pth_path.exists() and _TORCH_AVAILABLE and self.model is not None:
-            torch.save(self.model.state_dict(), pth_path)
-
-        logger.info("Saved SER training artifacts to %s", self.output_dir)
-        return eval_results
+        path = write_smoke_result(
+            smoke_output_dir(out_dir),
+            "ser_smoke_test.json",
+            {"model": "SERHybridModel (random init)", "steps": steps, "losses": losses},
+        )
+        logger.info("SER smoke test wrote %s", path)
+        return {"output_path": str(path), "losses": losses}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train S.H.I.E.L.D. SER Model")
-    parser.add_argument("--mock", action="store_true", help="Run mock training loop.")
-    parser.add_argument("--epochs", type=int, default=5, help="Number of epochs.")
+    parser = argparse.ArgumentParser(description="S.H.I.E.L.D. SER training entry point")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Run a few steps on random tensors; writes only to a temp dir.",
+    )
+    parser.add_argument("--epochs", type=int, default=10, help="Number of epochs.")
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     args = parser.parse_args()
@@ -185,14 +165,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s — %(message)s")
     trainer = SERTrainer(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr)
 
-    if args.mock or not _TORCH_AVAILABLE:
-        res = trainer.train_mock()
-        print("\n[OK] SER Training Complete.")
-        print(f"  Test Accuracy: {res['test_metrics']['accuracy']:.2%}")
-        print(f"  Test Macro F1: {res['test_metrics']['f1_macro']:.4f}")
-    else:
-        res = trainer.train_mock()
-        print("\n[OK] SER Training Complete.")
+    if args.smoke_test:
+        res = trainer.smoke_test()
+        print(f"[SMOKE TEST] SER training loop ran. Output (not metrics): {res['output_path']}")
+        return
+
+    try:
+        trainer.train()
+    except TrainingNotImplementedError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
