@@ -413,7 +413,11 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   overlapping chunks never re-transcribe the same audio.
 - Only triggered (ASR-path) decisions are persisted and emitted; fast-path
   allows are recorded in the latency log only.
-- Pending jobs are discarded when the client disconnects.
+- Pending jobs are discarded when the client disconnects, but an in-flight
+  decision write always completes: the worker persists in a shielded task and
+  the endpoint's cleanup (worker stop, final session stats) uses shielded,
+  bounded waits, so a disconnect can neither split a decision/audit
+  transaction nor hang the endpoint (`tests/test_ws_disconnect.py`).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
   `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
   `decisions_emitted`) are kept per session and cumulatively, exposed via

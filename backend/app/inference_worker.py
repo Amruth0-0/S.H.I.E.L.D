@@ -24,6 +24,15 @@ otherwise send a 4 s window to Whisper, re-transcribing ~3.75 s of the same
 audio four times a second.  :class:`AsrDebouncer` trims every ASR window to
 start where the previous one ended and skips ASR until at least
 ``min_new_bytes`` of untranscribed audio exist.
+
+Shutdown
+────────
+:meth:`SessionInferenceWorker.stop` discards pending jobs but lets an in-flight
+decision write finish: the persist call runs in its own shielded task, so
+cancelling the worker can never interrupt a DB transaction half-way (which
+would leave the SQLite write lock held and the pooled connection unusable).
+``stop()`` itself ignores cancellation of its caller and is bounded by
+``stop_timeout_s``, so a client disconnect never leaves the endpoint hanging.
 """
 
 from __future__ import annotations
@@ -31,10 +40,11 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Optional
+
+import anyio
 
 from app.logger import logger
 from pipeline.decision_engine import ModerationDecision
@@ -150,6 +160,7 @@ class SessionInferenceWorker:
         stale_after_s:  Jobs older than this when dequeued are dropped.
         min_new_asr_bytes: ASR debounce threshold (see :class:`AsrDebouncer`).
         sample_rate:    PCM sample rate.
+        stop_timeout_s: Upper bound on :meth:`stop` waiting for an in-flight job.
     """
 
     def __init__(
@@ -163,6 +174,7 @@ class SessionInferenceWorker:
         stale_after_s: float,
         min_new_asr_bytes: int,
         sample_rate: int,
+        stop_timeout_s: float = 10.0,
     ) -> None:
         self._session_id = session_id
         self._pipeline = pipeline
@@ -173,18 +185,44 @@ class SessionInferenceWorker:
         self._stale_after_s = stale_after_s
         self._debouncer = AsrDebouncer(min_new_asr_bytes)
         self._sample_rate = sample_rate
+        self._stop_timeout_s = stop_timeout_s
         self._task: Optional[asyncio.Task] = None
+        self._persist_task: Optional[asyncio.Task] = None
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name=f"inference-{self._session_id}")
 
     async def stop(self) -> None:
-        """Cancel the worker; pending jobs for a closed session are discarded."""
-        if self._task is not None:
-            self._task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
+        """Cancel the worker; pending jobs are discarded, an in-flight DB write completes.
+
+        Safe to call from a task that is itself being cancelled (e.g. the
+        WebSocket endpoint after a client disconnect): the wait is shielded and
+        bounded by ``stop_timeout_s``.
+        """
+        task, self._task = self._task, None
+        if task is None:
+            return
+        task.cancel()
+        pending = {t for t in (task, self._persist_task) if t is not None and not t.done()}
+        if not pending:
+            return
+        # asyncio.wait never cancels or re-raises from the tasks it waits on.
+        with anyio.CancelScope(shield=True):
+            _, still_running = await asyncio.wait(pending, timeout=self._stop_timeout_s)
+        if still_running:
+            logger.error(
+                f"[InferenceWorker] session={self._session_id} did not stop within "
+                f"{self._stop_timeout_s}s; abandoning {len(still_running)} task(s)"
+            )
+
+    async def _persist_shielded(self, decision: ModerationDecision):
+        """Persist in a task of its own so cancelling the worker cannot split the transaction."""
+        self._persist_task = asyncio.ensure_future(self._persist(decision))
+        try:
+            return await asyncio.shield(self._persist_task)
+        finally:
+            if self._persist_task.done():
+                self._persist_task = None
 
     def submit(self, job: InferenceJob) -> None:
         """Enqueue without blocking; drop the oldest pending job if full."""
@@ -245,7 +283,7 @@ class SessionInferenceWorker:
             ser_result=ser_result,
         )
         latency_logger.record(decision, chunk_index=job.chunk_index)
-        await self._persist(decision)
+        await self._persist_shielded(decision)
         await self._send(build_chunk_decision(decision, job))
         await self._send(build_moderation_event(decision, job))
         self._count("decisions_emitted")
