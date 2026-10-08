@@ -130,7 +130,12 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
 
         engine = ToxicityEngine()
-        tox = RealToxicityInference(engine, executor, toxic_threshold=cfg.PIPELINE_TOXICITY_THRESHOLD)
+        tox = RealToxicityInference(
+            engine,
+            executor,
+            toxic_threshold=cfg.PIPELINE_TOXICITY_THRESHOLD,
+            offensive_threshold=cfg.PIPELINE_OFFENSIVE_THRESHOLD,
+        )
         return tox, ModelStatus(True, "RealToxicityInference", detail=engine.model_path.name)
 
     ser, ser_status = _load_stage("ser", load_ser)
@@ -149,21 +154,52 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
     return runtime
 
 
-def build_pipeline(
-    ser: SERInference, asr: ASRService, toxicity: ToxicityInference, cfg: Settings
-) -> ModerationPipeline:
-    config = PipelineConfig(
+def resolve_mute_fusion_threshold(cfg: Settings) -> float:
+    """PIPELINE_FUSION_MUTE_THRESHOLD, or the calibrated fusion_theta when
+    PIPELINE_THRESHOLDS_FILE points at an existing thresholds.json."""
+    path = cfg.PIPELINE_THRESHOLDS_FILE
+    if not path:
+        return cfg.PIPELINE_FUSION_MUTE_THRESHOLD
+    path = Path(path)
+    if not path.is_absolute():
+        path = _REPO_ROOT / path
+    if not path.exists():
+        logger.warning(
+            f"[PipelineFactory] PIPELINE_THRESHOLDS_FILE={path} not found — "
+            f"using PIPELINE_FUSION_MUTE_THRESHOLD={cfg.PIPELINE_FUSION_MUTE_THRESHOLD}."
+        )
+        return cfg.PIPELINE_FUSION_MUTE_THRESHOLD
+    _ensure_shield_models_importable()
+    from shield_models.pipeline.thresholds import load_thresholds
+
+    theta = load_thresholds(path)["fusion_theta"]
+    logger.info(f"[PipelineFactory] Mute fusion threshold from {path.name}: fusion_theta={theta:.3f}")
+    return theta
+
+
+def build_pipeline_config(cfg: Settings) -> PipelineConfig:
+    """PipelineConfig built from ``cfg`` (rather than import-time defaults)."""
+    mute = resolve_mute_fusion_threshold(cfg)
+    return PipelineConfig(
         ser_trigger_threshold=cfg.PIPELINE_SER_TRIGGER_THRESHOLD,
         ser_timeout_seconds=cfg.PIPELINE_SER_TIMEOUT_SECONDS,
         asr_window_seconds=cfg.PIPELINE_ASR_WINDOW_SECONDS,
         asr_timeout_seconds=cfg.PIPELINE_ASR_TIMEOUT_SECONDS,
         whisper_model_size=cfg.WHISPER_MODEL_SIZE,
         toxicity_threshold=cfg.PIPELINE_TOXICITY_THRESHOLD,
+        offensive_threshold=cfg.PIPELINE_OFFENSIVE_THRESHOLD,
         toxicity_timeout_seconds=cfg.PIPELINE_TOXICITY_TIMEOUT_SECONDS,
         emotion_weight=cfg.PIPELINE_EMOTION_WEIGHT,
         toxicity_weight=cfg.PIPELINE_TOXICITY_WEIGHT,
+        mute_fusion_threshold=mute,
+        mask_fusion_threshold=min(cfg.PIPELINE_FUSION_MASK_THRESHOLD, mute),
     )
-    return ModerationPipeline(ser=ser, asr=asr, toxicity=toxicity, config=config)
+
+
+def build_pipeline(
+    ser: SERInference, asr: ASRService, toxicity: ToxicityInference, cfg: Settings
+) -> ModerationPipeline:
+    return ModerationPipeline(ser=ser, asr=asr, toxicity=toxicity, config=build_pipeline_config(cfg))
 
 
 def build_runtime_from_settings(cfg: Settings = global_settings) -> PipelineRuntime:

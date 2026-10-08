@@ -314,7 +314,9 @@ def test_fully_real_runtime_streams(monkeypatch, ws_token):
             for i in range(0, len(pcm), frame):
                 ws.send_bytes(struct.pack("<I", i // frame) + pcm[i:i + frame])
             for _ in range(3):
-                assert _receive_json(ws)["type"] in ("chunk_processed", "chunk_decision", "moderation_event")
+                assert _receive_json(ws)["type"] in (
+                    "chunk_processed", "chunk_decision", "moderation_event", "processing_status"
+                )
             deadline = time.monotonic() + 120
             while session_manager.get_session("real_smoke").ser_invocations < 3:
                 assert time.monotonic() < deadline, "inference worker did not drain"
