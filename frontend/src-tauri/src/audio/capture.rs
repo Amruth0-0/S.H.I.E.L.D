@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::dsp::{i16_to_f32, FrameAssembler, OutputResampler};
-use crate::audio::routing::{feedback_loop_risk, pick_system_audio_device};
+use crate::audio::routing::{pick_output_device, pick_system_audio_device, playback_would_loop};
 use crate::config::DelayBufferConfig;
 use crate::intercept::SubstitutionKind;
 use crate::playback::{PlaybackConfig, PlaybackPipeline, PlaybackSink};
@@ -211,6 +211,12 @@ fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfi
 
 /// Start native audio capture from `source` ("microphone" | "system_audio").
 ///
+/// `output_device` names where intercepted audio is played (see
+/// `get_output_devices`); `None` or blank = the default output. Choosing the
+/// `shield_out` virtual sink lets a call app use its monitor as a microphone,
+/// so the remote party hears the censored audio. An unknown name falls back
+/// to the default output with a warning.
+///
 /// Capture runs on a cpal-managed OS thread. Device samples are converted to
 /// 16 kHz mono i16, cut into 250 ms chunks, pushed through the playback
 /// pipeline (which assigns each chunk its `seq`) and emitted to the webview
@@ -220,11 +226,12 @@ fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfi
 /// values so the frontend does not need to await-then-handle on the same call.
 #[tauri::command]
 pub async fn start_audio_capture(
-    source:    String,
-    app:       AppHandle,
-    state:     State<'_, CaptureState>,
+    source:        String,
+    output_device: Option<String>,
+    app:           AppHandle,
+    state:         State<'_, CaptureState>,
 ) -> Result<(), String> {
-    log::info!("[capture] start_audio_capture source={source}");
+    log::info!("[capture] start_audio_capture source={source} output={output_device:?}");
 
     // Stop any existing capture first.
     state.stream.lock().unwrap().take();
@@ -349,23 +356,51 @@ pub async fn start_audio_capture(
 
     // ── Output stream: plays back delay-buffered, intercepted audio ───────────
     // Non-fatal if no output device exists (headless); capture still works.
-    if feedback_loop_risk(&source, &device_name) {
+    let (out_device, out_is_default) = select_output_device(&host, output_device.as_deref());
+    if playback_would_loop(&source, &device_name, out_is_default) {
         log::warn!(
             "[capture] '{device_name}' is a monitor of a regular output — local \
              playback disabled to avoid a feedback loop. Capture the monitor of a \
-             dedicated 'shield' null sink to enable intercepted playback."
+             dedicated 'shield' null sink, or play to a non-default output, to \
+             enable intercepted playback."
         );
-    } else if let Some(out_device) = host.default_output_device() {
+    } else if let Some(out_device) = out_device {
+        let out_name = out_device.name().unwrap_or_else(|_| "unknown".to_string());
         match start_output(&out_device, Arc::clone(&state.sink)) {
-            Ok(out_stream) => *state.output_stream.lock().unwrap() = Some(SendStream(out_stream)),
-            Err(e) => log::warn!("[capture] output stream unavailable: {e}"),
+            Ok(out_stream) => {
+                log::info!("[capture] intercepted playback → '{out_name}'");
+                *state.output_stream.lock().unwrap() = Some(SendStream(out_stream));
+            }
+            Err(e) => log::warn!("[capture] output stream unavailable on '{out_name}': {e}"),
         }
     } else {
-        log::warn!("[capture] no default output device — playback disabled");
+        log::warn!("[capture] no output device — playback disabled");
     }
 
     log::info!("[capture] capture started for source={source}");
     Ok(())
+}
+
+/// The requested output device, else the default output. The flag is true
+/// when the default output is used (the only one that can feed a monitor
+/// back into capture, see `audio::routing`).
+fn select_output_device(host: &cpal::Host, requested: Option<&str>) -> (Option<cpal::Device>, bool) {
+    if let Some(name) = requested.filter(|n| !n.trim().is_empty()) {
+        let mut devices: Vec<cpal::Device> = host
+            .output_devices()
+            .map(|d| d.collect())
+            .unwrap_or_default();
+        let names: Vec<String> = devices.iter().map(|d| d.name().unwrap_or_default()).collect();
+        if let Some(i) = pick_output_device(&names, name) {
+            let is_default = host
+                .default_output_device()
+                .and_then(|d| d.name().ok())
+                .is_some_and(|d| d == names[i]);
+            return (Some(devices.swap_remove(i)), is_default);
+        }
+        log::warn!("[capture] output device '{name}' not found — using the default output");
+    }
+    (host.default_output_device(), true)
 }
 
 fn start_output(

@@ -39,6 +39,7 @@ fn main() {
             audio::capture::set_playback_config,
             // Device enumeration
             audio::devices::get_audio_devices,
+            audio::devices::get_output_devices,
             // OS-level permission request
             permissions::request_audio_permission,
         ])

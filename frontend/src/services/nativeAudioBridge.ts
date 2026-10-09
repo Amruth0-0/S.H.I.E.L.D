@@ -12,9 +12,10 @@
  *
  * Expected Tauri commands (defined in the native shell):
  *   - request_audio_permission(source: AudioSource) → NativePermissionState
- *   - start_audio_capture(source: AudioSource)       → void
+ *   - start_audio_capture(source: AudioSource, outputDevice?: string) → void
  *   - stop_audio_capture()                           → void
  *   - get_audio_devices()                            → string[]
+ *   - get_output_devices()                           → string[]
  *   - register_moderation_decision / set_playback_config — see
  *     chunkDecisionBridge.ts and playbackConfig.ts
  *
@@ -111,11 +112,15 @@ class NativeAudioBridge {
    *
    * Registers IPC event listeners for audio_chunk and capture_error, then
    * invokes the start_audio_capture Tauri command.
+   *
+   * `outputDevice` names where intercepted audio is played (see
+   * getOutputDevices); omitted or blank = the system default output.
    */
   async startCapture(
     source: AudioSource,
     onChunk: ChunkCallback,
     onError: ErrorCallback,
+    outputDevice?: string,
   ): Promise<void> {
     if (!isTauri()) {
       onError({
@@ -146,7 +151,7 @@ class NativeAudioBridge {
         ({ code, message }) => this._onError?.({ code, message }),
       );
 
-      await tauriInvoke('start_audio_capture', { source });
+      await tauriInvoke('start_audio_capture', { source, outputDevice: outputDevice || null });
       this._isCapturing = true;
     } catch (_err) {
       this._cleanup();
@@ -181,6 +186,19 @@ class NativeAudioBridge {
     if (!isTauri()) return [];
     try {
       return await tauriInvoke<string[]>('get_audio_devices');
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Returns available audio output device names (where intercepted audio
+   * can be played). Returns an empty array in browser-dev mode.
+   */
+  async getOutputDevices(): Promise<string[]> {
+    if (!isTauri()) return [];
+    try {
+      return await tauriInvoke<string[]>('get_output_devices');
     } catch {
       return [];
     }

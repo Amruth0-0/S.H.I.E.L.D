@@ -12,8 +12,13 @@
 //! # route the app to "shield_in"; S.H.I.E.L.D. captures "Monitor of shield_in"
 //! ```
 //!
-//! Any other monitor is assumed to be the default output's and local
-//! playback is disabled for that session (capture + moderation still run).
+//! Any other monitor is assumed to be the default output's, so playback to
+//! the default output is disabled for that session (capture + moderation
+//! still run). Playback to an explicitly chosen output device that is not the
+//! default (e.g. the `shield_out` sink, whose monitor a call app uses as its
+//! microphone) cannot loop back and is allowed.
+//!
+//! `scripts/setup_virtual_sink.sh` creates these devices.
 
 #![allow(dead_code)]
 
@@ -39,4 +44,19 @@ pub fn feedback_loop_risk(source: &str, capture_device: &str) -> bool {
     source == "system_audio"
         && is_monitor(capture_device)
         && !capture_device.to_lowercase().contains(SHIELD_SINK_HINT)
+}
+
+/// True when playback would loop into the capture device: only playback to
+/// the default output can feed a non-S.H.I.E.L.D. monitor (see module docs).
+pub fn playback_would_loop(source: &str, capture_device: &str, output_is_default: bool) -> bool {
+    output_is_default && feedback_loop_risk(source, capture_device)
+}
+
+/// Index of the output device named exactly `requested` (blank = none).
+pub fn pick_output_device(names: &[String], requested: &str) -> Option<usize> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return None;
+    }
+    names.iter().position(|n| n == requested)
 }
