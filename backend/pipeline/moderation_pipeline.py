@@ -133,6 +133,10 @@ class ModerationPipeline:
         """Run only the SER stage (with timeout handling)."""
         return await self._run_ser(pcm_bytes, sample_rate)
 
+    async def transcribe(self, pcm_bytes: bytes, sample_rate: int = 16000) -> ASRResult:
+        """Run only the ASR stage (with timeout handling); used by offline evaluation."""
+        return await self._run_asr(pcm_bytes, sample_rate)
+
     async def process(
         self,
         pcm_bytes: bytes,
