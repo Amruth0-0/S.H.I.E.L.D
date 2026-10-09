@@ -246,6 +246,8 @@ temperatures, sometimes until the 5 s timeout. With bounded decoding
 These numbers are not for the paper: noise produces empty transcripts, so the
 toxicity stage cost almost nothing. Re-run with recorded speech (Phase 2) on the
 demo laptop before choosing the buffer length.
+`python -m evaluation.live_eval --concat-for-latency DIR` builds that speech
+clip from the live test set (`inference-pipeline.md` → Live Evaluation).
 
 ## Perceived Delay Acceptability
 

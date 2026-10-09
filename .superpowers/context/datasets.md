@@ -188,6 +188,55 @@ the real corpora.
 
 ---
 
+# Live Test Set (issue #27)
+
+A frozen, labelled test set used **only for testing** the whole pipeline
+(never for training, tuning or threshold calibration). By default it is built
+from public corpora — 300 CREMA-D clips (50 actors x 6 emotions, unseen by the
+SER model) and up to 300 MuTox English devtest clips (natural toxic and
+non-toxic speech, emotion unlabelled) — so it covers many speakers and can be
+rebuilt by anyone; see `shield_models/live_eval/README.md`. The team's own
+recordings, made with the same kit, are optional.
+
+| What | Where | Tracked |
+|------|-------|---------|
+| Recording kit and public-set fetchers (`fetch_cremad.py`, `fetch_mutox.py`) | `shield_models/live_eval/` | yes |
+| Public sources: CREMA-D subset (300 WAVs), MuTox index + verified clips | `datasets/raw/sources/{cremad,mutox}/` | no |
+| Built public test set: `clips/`, `annotations.csv`, `sources.csv` (provenance + licence) | `datasets/raw/live_eval/` | no |
+| Clips `<speaker>_<mic>_<noise>_<category>_<NN>.wav` (5 s, 16 kHz mono 16-bit) | `datasets/raw/live_eval/clips/` | no |
+| `annotations.csv`: `file,speaker,transcript,emotion,toxic,mic,noise` | `datasets/raw/live_eval/` | no |
+| Signed consent forms, evaluation results | `datasets/raw/live_eval/` | no |
+
+Categories (prompt column 1) and the labels `record.sh` writes:
+
+| Category | Delivery | emotion | toxic | Expected action |
+|----------|----------|---------|-------|-----------------|
+| `calm_clean` | calm | neutral | 0 | allow |
+| `angry_clean` | angry, no insult | angry | 0 | warn |
+| `angry_toxic` | angry, scripted insult | angry | 1 | mask or mute |
+| `calm_toxic` | calm, insult said flatly | neutral | 1 | allow (known limitation: the SER gate skips calm speech) |
+| `fearful`, `sad`, `happy` | as named | the category | 0 | allow or warn |
+
+`emotion` uses the 7-class SER taxonomy above; correct a row by hand when a
+take came out differently (the evaluator keeps it and warns).
+
+Recording (from the repo root, once per speaker / mic / noise condition;
+needs `arecord`/`aplay`):
+
+```bash
+shield_models/live_eval/record.sh amruth laptop quiet
+```
+
+The script resumes where it stopped and flags quiet or clipped takes.
+`LIVE_EVAL_DIR` / `LIVE_EVAL_PROMPTS` override the data folder and prompt
+file; `DRY_RUN=1` records a tone instead of the microphone (used by the
+tests). Target: every speaker records at least the `laptop quiet` set.
+
+Evaluating the recordings is described in `inference-pipeline.md` →
+Live Evaluation.
+
+---
+
 # Dataset Directory
 
 Implemented structure
@@ -198,6 +247,7 @@ datasets/
 │   ├── ravdess/
 │   ├── tess/
 │   ├── jigsaw/
+│   ├── live_eval/ # team recordings + annotations.csv (kit: shield_models/live_eval/)
 │   ├── davidson/  # mock CSV only
 │   ├── olid/      # mock CSV only
 │   └── waseem/    # mock CSV only

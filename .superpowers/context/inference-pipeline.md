@@ -534,6 +534,68 @@ the raw data for false-positive analysis during Phase 1 evaluation.
 
 ---
 
+# Live Evaluation (labelled test set)
+
+`backend/evaluation/live_eval.py` scores the whole pipeline on the team's
+recordings (`datasets.md` → Live Test Set). From `backend/`, after
+`git lfs pull`:
+
+```bash
+PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval --validate-only
+PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval            # all clips
+PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval --limit 5  # smoke run
+```
+
+`--data` defaults to `datasets/raw/live_eval`, `--out` to `<data>/results`.
+`PIPELINE_MODE` defaults to `real`; `PIPELINE_MODE=mock` runs the flow
+without weights (report marked as mock).
+
+**Validation** (always first): every `annotations.csv` row must name an
+existing, readable clip of ≥ 0.5 s whose file name parses as
+`<speaker>_<mic>_<noise>_<category>_<NN>.wav` and agrees with the
+speaker/mic/noise columns, with an SER emotion label, `toxic` 0/1, a
+transcript and no duplicate. Failing rows are excluded and listed
+(`--strict` exits 1 instead). Warnings, kept: labels different from the
+category defaults, non-16 kHz-mono audio (resampled), clips without a row.
+
+**Path**: each clip is a fresh session replayed exactly like
+`POST /sessions/{id}/analyze`: 250 ms frames → `AudioChunker` → VAD →
+`run_inference_job` (SER → ASR debounce → ASR → toxicity → decision), no
+persistence. Two extra calls per clip sit outside the moderation path:
+toxicity on the annotated transcript, and Whisper on the whole clip
+(`ModerationPipeline.transcribe`) followed by toxicity.
+
+**Metrics** (`summary.json` / `summary.md`, plus `per_clip.csv` and
+`per_clip.json` with every chunk's SER scores and decisions):
+
+| Metric | Definition |
+|--------|------------|
+| SER accuracy, confusion matrix | Clip emotion = argmax of the mean SER probabilities over the clip's VAD speech chunks (`none` without speech) |
+| Toxicity P/R/F1 | toxic = label `toxic` or `offensive`; three inputs: `ground_truth_text`, `asr_text` (whole-clip Whisper), `pipeline` (any gated decision toxic) |
+| WER | Whole-clip Whisper vs annotated transcript; lower-cased, punctuation stripped; corpus WER = edits ÷ reference words |
+| Expected-action accuracy | Clip action = most severe decision (mute > mask > flag_for_review > warn > allow; allow if nothing triggered) vs the category's expected action; also reported without `calm_toxic`, and `calm_toxic_caught` = share of calm insults acted on anyway |
+| Trigger rate | Triggered ÷ speech chunks, and share of clips with any trigger |
+| Compute savings | 1 − ASR calls ÷ speech chunks (the gate plus the debounce) |
+| Latency p50/p95 | SER per speech chunk; ASR, toxicity, pipeline total per decision; whole-clip ASR; real-time factor. Model time only: queueing and delivery are `decision_latency.py`'s job |
+
+Every metric is also broken down per speaker, mic, noise and category. The
+report records hardware, git commit, the loaded models (file names, sizes,
+SHA-256) and the pipeline thresholds.
+
+**Latency on real speech**: `--concat-for-latency DIR [--categories ...]`
+(default `angry_clean angry_toxic`, optional `--gap` seconds of silence)
+joins those clips into `DIR/concat_<categories>.wav` and prints the
+`evaluation.decision_latency --wav` command to run on it
+(`delay-buffer-intercept.md`).
+
+First smoke run (2026-10-09, i5-1155G7, 3 `calm_clean` clips of one
+speaker; not a result): plumbing works, WER 0.04, SER p50 15 ms, Whisper
+p50 272 ms, savings 0.86, real-time factor 0.23 — but all three calm clips
+were classified `fearful` and got `warn`. Watch the `calm_clean` row once
+the full set is recorded.
+
+---
+
 # Structured Latency Instrumentation (Phase 2)
 
 In addition to the `[AUDIT]` log, every decision now emits a `[LATENCY]` JSON
