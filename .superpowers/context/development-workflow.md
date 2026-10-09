@@ -175,6 +175,18 @@ Testing may include:
 
 Do not assume code works because it compiles.
 
+Run the same suites CI runs before pushing:
+
+```bash
+cd backend && PYTHONPATH=..:. venv/bin/python -m pytest -q          # backend
+PYTHONPATH=. backend/venv/bin/python -m pytest shield_models/tests -q   # ML
+cd frontend && npx tsc -b && npx vitest run                            # frontend
+cd frontend/src-tauri && cargo test                                    # native shell
+```
+
+Tests that need real model weights skip without them. To run them, fetch the
+weights with `git lfs pull` and set `SHIELD_REAL_MODEL_TESTS=1`.
+
 ---
 
 # Step 7 — Update Documentation
@@ -242,6 +254,10 @@ test: add websocket integration tests
 
 Avoid generic commit messages.
 
+**At most 2 commits per branch** (for example: code + tests, then docs). If a
+branch has more, squash locally before pushing (`git reset --soft origin/main`,
+then recommit).
+
 Bad
 
 ```text
@@ -297,6 +313,29 @@ Merge only after:
 - CI passes (when available).
 
 Delete merged branches to keep the repository clean.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| Job | Runs |
+|-----|------|
+| Backend + ML tests | `pytest` for `backend/` and `shield_models/tests` (Python 3.12, CPU-only torch) |
+| Frontend | `npm ci`, `tsc -b`, `vitest run`, `vite build` |
+| Native shell | `cargo test --locked` (Tauri and ALSA system libraries) |
+
+CI does not download Git LFS model weights: they total about 540 MB, and GitHub's
+free LFS bandwidth is 1 GB per month. Tests that need real weights skip in CI and
+must be run locally (see Step 6). CI is test-only; it builds and deploys nothing.
+
+## Merge rules
+
+- Protect `main`: require the CI checks to pass and one approving review.
+- Never resolve merge conflicts in GitHub's web editor. Rebase or merge
+  `origin/main` locally, run the tests, then push. Two regressions reached `main`
+  through web-editor "Merge branch 'main'" commits (fixed in PR #51).
+- Merge with **Create a merge commit** or **Rebase and merge**, never **Squash**,
+  so stacked branches keep matching commit ids.
 
 ---
 

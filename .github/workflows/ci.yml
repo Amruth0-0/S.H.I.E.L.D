@@ -1,0 +1,109 @@
+# Test-only CI: runs every test suite on each pull request and push to main.
+# It builds and deploys nothing (deployment, issue #30, is out of scope).
+#
+# Model weights live in Git LFS (~540 MB) and are NOT downloaded here: the free
+# LFS bandwidth (1 GB/month) would run out within a few runs. Tests that need
+# real weights skip themselves (ModelUnavailableError / SHIELD_REAL_MODEL_TESTS);
+# run those locally after `git lfs pull`.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Backend + ML tests (pytest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HF_HUB_OFFLINE: "1"   # never download Hugging Face models in CI
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu   # CPU-only torch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Backend tests
+        working-directory: backend
+        env:
+          PYTHONPATH: "..:."
+        run: python -m pytest -q -rs
+
+      - name: shield_models tests
+        env:
+          PYTHONPATH: "."
+        run: python -m pytest shield_models/tests -q -rs
+
+  frontend:
+    name: Frontend (tsc, vitest, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - name: Type-check
+        run: npx tsc -b
+      - name: Unit tests
+        run: npx vitest run
+      - name: Production build
+        run: npx vite build
+
+  native-shell:
+    name: Native shell (cargo test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: System libraries for Tauri + cpal
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libsoup-3.0-dev libasound2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      # tauri::generate_context! needs frontendDist (../dist) to exist at compile time.
+      - name: Placeholder frontend build output
+        run: mkdir -p frontend/dist && echo '<!doctype html>' > frontend/dist/index.html
+
+      - name: cargo test
+        working-directory: frontend/src-tauri
+        run: cargo test --locked
