@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Save, CheckCircle, Server, Wifi, Brain, Mic,
   RefreshCw, FlaskConical, ChevronRight, AlertTriangle,
@@ -14,7 +14,10 @@ import {
   savePlaybackPrefs,
   type PlaybackPrefs,
   type SubstitutionMode,
+  loadOutputDevice,
+  saveOutputDevice,
 } from '../services/playbackConfig';
+import { nativeAudioBridge } from '../services/nativeAudioBridge';
 
 // ─── Threshold Types ──────────────────────────────────────────────────────────
 
@@ -332,6 +335,19 @@ const SettingsPage: React.FC = () => {
   );
   const [delaySaved, setDelaySaved] = useState(false);
   const [delayError, setDelayError] = useState<string | null>(null);
+  // Where intercepted audio plays ('' = system default output).
+  const [outputDevice, setOutputDevice] = useState<string>(() => loadOutputDevice());
+  const [outputDevices, setOutputDevices] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void nativeAudioBridge.getOutputDevices().then((names) => {
+      if (!cancelled) setOutputDevices(names);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const saveDelayPrefs = async () => {
     const prefs: PlaybackPrefs = {
@@ -340,6 +356,7 @@ const SettingsPage: React.FC = () => {
       substitutionMode: interceptMode,
     };
     savePlaybackPrefs(prefs);
+    saveOutputDevice(outputDevice);
     try {
       // Applies live in the native shell; outside Tauri it is applied the
       // next time capture starts in the desktop app.
@@ -610,6 +627,34 @@ const SettingsPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Output device for intercepted playback */}
+          <div className="flex items-center justify-between gap-4 border-t border-white/4 py-3">
+            <div>
+              <p className="text-sm font-medium text-white/70">Intercepted Audio Output</p>
+              <p className="text-xs text-white/30">
+                Where censored audio plays. Choose <span className="font-mono">shield_out</span> and
+                select <span className="font-mono">shield_mic</span> as the microphone in your call
+                app so the other side hears the censored audio. Applies when capture next starts.
+              </p>
+            </div>
+            <select
+              id="select-output-device"
+              value={outputDevice}
+              onChange={(e) => setOutputDevice(e.target.value)}
+              className="max-w-56 shrink-0 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/70"
+            >
+              <option value="">System default</option>
+              {outputDevice && !outputDevices.includes(outputDevice) && (
+                <option value={outputDevice}>{outputDevice} (not found)</option>
+              )}
+              {outputDevices.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <button

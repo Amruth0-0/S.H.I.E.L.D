@@ -61,8 +61,14 @@ Begin capturing audio from the specified source.
 **Input**
 
 ```json
-{ "source": "microphone" | "system_audio" }
+{ "source": "microphone" | "system_audio", "outputDevice": "CABLE Input (VB-Audio Virtual Cable)" | null }
 ```
+
+`outputDevice` is where the delay-buffered, intercepted audio is played (a name
+from `get_output_devices`); `null` or blank = the default output. The Settings
+page stores it as `shield_output_device`. An unknown name falls back to the
+default output. Playback to a chosen non-default output is never treated as a
+feedback-loop risk (`audio::routing::playback_would_loop`).
 
 **Output**: `void` (errors emitted via `capture_error` event)
 
@@ -76,11 +82,25 @@ Stop all active audio capture.
 
 ## `get_audio_devices`
 
-Enumerate available audio input/output devices.
+Enumerate available audio input devices.
 
 **Input**: none
 
 **Output**: `string[]` (device name list)
+
+## `get_output_devices`
+
+Enumerate available audio output devices, for the "Intercepted Audio Output"
+setting.
+
+**Input**: none
+
+**Output**: `string[]` (device name list)
+
+On Linux the shell's audio library (cpal, ALSA host) lists only ALSA names such
+as `default` and `pipewire`, not PipeWire/PulseAudio sinks. Linux routing is
+therefore done by `scripts/setup_virtual_sink.sh`, which moves the app's streams
+with `pactl` (see the root README).
 
 ## `register_moderation_decision`
 

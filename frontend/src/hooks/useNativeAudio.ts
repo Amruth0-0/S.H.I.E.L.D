@@ -5,7 +5,7 @@ import {
   recordCaptureTimestamp,
   startChunkDecisionBridge,
 } from '../services/chunkDecisionBridge';
-import { applyPlaybackConfig, loadPlaybackPrefs } from '../services/playbackConfig';
+import { applyPlaybackConfig, loadOutputDevice, loadPlaybackPrefs } from '../services/playbackConfig';
 import type {
   AudioSource,
   NativeAudioError,
@@ -130,6 +130,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
         setNativeError(error);
         setStatus('error');
       },
+      // Where intercepted audio plays ('' = system default output).
+      loadOutputDevice(),
     );
   }, []);
 
