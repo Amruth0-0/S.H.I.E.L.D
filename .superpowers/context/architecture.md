@@ -341,9 +341,10 @@ backend/pipeline/
     pipeline_config.py      — All tunable thresholds and weights (reads from Settings)
     ser_service.py          — SERInference ABC + MockSERInference + RealSERInference (SER v2 adapter)
     asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
+    asr_guard.py            — Hallucination guard on Whisper output (repeats, compression, log-prob, no-speech)
     toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + RealToxicityInference
     decision_engine.py      — Fusion score + label-tier rules (configurable mute/mask bands) + audit log
-    moderation_pipeline.py  — Orchestrator (SER → ASR → Toxicity → Decision)
+    moderation_pipeline.py  — Orchestrator (SER → ASR → guard → Toxicity → Decision)
     factory.py              — Builds the process-wide pipeline from Settings; per-model load status
     latency_logger.py       — [LATENCY] JSON record per decision
 ```
@@ -389,7 +390,9 @@ if runtime.ready:
 
 `app/websocket.py` keeps the receive loop free of inference.  Each speech
 chunk (after VAD) becomes an `InferenceJob` on a bounded per-session queue
-drained by a `SessionInferenceWorker` (`app/inference_worker.py`):
+drained by a `SessionInferenceWorker` (`app/inference_worker.py`); a pause of
+`PIPELINE_UTTERANCE_END_SILENCE_SECONDS` is enqueued as one non-speech marker
+(`submit_silence`) so the worker sees utterance ends in stream order:
 
 ```text
 receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(PIPELINE_INFERENCE_QUEUE_SIZE)
@@ -398,19 +401,32 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
                                                             │
                                          SER ─► not triggered → allow (latency log only)
                                           │
-                                       triggered ─► ASR debounce ─► ASR ─► toxicity ─► decision
-                                                                                         │
+                                          └─► segmenter: open utterance (any chunk triggered?)
+                                                 │ closed by silence marker / max length / idle flush
+                                                 ▼
+                                   ASR (whole utterance) ─► hallucination guard ─► toxicity ─► decision
+                                                                                                │
                                        crud.persist_moderation_event ◄───────────────────┤
                                        latency_logger.record ◄───────────────────────────┤
                                        {"type": "chunk_decision"} ─► shell intercept ◄──┤
                                        {"type": "moderation_event"} ─► dashboard ◄───────┘
 ```
 
-- The ASR context window (`PIPELINE_ASR_WINDOW_SECONDS`) is cut from
+- The ASR context (`max(PIPELINE_ASR_WINDOW_SECONDS,
+  PIPELINE_UTTERANCE_MAX_SECONDS)`) is cut from
   `RollingAudioBuffer.recent_audio()` at enqueue time, ending at the chunk.
-- ASR debounce: windows start where the previous ASR window ended and ASR is
-  skipped until `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` of new audio exist, so
-  overlapping chunks never re-transcribe the same audio.
+- ASR windows (`PIPELINE_ASR_SEGMENTATION`): `utterance` (default,
+  `UtteranceSegmenter`) transcribes each utterance that contains a
+  SER-triggered chunk once, when VAD silence ends it or at
+  `PIPELINE_UTTERANCE_MAX_SECONDS` (the next window overlaps the cut by
+  `PIPELINE_UTTERANCE_OVERLAP_SECONDS`); `debounce` (legacy, `AsrDebouncer`)
+  cuts non-overlapping windows of `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS`.  The
+  decision range ends at the window's last speech chunk and covers all
+  transcribed audio (`asr_window_range`).  See *Utterance Windows* in
+  `inference-pipeline.md`.
+- Hallucination guard (`pipeline/asr_guard.py`): degenerate Whisper output
+  (word repeats, compression ratio, low avg log-prob, high no-speech prob) is
+  logged and treated as an empty transcript, so it never reaches toxicity.
 - Only triggered (ASR-path) decisions are persisted and emitted; fast-path
   allows are recorded in the latency log only.
 - Pending jobs are discarded when the client disconnects, but an in-flight
@@ -420,9 +436,10 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   transaction nor hang the endpoint (`tests/test_ws_disconnect.py`).
 - Stage changes are sent as `processing_status` (`emotion_detection` →
   `transcription` → `toxicity_analysis` → `decision` → `idle`), deduplicated.
-- `run_inference_job` (SER → debounce → pipeline) is shared with
-  `POST /sessions/{id}/analyze`, which replays uploaded audio through the
-  same chunker/VAD path.
+- `run_inference_job` (SER → segmenter → pipeline) and `run_asr_request`
+  are shared with `POST /sessions/{id}/analyze`, which replays uploaded audio
+  through the same chunker/VAD/segmenter path (flushing the last utterance
+  when the upload ends).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
   `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
   `decisions_emitted`) are kept per session and cumulatively, exposed via
