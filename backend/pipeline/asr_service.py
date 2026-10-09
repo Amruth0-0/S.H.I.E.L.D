@@ -160,7 +160,16 @@ class WhisperASRService(ASRService):
     so concurrent first-calls do not load the model twice.
 
     Target latency: < 500 ms using whisper-tiny on CPU.
+
+    Decoding is bounded (see :attr:`DECODE_OPTIONS`): Whisper's defaults
+    detect the language and, when a decode fails its quality checks, retry at
+    up to six temperatures — on CPU that pushed some calls to the 5 s ASR
+    timeout (measured with ``evaluation/decision_latency.py``: p95 4.8 s vs
+    331 ms bounded). The pipeline is English-only.
     """
+
+    #: Single greedy decode in English, no conditioning on earlier text.
+    DECODE_OPTIONS = {"language": "en", "temperature": 0.0, "condition_on_previous_text": False}
 
     def __init__(self, model_size: str = "tiny", executor: Optional[Executor] = None) -> None:
         self._model_size = model_size
@@ -229,7 +238,8 @@ class WhisperASRService(ASRService):
 
             loop = asyncio.get_running_loop()
             result = await loop.run_in_executor(
-                self._executor, lambda: self._model.transcribe(audio_np, fp16=False)
+                self._executor,
+                lambda: self._model.transcribe(audio_np, fp16=False, **self.DECODE_OPTIONS),
             )
 
             elapsed_ms = (time.perf_counter() - start) * 1000.0
