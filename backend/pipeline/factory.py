@@ -122,14 +122,21 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         return RealSERInference(engine, executor), ModelStatus(True, "RealSERInference", detail=detail)
 
     def load_asr() -> tuple:
-        asr = WhisperASRService(model_size=cfg.WHISPER_MODEL_SIZE, executor=executor)
+        from shield_models.model_cache import resolve_whisper
+
+        # A cached checkpoint path loads offline; a bare size downloads on first use.
+        model = resolve_whisper(cfg.WHISPER_MODEL_SIZE, cfg.SHIELD_MODELS_CACHE_DIR)
+        asr = WhisperASRService(model_size=model, executor=executor)
         asr.load()
-        return asr, ModelStatus(True, "WhisperASRService", detail=f"whisper-{asr.model_size}")
+        source = "local cache" if model != cfg.WHISPER_MODEL_SIZE else "download cache"
+        return asr, ModelStatus(
+            True, "WhisperASRService", detail=f"whisper-{cfg.WHISPER_MODEL_SIZE} ({source})"
+        )
 
     def load_toxicity() -> tuple:
         from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
 
-        engine = ToxicityEngine()
+        engine = ToxicityEngine(models_cache_dir=cfg.SHIELD_MODELS_CACHE_DIR)
         tox = RealToxicityInference(
             engine,
             executor,

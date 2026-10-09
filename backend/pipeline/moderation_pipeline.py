@@ -75,7 +75,7 @@ import asyncio
 import time
 from typing import Awaitable, Callable, Optional
 
-from app.logger import logger
+from app.logger import describe_transcript, logger
 from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, SERResult
@@ -244,9 +244,11 @@ class ModerationPipeline:
             f"[ModerationPipeline] session={session_id} — "
             f"Pipeline complete in {total_ms:.1f}ms | "
             f"SER={ser_result.emotion}({ser_result.confidence:.2f}) | "
-            f"ASR='{asr_result.transcript[:60]}' | "
+            f"ASR=({describe_transcript(asr_result.transcript)}) | "
             f"Toxicity={toxicity_result.label}({toxicity_result.confidence:.2f})"
         )
+        if settings.LOG_TRANSCRIPTS:
+            logger.debug(f"[ModerationPipeline] session={session_id} — transcript={asr_result.transcript!r}")
 
         return self._engine.decide(
             session_id=session_id,
