@@ -7,7 +7,7 @@ Evaluate the moderation pipeline on the team's labelled live test set
 
 Each clip is replayed exactly like ``POST /sessions/{id}/analyze`` and the live
 WebSocket worker: 250 ms frames → ``AudioChunker`` (500 ms / 250 ms overlap) →
-VAD → ``run_inference_job`` (SER → ASR debounce → ASR → toxicity → decision),
+VAD → ``run_inference_job`` (SER → ASR segmenter → ASR → toxicity → decision),
 one fresh session per clip. Two extra calls per clip, outside the moderation
 path, isolate the text stages from the SER gate: the toxicity model on the
 ground-truth transcript, and Whisper on the whole clip (then toxicity on that).
@@ -435,26 +435,51 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     """Replay ``pcm`` through the live path, as ``POST /sessions/{id}/analyze`` does.
 
     Mirrors the loop in ``sessions/routes.py::analyze_audio`` minus persistence:
-    250 ms frames with consecutive seqs → AudioChunker → VAD → run_inference_job.
+    250 ms frames with consecutive seqs → AudioChunker → VAD → run_inference_job,
+    with the configured ASR segmenter (utterance windows by default) flushed
+    on silence and at the end of the clip.
     """
     from app.audio_buffer import RollingAudioBuffer  # noqa: PLC0415
     from app.chunk_processor import AudioChunker  # noqa: PLC0415
     from app.config import settings  # noqa: PLC0415
-    from app.inference_worker import AsrDebouncer, InferenceJob, run_inference_job  # noqa: PLC0415
+    from app.inference_worker import (  # noqa: PLC0415
+        InferenceJob,
+        asr_context_seconds,
+        build_segmenter,
+        run_asr_request,
+        run_inference_job,
+    )
     from app.vad import vad_detector  # noqa: PLC0415
 
     vad = vad or vad_detector
     bps = settings.bytes_per_sample
     chunker = AudioChunker(session_id)
-    buffer = RollingAudioBuffer(session_id)
-    debouncer = AsrDebouncer(int(settings.PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS * settings.SAMPLE_RATE) * bps)
-    asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * bps
+    asr_window_seconds = asr_context_seconds()
+    buffer = RollingAudioBuffer(session_id, history_seconds=asr_window_seconds)
+    segmenter = build_segmenter()
+    asr_window_bytes = int(asr_window_seconds * settings.SAMPLE_RATE) * bps
     counters: dict[str, int] = defaultdict(int)
 
     def count(name: str) -> None:
         counters[name] += 1
 
     run = ClipRun()
+
+    def apply(decision, request) -> None:
+        # A window's decision belongs to the last speech chunk it covers.
+        result = run.chunks[request.job.chunk_index]
+        result.action = decision.action
+        result.transcript = decision.transcript
+        result.toxicity_label = decision.toxicity_label
+        result.toxicity_confidence = decision.toxicity_confidence
+        result.asr_ms = decision.asr_latency_ms
+        result.toxicity_ms = decision.toxicity_latency_ms
+        result.total_ms = decision.total_latency_ms
+
+    async def run_request(request) -> None:
+        if request is not None:
+            apply(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE, count), request)
+
     started = time.perf_counter()
     step = settings.step_bytes
     for seq, offset in enumerate(range(0, len(pcm), step)):
@@ -463,9 +488,10 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
             is_speech, _ = vad.is_speech_chunk(chunk["pcm_data"])
             result = ChunkResult(index=len(run.chunks), start_ms=chunk["start_ms"], speech=is_speech)
             run.chunks.append(result)
-            if not is_speech:
-                continue
             end_byte = (chunk["start_sample"] + chunk["sample_count"]) * bps
+            if not is_speech:
+                await run_request(segmenter.on_silence(end_byte))
+                continue
             window, window_start = buffer.recent_audio(end_byte, asr_window_bytes)
             job = InferenceJob(
                 chunk_id=chunk["chunk_id"],
@@ -481,8 +507,8 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
                 end_chunk_idx=chunk["end_chunk_idx"],
             )
             debounced_before = counters["asr_debounced"]
-            ser, decision = await run_inference_job(
-                pipeline, session_id, job, debouncer, settings.SAMPLE_RATE, count=count
+            ser, decision, request = await run_inference_job(
+                pipeline, session_id, job, segmenter, settings.SAMPLE_RATE, count=count
             )
             result.emotion = normalise_emotion(ser.emotion)
             result.confidence = round(ser.confidence, 4)
@@ -490,14 +516,10 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
             result.ser_ms = ser.latency_ms
             result.scores = ser.raw_scores or {ser.emotion: ser.confidence}
             result.asr_debounced = counters["asr_debounced"] > debounced_before
-            if decision is not None:
-                result.action = decision.action
-                result.transcript = decision.transcript
-                result.toxicity_label = decision.toxicity_label
-                result.toxicity_confidence = decision.toxicity_confidence
-                result.asr_ms = decision.asr_latency_ms
-                result.toxicity_ms = decision.toxicity_latency_ms
-                result.total_ms = decision.total_latency_ms
+            if decision is not None and request is not None:
+                apply(decision, request)
+    # The clip ended mid-utterance: transcribe what is left.
+    await run_request(segmenter.flush())
     run.asr_calls = counters["asr_invocations"]
     run.asr_debounced = counters["asr_debounced"]
     run.wall_ms = round((time.perf_counter() - started) * 1000.0, 1)

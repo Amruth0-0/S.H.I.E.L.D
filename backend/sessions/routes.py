@@ -21,7 +21,7 @@ Design
 - ``analyze`` takes the file as the raw request body (``Content-Type`` names
   the format; see sessions/audio_file.py), decodes it to 16 kHz mono PCM and
   replays it through the live path's stages: 500 ms / 250 ms-overlap chunks
-  (AudioChunker) → VAD → SER → ASR debounce → ASR → toxicity → decision
+  (AudioChunker) → VAD → SER → utterance segmenter → ASR → guard → toxicity → decision
   engine (app.inference_worker.run_inference_job).  Triggered decisions are
   persisted exactly like live ones and returned as events.
 - Uploads may exceed MAX_REQUEST_BODY_BYTES: the body is capped at
@@ -42,7 +42,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
 from app.config import settings
-from app.inference_worker import AsrDebouncer, InferenceJob, run_inference_job
+from app.inference_worker import (
+    AsrRequest,
+    InferenceJob,
+    asr_context_seconds,
+    build_segmenter,
+    run_asr_request,
+    run_inference_job,
+)
 from app.logger import logger
 from app.moderation_events import decision_row_event, moderation_event_payload
 from app.vad import vad_detector
@@ -272,13 +279,24 @@ async def analyze_audio(
     started = time.perf_counter()
 
     chunker = AudioChunker(session_id)
-    buffer = RollingAudioBuffer(session_id)
-    debouncer = AsrDebouncer(
-        int(settings.PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
-    )
-    asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
+    asr_window_seconds = asr_context_seconds()
+    buffer = RollingAudioBuffer(session_id, history_seconds=asr_window_seconds)
+    segmenter = build_segmenter()
+    asr_window_bytes = int(asr_window_seconds * settings.SAMPLE_RATE) * settings.bytes_per_sample
 
     decisions: List[tuple[ModerationDecision, dict]] = []
+
+    async def record(decision: ModerationDecision, request: AsrRequest) -> None:
+        row, _ = await crud.persist_moderation_event(db, decision)
+        job = request.event_job
+        decisions.append((decision, moderation_event_payload(
+            decision,
+            event_id=str(row.id),
+            chunk_id=job.chunk_id,
+            start_sec=job.start_ms / 1000.0,
+            end_sec=job.end_ms / 1000.0,
+        )))
+
     best_ser: Optional[SERResult] = None
     chunks = speech_chunks = 0
     step = settings.step_bytes
@@ -289,10 +307,13 @@ async def analyze_audio(
         for chunk in chunker.process_buffer(buffer):
             chunks += 1
             is_speech, _ = vad_detector.is_speech_chunk(chunk["pcm_data"])
+            end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
             if not is_speech:
+                request = segmenter.on_silence(end_byte)
+                if request is not None:
+                    await record(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE), request)
                 continue
             speech_chunks += 1
-            end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
             window, window_start = buffer.recent_audio(end_byte, asr_window_bytes)
             job = InferenceJob(
                 chunk_id=chunk["chunk_id"],
@@ -307,21 +328,18 @@ async def analyze_audio(
                 start_chunk_idx=chunk["start_chunk_idx"],
                 end_chunk_idx=chunk["end_chunk_idx"],
             )
-            ser_result, decision = await run_inference_job(
-                pipeline, session_id, job, debouncer, settings.SAMPLE_RATE
+            ser_result, decision, request = await run_inference_job(
+                pipeline, session_id, job, segmenter, settings.SAMPLE_RATE
             )
             if best_ser is None or ser_result.confidence > best_ser.confidence:
                 best_ser = ser_result
-            if decision is None:
-                continue
-            row, _ = await crud.persist_moderation_event(db, decision)
-            decisions.append((decision, moderation_event_payload(
-                decision,
-                event_id=str(row.id),
-                chunk_id=job.chunk_id,
-                start_sec=job.start_ms / 1000.0,
-                end_sec=job.end_ms / 1000.0,
-            )))
+            if decision is not None and request is not None:
+                await record(decision, request)
+
+    # The upload ended mid-utterance: transcribe what is left.
+    request = segmenter.flush()
+    if request is not None:
+        await record(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE), request)
 
     session.bytes_received += len(pcm)
     session.chunks_produced += chunks

@@ -284,12 +284,24 @@ def test_summary_of_no_clips():
 
 # ── Live path with the mock pipeline ───────────────────────────────────────────
 
-def test_run_clip_follows_chunker_vad_and_asr_debounce():
+def test_run_clip_transcribes_whole_utterance():
     pcm = (_tone(3.0) * 32767).astype("<i2").tobytes()
     run = asyncio.run(run_clip(_pipeline(), pcm, "live_eval_test", vad=_AlwaysSpeech()))
     assert len(run.chunks) == 11                        # 12 frames of 250 ms → 11 overlapping 500 ms chunks
     assert len(run.speech_chunks) == 11
     assert all(c.triggered for c in run.speech_chunks)
+    # One 3 s utterance (< the 4 s max) → one ASR call when the clip ends.
+    assert run.asr_calls == 1 and len(run.decisions) == 1
+    assert run.decisions[0] is run.chunks[-1]            # decision lands on the utterance's last chunk
+    assert run.pipeline_toxic == 1 and run.action in ("mask", "mute")
+
+
+def test_run_clip_follows_legacy_asr_debounce(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
+    pcm = (_tone(3.0) * 32767).astype("<i2").tobytes()
+    run = asyncio.run(run_clip(_pipeline(), pcm, "live_eval_test", vad=_AlwaysSpeech()))
     # The debounce sends ASR only once ≥ 1 s of new audio exists, so far fewer calls than chunks.
     assert 0 < run.asr_calls < len(run.speech_chunks)
     assert run.asr_calls + run.asr_debounced == 11

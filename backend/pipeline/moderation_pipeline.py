@@ -23,7 +23,10 @@ Processing flow
                          fallback=True        success=True
                               │                    │
                               ▼                    ▼
-                        flag_for_review  ToxicityInference.classify()
+                        flag_for_review    hallucination guard ── degenerate/empty
+                                                   │                  │
+                                                   ▼                  ▼
+                                    ToxicityInference.classify()  no toxicity call
                                                    │
                                                    ▼
                                           DecisionEngine.decide()
@@ -46,11 +49,13 @@ When SER triggers, the caller passes up to ``config.asr_window_seconds`` of
 recent audio (``rolling_pcm_window``) from the session's ``RollingAudioBuffer``.
 This ensures Whisper receives enough context for a coherent transcript
 (rather than just the 500ms triggering chunk).  The live WebSocket path
-additionally trims the window so consecutive ASR calls never overlap
-(see ``app/inference_worker.py``).
+passes the whole utterance around the trigger instead (see
+``app/inference_worker.py``).  Whisper output then passes the hallucination
+guard (``pipeline/asr_guard.py``); rejected output is treated as an empty
+transcript and skips the toxicity stage.
 
 Callers that need to act on the SER result before deciding whether to run
-ASR (e.g. the WebSocket worker's ASR debounce) call :meth:`analyze_emotion`
+ASR (e.g. the WebSocket worker's utterance segmenter) call :meth:`analyze_emotion`
 first and pass the result to :meth:`process` via ``ser_result``.
 
 Usage
@@ -73,6 +78,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
 from app.logger import describe_transcript, logger
@@ -80,6 +86,7 @@ from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, SERResult
 from pipeline.asr_service import ASRService, ASRResult
+from pipeline.asr_guard import check_transcript
 from pipeline.toxicity_service import ToxicityInference, ToxicityResult
 from pipeline.decision_engine import DecisionEngine, ModerationDecision, decision_engine
 
@@ -226,6 +233,28 @@ class ModerationPipeline:
                 f"[ModerationPipeline] session={session_id} — "
                 f"ASR failed. Defaulting to flag_for_review."
             )
+            return self._engine.decide(
+                session_id=session_id,
+                ser_result=ser_result,
+                asr_result=asr_result,
+                toxicity_result=None,
+                config=self._config,
+                total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
+            )
+
+        # ── Hallucination guard: degenerate Whisper output → empty transcript ──
+        rejected = check_transcript(asr_result)
+        if rejected is not None:
+            logger.warning(
+                f"[ModerationPipeline] session={session_id} — "
+                f"ASR output rejected ({rejected}): '{asr_result.transcript[:80]}'. "
+                f"Treating as an empty transcript."
+            )
+            asr_result = replace(asr_result, transcript="", rejected_reason=rejected)
+        if not asr_result.transcript.strip():
+            total_ms = (time.perf_counter() - pipeline_start) * 1000.0
             return self._engine.decide(
                 session_id=session_id,
                 ser_result=ser_result,

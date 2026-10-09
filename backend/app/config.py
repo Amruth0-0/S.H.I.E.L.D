@@ -142,9 +142,30 @@ class Settings(BaseSettings):
     PIPELINE_INFERENCE_QUEUE_SIZE: int = 8
     # Chunks waiting longer than this are dropped instead of processed.
     PIPELINE_STALE_CHUNK_SECONDS: float = 2.0
-    # ASR debounce: only transcribe once at least this much audio has arrived
+    # Legacy "debounce" segmentation: only transcribe once at least this much audio has arrived
     # since the end of the previous ASR window (windows never overlap).
     PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS: float = 1.0
+    # How live ASR windows are cut (app/inference_worker.py):
+    #   "utterance" — one Whisper call per SER-triggered utterance, closed by
+    #                 VAD silence or the max length below (default);
+    #   "debounce"  — fixed non-overlapping windows of >= MIN_NEW_AUDIO (legacy,
+    #                 kept for A/B evaluation).
+    PIPELINE_ASR_SEGMENTATION: str = "utterance"
+    # Non-speech after the last speech chunk that closes an utterance.
+    PIPELINE_UTTERANCE_END_SILENCE_SECONDS: float = 0.5
+    # Longest audio sent to Whisper in one call; a longer utterance is cut here.
+    PIPELINE_UTTERANCE_MAX_SECONDS: float = 4.0
+    # After a max-length cut, the next window starts this far before the cut,
+    # so a word straddling the cut is transcribed whole at least once.
+    PIPELINE_UTTERANCE_OVERLAP_SECONDS: float = 0.5
+    # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
+    # check is treated as an empty transcript (no toxicity call).  The first
+    # two mirror Whisper's own decode-failure thresholds.
+    PIPELINE_ASR_MAX_COMPRESSION_RATIO: float = 2.4
+    PIPELINE_ASR_MIN_AVG_LOGPROB: float = -1.0
+    PIPELINE_ASR_MAX_NO_SPEECH_PROB: float = 0.8
+    # A word repeated this many times in a row ("H-H-H-H-H-H") is degenerate.
+    PIPELINE_ASR_MAX_WORD_REPEATS: int = 5
     # Threads shared by all sessions for blocking model calls.
     PIPELINE_INFERENCE_THREADS: int = 2
 
