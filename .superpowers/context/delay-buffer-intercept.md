@@ -153,6 +153,26 @@ CLI script to parse `[LATENCY]` log lines and compute p50/p95/p99 distributions.
 - Recommends a buffer length: `min(3 000, max(1 500, p99_total_ms × 1.2))`
 - Produces a formatted ASCII report for the research paper.
 
+## `evaluation/decision_latency.py`
+
+End-to-end benchmark for choosing the buffer length. It starts the backend
+in-process (throwaway SQLite DB, random secrets, real models), streams a clip
+through `/ws/audio` exactly as the shell does (seq-headed 250 ms frames, real
+time) and times each `chunk_decision` from the end of its last slot. Unlike
+`latency_analysis.py` (model time from logs), this includes queueing in the
+inference worker.
+
+```bash
+cd backend
+PYTHONPATH=..:. venv/bin/python -m evaluation.decision_latency --wav clip.wav --output latency.json
+PYTHONPATH=..:. venv/bin/python -m evaluation.decision_latency --synthetic 90   # hardware smoke test
+```
+
+Per buffer length it reports the share of decisions arriving while their last
+slot is still buffered ("in time") and the average share of each flagged range
+still muteable, and names the smallest buffer with at least 95% in time. Only
+clips that trigger the emotion model produce decisions.
+
 ## `evaluation/intercept_evaluation.py`
 
 CLI script to evaluate intercept effectiveness from a JSONL events file.
@@ -202,6 +222,30 @@ invoke('register_moderation_decision', {
 ## Buffer-Length Trade-off
 
 Compare 1.5 s / 2.0 s / 2.5 s buffer lengths against the same test session to produce a latency/accuracy trade-off table.  The `intercept_evaluation.py` script generates this table automatically.
+
+### First measurement (2026-10-09, synthetic input)
+
+`decision_latency.py --synthetic 90` (1 s quiet + 90 s loud noise) on an Intel
+Core i5-1155G7 laptop (8 CPUs), current `main`:
+
+| Measure | Value |
+|---------|-------|
+| Decisions | 45 |
+| Decision latency p50 / p95 / max | 784 / 4 792 / 5 314 ms |
+| Whisper p50 / max (from `[LATENCY]`) | 683 / 5 000 ms (the ASR timeout) |
+| SER per 0.5 s chunk, p50 | 32–46 ms |
+| In time at 2.0 s / 3.0 s / 5.0 s | 71% / 89% / 93% |
+| Range still muteable at 2.0 s | 49% |
+
+The tail comes from Whisper, called with default settings: it detects the
+language and, when a decode fails its quality checks, retries at up to six
+temperatures, sometimes until the 5 s timeout. With bounded decoding
+(`language="en"`, `temperature=0`) the same run gave p50 280 ms, p95 331 ms,
+100% in time even at 1.5 s, and 90% of each range muteable at 2.0 s.
+
+These numbers are not for the paper: noise produces empty transcripts, so the
+toxicity stage cost almost nothing. Re-run with recorded speech (Phase 2) on the
+demo laptop before choosing the buffer length.
 
 ## Perceived Delay Acceptability
 
