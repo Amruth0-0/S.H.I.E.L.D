@@ -453,6 +453,9 @@ Key design properties:
 - Cascade deletes: deleting a Session row removes all its decisions, audit entries, and audio segments atomically.
 - PRAGMA `foreign_keys=ON` is set per-connection for SQLite to enforce cascade behaviour.
 - Raw PCM audio is NOT stored — only derived scores, transcripts, and decision metadata.
+- Transcripts are never logged at INFO (length + SHA-256 prefix only; text at DEBUG with
+  `LOG_TRANSCRIPTS=true`). `TRANSCRIPT_RETENTION_DAYS` (default off) blanks older transcripts in
+  `decisions` and their audit payloads at startup / `python -m db.retention` (`db/retention.py`).
 
 Migration workflow (PostgreSQL / cloud):
 

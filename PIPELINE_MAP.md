@@ -292,7 +292,8 @@ backend/
 │   └── status.py               <- GET /status, GET/POST /sessions, GET/DELETE /sessions/{id}
 ├── tests/
 │   └── test_streaming.py       <- Pytest: health, chunker, VAD, WS streaming
-├── requirements.txt            <- Python dependencies
+├── requirements.txt            <- Pinned runtime dependencies
+├── requirements-dev.txt        <- Tests, training and notebook extras
 └── .env                        <- Runtime secrets (not committed)
 ```
 

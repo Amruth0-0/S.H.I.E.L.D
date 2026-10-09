@@ -25,7 +25,7 @@ The project is currently under active development with a focus on building a mod
 
 ### Machine Learning
 
-- Python 3.11
+- Python 3.12
 - PyTorch
 - Hugging Face Transformers
 - OpenAI Whisper
@@ -45,6 +45,117 @@ The project is currently under active development with a focus on building a mod
 - TypeScript
 - Vite
 - Tailwind CSS
+
+---
+
+## Getting Started (clean checkout)
+
+These steps take a fresh clone to a running system on one machine (Linux, macOS or
+Windows/WSL). After step 2 nothing needs the internet.
+
+### Prerequisites
+
+| Tool | Version | Used for |
+|------|---------|----------|
+| Git + [Git LFS](https://git-lfs.com) | any recent | ONNX model weights (~540 MB) |
+| Python | 3.12 | backend + ML models |
+| Node.js + npm | 20 | React frontend |
+| Rust (stable) + [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) | — | native desktop shell (audio capture) |
+
+On Debian/Ubuntu the Tauri and audio libraries are:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev libssl-dev pkg-config
+```
+
+### 1. Clone
+
+```bash
+git lfs install
+git clone https://github.com/Amruth0-0/S.H.I.E.L.D.git
+cd S.H.I.E.L.D
+```
+
+### 2. Backend environment
+
+```bash
+cd backend
+python3.12 -m venv venv
+source venv/bin/activate              # Windows: venv\Scripts\activate
+pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu   # tests, notebooks (optional)
+cd ..
+```
+
+`requirements.txt` is the pinned runtime set; `requirements-dev.txt` adds pytest,
+training and notebook extras. The CPU index keeps torch small (no CUDA).
+
+### 3. Models (one time, needs internet)
+
+```bash
+scripts/fetch_models.sh
+```
+
+This runs `git lfs pull` (SER + toxicity ONNX weights) and caches the Whisper `tiny`
+weights and the DistilBERT tokenizer into `models_cache/` (git-ignored). The backend
+loads them from there, so the demo runs offline. To guarantee that no Hugging Face
+request is attempted, also set `HF_HUB_OFFLINE=1` when starting the backend. Use
+`SHIELD_MODELS_CACHE_DIR` to put the cache elsewhere. If the cache is missing, the
+backend falls back to downloading on first start.
+
+### 4. Configure the backend
+
+```bash
+cp backend/.env.example backend/.env
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into JWT_SECRET_KEY
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into AUTH_SECRET_TOKEN
+```
+
+The server refuses to start with the built-in default secrets unless `DEBUG=true`.
+Every option is documented in [`backend/.env.example`](backend/.env.example);
+privacy options (`LOG_TRANSCRIPTS`, `TRANSCRIPT_RETENTION_DAYS`) are explained in
+[`backend/docs/retention_and_auth_policy.md`](backend/docs/retention_and_auth_policy.md).
+
+### 5. Run the backend
+
+```bash
+cd backend
+HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Check `http://127.0.0.1:8000/health`: `"ready": true` means SER, Whisper and the
+toxicity model all loaded (each stage reports its error otherwise). API docs are at
+`/docs`. `PIPELINE_MODE=mock` starts it with deterministic mock models instead.
+
+### 6. Run the desktop app
+
+```bash
+cd frontend
+cp .env.example .env        # points at http://localhost:8000
+npm ci
+npm run tauri:dev
+```
+
+Register an account in the app and sign in. (`npm run dev` serves the UI in a browser
+at `http://localhost:5173` without native audio capture.) Roles are explained in the
+retention and auth policy above.
+
+### 7. Run the tests
+
+```bash
+# backend (from backend/)
+PYTHONPATH=..:. venv/bin/python -m pytest -q
+# ML package (from the repository root)
+PYTHONPATH=. backend/venv/bin/python -m pytest shield_models/tests -q
+# frontend (from frontend/)
+npx tsc -b && npx vitest run
+# native shell (from frontend/src-tauri/)
+cargo test
+```
+
+Tests that need the real model weights skip themselves when they are missing;
+`SHIELD_REAL_MODEL_TESTS=1` runs the fully real smoke test. CI
+(`.github/workflows/ci.yml`) runs the same suites without the LFS weights.
 
 ---
 

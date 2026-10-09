@@ -84,21 +84,45 @@ At startup the server fails unless `DEBUG=true` when:
 
 ## 2. Data Retention Policy
 
-**Decision: Indefinite retention with user-initiated purge.**
+**Decision: Derived scores are kept until the user deletes them; transcripts can expire (`TRANSCRIPT_RETENTION_DAYS`, default off).**
 
 ### Rationale
 
-Phase 2 analytics (Issue #10) and the historical dashboard (Issue #11) require access to the full session history across multiple moderation runs. Imposing a short TTL would make trend analysis and false-positive research across sessions impossible.
+Phase 2 analytics (Issue #10) and the historical dashboard (Issue #11) require access to the full session history across multiple moderation runs, so scores, labels and actions have no TTL. Transcripts are different: they are the only stored field that records *what a speaker said*, and analytics over time does not need them. Deployments can therefore give transcripts a TTL without losing any history or metrics.
 
 ### Policy
 
 | Scope | Retention |
 |-------|-----------|
-| Moderation decisions | Indefinite (kept until user deletes) |
-| Audit log entries | Indefinite (cascade deleted with session) |
-| Audio segment metadata (VAD timing/speech ratio) | Indefinite |
-| Raw PCM audio bytes | **Not stored** (see below) |
+| Moderation decisions (scores, labels, action, latencies) | Kept until the user deletes the session |
+| Transcript text (`decisions.transcript` and the copy in the decision's audit payload) | `TRANSCRIPT_RETENTION_DAYS` days, then blanked; kept until deletion when unset (default) |
+| Audit log entries | Kept until the session is deleted (cascade) |
+| Audio segment metadata (VAD timing/speech ratio) | Kept until the session is deleted |
+| Raw PCM audio bytes | **Not stored** (see §3) |
 | User accounts | Until manually deleted by an administrator |
+
+### Transcript retention (TTL)
+
+Set `TRANSCRIPT_RETENTION_DAYS=<N>` (integer ≥ 1) in `backend/.env`. Transcripts of decisions created more than *N* days ago are replaced with an empty string — in the `decisions` row and in the `transcript` field of its `moderation_decision` audit payload. Everything else in the row stays.
+
+The purge (`db/retention.py`) runs:
+
+- at every server startup, before models load (logged as `[Retention] … blanked: X decision(s), Y audit entr(y/ies)`);
+- on demand, e.g. from a cron job on a long-running machine:
+
+  ```bash
+  cd backend && PYTHONPATH=..:. venv/bin/python -m db.retention
+  ```
+
+Code can call `purge_expired_transcripts(db, retention_days)` directly; it is idempotent and the caller commits.
+
+Blanked transcripts appear as `""` in the history, session and analytics APIs. The purge is irreversible.
+
+### Transcripts in logs
+
+Server logs never contain transcript text at INFO level. The pipeline's per-decision line logs only the transcript's length and a 12-character SHA-256 prefix (`ASR=(17 chars, sha256=…)`), which is enough to match a log line to a stored decision. `LOG_TRANSCRIPTS=true` additionally logs the text at DEBUG level and lowers the backend logger to DEBUG; use it only for local debugging.
+
+> Known gap: `WhisperASRService` (`pipeline/asr_service.py`) still logs the first 60 transcript characters at INFO in its own completion line. It is tracked separately and will move to the same summary.
 
 ### User-initiated purge
 
@@ -109,10 +133,6 @@ DELETE /history/sessions/{session_id}
 ```
 
 This permanently removes the session row and cascade-deletes all associated decisions, audit log entries, and audio segment metadata records. This operation is irreversible.
-
-### Future TTL
-
-If disk usage becomes a concern in longer deployments, a scheduled cleanup job (e.g., Celery beat) can be introduced to delete sessions older than a configurable TTL. This is a future-phase concern and no TTL is enforced in Phase 2.
 
 ---
 
@@ -134,7 +154,7 @@ If disk usage becomes a concern in longer deployments, a scheduled cleanup job (
 Every moderation decision persists the following derived data:
 
 - Emotion label and confidence score
-- Transcript (text output from Whisper ASR)
+- Transcript (text output from Whisper ASR) — subject to `TRANSCRIPT_RETENTION_DAYS` (§2)
 - Toxicity label and confidence score
 - Fusion score and final action
 - Latency breakdown (SER / ASR / Toxicity / total)

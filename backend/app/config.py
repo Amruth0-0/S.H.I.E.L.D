@@ -1,4 +1,5 @@
 from typing import List, Literal, Optional
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -120,6 +121,20 @@ class Settings(BaseSettings):
 
     # Whisper model size: tiny | base | small | medium | large
     WHISPER_MODEL_SIZE: str = "tiny"
+    # Local model cache filled by scripts/fetch_models.sh (Whisper weights +
+    # toxicity tokenizer). None = $SHIELD_MODELS_CACHE_DIR or <repo>/models_cache;
+    # relative paths are resolved against the repository root. Models missing
+    # from the cache are downloaded on first use as before.
+    SHIELD_MODELS_CACHE_DIR: Optional[str] = None
+
+    # ── Privacy ───────────────────────────────────────────────────────────────
+    # Transcript text is never logged at INFO (only its length and a short hash).
+    # True additionally logs the text at DEBUG level — local debugging only.
+    LOG_TRANSCRIPTS: bool = False
+    # Blank stored transcripts (decisions + their audit entries) older than
+    # this many days, at startup and via db.retention.purge_expired_transcripts.
+    # None (default) keeps transcripts until their session is deleted.
+    TRANSCRIPT_RETENTION_DAYS: Optional[int] = Field(default=None, ge=1)
 
     # ── Live inference scheduling (per WebSocket session) ─────────────────────
     # Bounded queue between the receive loop and the inference worker; when

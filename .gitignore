@@ -79,3 +79,6 @@ datasets/metadata/jigsaw_manifest.json
 
 # ─── Claude Code ──────────────────────────────────────────────────────────────
 .claude/
+
+# ─── Local model cache (scripts/fetch_models.sh) ─────────────────────────────
+models_cache/

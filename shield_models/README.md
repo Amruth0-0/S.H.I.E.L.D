@@ -36,8 +36,21 @@ shield_models/
 ### Install Dependencies
 
 ```bash
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
 ```
+
+`backend/requirements.txt` holds the pinned runtime set (inference only);
+`requirements-dev.txt` adds tests, training and notebook extras.
+
+### Cache Models for Offline Use
+
+```bash
+scripts/fetch_models.sh   # git lfs pull + Whisper weights + DistilBERT tokenizer → models_cache/
+```
+
+`shield_models/model_cache.py` resolves the cached tokenizer/Whisper checkpoint
+(`SHIELD_MODELS_CACHE_DIR`, default `<repo>/models_cache`) and falls back to
+the Hugging Face Hub / Whisper download when they are absent.
 
 ### Generate Mock Data (Offline Testing)
 

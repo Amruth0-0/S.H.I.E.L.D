@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
-from app.logger import logger
+from app.logger import enable_transcript_debug_logging, logger
 from app.websocket import router as websocket_router
 from routes.health import router as health_router
 from routes.status import router as status_router
@@ -29,6 +29,9 @@ async def lifespan(app: FastAPI):
         logger.warning("[Config] DEBUG mode enabled — insecure defaults are permitted. Do not use in production.")
     if settings.static_ws_token_enabled:
         logger.warning("[Config] ALLOW_STATIC_WS_TOKEN enabled — /ws/audio accepts the shared static secret.")
+    if settings.LOG_TRANSCRIPTS:
+        enable_transcript_debug_logging()
+        logger.warning("[Config] LOG_TRANSCRIPTS enabled — transcript text is written to the log at DEBUG level.")
 
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
     logger.info(
@@ -48,6 +51,9 @@ async def lifespan(app: FastAPI):
     from db.session import init_db
     await init_db()
     logger.info(f"[DB] Persistence layer ready — {settings.async_database_url.split('?')[0]}")
+
+    from db.retention import purge_expired_transcripts_on_startup
+    await purge_expired_transcripts_on_startup()
 
     # Load moderation models up front so the first session does not pay the
     # cost and GET /health reports real readiness from the start.

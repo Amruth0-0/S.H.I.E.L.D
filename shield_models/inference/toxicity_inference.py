@@ -25,6 +25,7 @@ from shield_models.inference.artifacts import (
     first_real_weights,
     require_weights,
 )
+from shield_models.model_cache import resolve_tokenizer
 from shield_models.pipeline.thresholds import load_thresholds
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,10 @@ class ToxicityInference:
             ``DEFAULT_MODEL_CANDIDATES``.
         censor_threshold: Score at or above which ``censor_flag`` is set.
         tokenizer_name: Hugging Face tokenizer matching the exported model.
+            Loaded from the local model cache when present (see
+            :mod:`shield_models.model_cache`), else from the Hub.
+        models_cache_dir: Model cache directory; ``None`` uses
+            ``$SHIELD_MODELS_CACHE_DIR`` or ``<repo>/models_cache``.
         thresholds_path: Calibrated ``thresholds.json``; its
             ``toxicity_temperature`` scales logits (T=1.0 when missing).
 
@@ -73,6 +78,7 @@ class ToxicityInference:
         censor_threshold: float = TOXICITY_CENSOR_THRESHOLD,
         tokenizer_name: str = "distilbert-base-uncased",
         thresholds_path: Optional[Union[str, Path]] = None,
+        models_cache_dir: Optional[Union[str, Path]] = None,
     ) -> None:
         if not _ORT_AVAILABLE:
             raise ModelUnavailableError("onnxruntime is not installed; toxicity model cannot run.")
@@ -90,7 +96,7 @@ class ToxicityInference:
         )
 
         try:
-            self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+            self._tokenizer = AutoTokenizer.from_pretrained(resolve_tokenizer(tokenizer_name, models_cache_dir))
         except Exception as exc:  # noqa: BLE001 — network / cache errors
             raise ModelUnavailableError(f"Could not load tokenizer '{tokenizer_name}': {exc}") from exc
 
