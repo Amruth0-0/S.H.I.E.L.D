@@ -1,9 +1,9 @@
 """
 Tests for the training entry points.
 
-The real entry points must fail clearly (they are not implemented), and the
-smoke tests must write only to a temporary directory, never to
-``shield_models/exported``.
+The toxicity entry points must fail clearly (they are not implemented), the
+SER CLI must refuse to run without a manifest, and the smoke tests must write
+only to a temporary directory, never to ``shield_models/exported``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from shield_models.training.train_toxicity import ToxicityTrainer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULES = [
-    "shield_models.training.train_ser",
     "shield_models.training.train_toxicity",
     "shield_models.training.hyperparameter_search",
 ]
@@ -37,7 +36,6 @@ def _exported_snapshot() -> dict:
 
 
 @pytest.mark.parametrize("call", [
-    lambda: SERTrainer().train(),
     lambda: ToxicityTrainer().train(),
     lambda: ToxicityHPO().run_search(),
 ])
@@ -54,6 +52,15 @@ def test_cli_without_smoke_flag_exits_nonzero(module):
     )
     assert proc.returncode == 2
     assert "not implemented" in proc.stderr
+
+
+def test_ser_cli_requires_manifest():
+    proc = subprocess.run(
+        [sys.executable, "-m", "shield_models.training.train_ser"],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 2
+    assert "--manifest is required" in proc.stderr
 
 
 def test_smoke_output_dir_refuses_exported():

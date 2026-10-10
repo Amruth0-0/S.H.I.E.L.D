@@ -47,6 +47,32 @@ recall 0.825, F1 0.776 (40 clips). The anger-threshold figures in `ser_w2v_evalu
 
 The int8 models' accuracy has **not been measured**; all accuracy figures above are for the fp32 model.
 
+### Accuracy on short windows (validation, 2026-10-10)
+
+The live path scores 0.5 s chunks; the model was trained on whole utterances. Measured with
+`python -m shield_models.ser.eval_windows` on the RAVDESS validation actors of the reproducible split
+(actors 05 and 14, 120 clips), `ser_w2v_full_int8.onnx`, T = 1.0, trigger threshold 0.40, windows with
+half-window hop, windows more than 25 dB below the clip's loudest window dropped (stand-in for VAD).
+"False triggers" = windows of neutral/happy/sad/surprised clips whose `max P(angry, disgust, fearful)` ≥ 0.40.
+
+| Window | Clean: accuracy (macro-F1) | Clean: trigger recall / false triggers | Mic + 10 dB noise: accuracy | Mic + noise: trigger recall / false triggers |
+|--------|----------------------------|-----------------------------------------|-----------------------------|----------------------------------------------|
+| Full clip | 92.5 % (0.917) | 100 % / 2.8 % | 74.2 % | 75.0 % / 12.5 % |
+| 1.0 s | 46.0 % (0.401) | 75.4 % / 31.2 % | 37.9 % | 58.4 % / 26.6 % |
+| 0.5 s | 35.5 % (0.292) | 73.6 % / 37.9 % | 25.8 % | 48.9 % / 35.8 % |
+
+Caveats: the shipped model's own training/validation actors were not recorded and cannot be recovered
+(per-actor accuracy does not separate seen from unseen actors), so actors 05 and 14 may have been in its
+training set and the absolute figures are optimistic. The full-clip → window **drop** on the same clips is the
+measured effect. Under mic + noise the energy gate keeps noise-only windows, which lowers those window figures.
+On 0.5 s windows the predictions collapse onto fearful / angry / surprised (85 % of clean windows), so more than a
+third of non-aggressive speech windows would forward audio to ASR.
+
+**TESS "pleasant surprise".** The shipped model predicts *happy* for 88 % of TESS `ps` clips, including clips
+from its training speakers, and every TESS validation error is `surprised → happy`. The recorded 100 % TESS
+test accuracy is consistent with the original run having labelled TESS `ps` as happy (an inference; the
+training code is lost).
+
 ### Calibration and threshold
 
 Source: `ser_w2v_meta.json`, `decisions_log_entry.md` item 5.
@@ -57,6 +83,7 @@ Source: `ser_w2v_meta.json`, `decisions_log_entry.md` item 5.
 | Temperature, degraded audio | T = 1.0 | Left uncalibrated. A validation-fitted value did not transfer to test in an earlier run, so this choice was informed by test results |
 | Temperature in deployment | T = 1.0 | The module cannot tell clean from degraded audio. Backend default `PIPELINE_SER_TEMPERATURE="degraded"`; `meta.anger_threshold_condition` records it |
 | Anger threshold | 0.40 | Chosen on validation at T = 1.0 (highest threshold within 0.005 F1 of the best) |
+| Re-calibration (2026-10-10) | T(clean) = 0.743, threshold 0.50 | `shield_models/ser/calibrate_thresholds.py` on the reproducible validation split (484 clips, int8): F1 0.958 at 0.50 vs 0.950 at 0.40 for `max P(angry, disgust, fearful)`. Not applied to `ser_w2v_meta.json`; see `shield_models/README.md` |
 
 ### Latency (measured)
 
@@ -133,7 +160,7 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 | Claim | Status |
 |-------|--------|
 | Accuracy on live calls (spontaneous speech, real microphones and noise) | Not yet measured |
-| SER accuracy on 0.5 s live chunks (the model was trained and tested on whole utterances) | Not yet measured |
+| SER accuracy on 0.5 s live chunks | Measured on validation (see *Accuracy on short windows*); not on live calls |
 | Accuracy of the int8 SER and toxicity models | Not yet measured |
 | Toxicity accuracy on Whisper transcripts | Not yet measured |
 | End-to-end latency (audio in → decision) | Not yet measured |
@@ -150,7 +177,8 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 - **Small, tuned-on validation set.** Layer, head, calibration and threshold were chosen on a validation set with
   only 2 RAVDESS actors. The degraded test conditions are simulated, not real recordings.
 - **Chunk length mismatch.** SER v2 was trained on whole utterances but the live pipeline scores
-  0.5 s chunks. Its accuracy at that length is unmeasured.
+  0.5 s chunks. On validation, accuracy falls from 92.5 % (full clip) to 46.0 % (1 s) and 35.5 % (0.5 s), and
+  the false-trigger rate rises from 2.8 % to 31–38 % (see *Accuracy on short windows*).
 - **Calm abuse is never transcribed.** ASR and toxicity run only when SER flags anger. Abuse spoken calmly is
   never transcribed or scored, so it is never censored.
 - **Toxicity domain.** The classifier was trained on written Wikipedia talk-page comments, not speech
@@ -167,13 +195,19 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 
 ## Reproducibility
 
-Neither model was trained by code in this repository. `shield_models/training/` contains entry points that
-raise `TrainingNotImplementedError`, and `--smoke-test` checks that only write to a temporary directory.
+The toxicity model was not trained by code in this repository; `train_toxicity.py` raises
+`TrainingNotImplementedError`. SER v2 now has a committed recipe (`shield_models/README.md` →
+*SER v2 — Reproducible Recipe*).
 
-| Model | Where training happened | What the repo holds |
-|-------|-------------------------|---------------------|
-| SER v2 | External Colab notebook (not in the repo) | Evaluation, latency, layer sweep, decisions log, exported ONNX |
+| Model | Where the released weights were trained | What the repo holds |
+|-------|------------------------------------------|---------------------|
+| SER v2 | External Colab notebook (not in the repo) | Recipe that rebuilds the architecture, preprocessing, labels, export and int8 quantisation (`shield_models/ser/`, `training/train_ser.py`), dataset scripts, `calibrate_thresholds.py`; evaluation, latency, layer sweep, decisions log, exported ONNX |
 | Toxicity | External run (not in the repo) | Training log, test metrics, exported ONNX |
+
+SER v2 rebuild check: the public `facebook/wav2vec2-base` weights (frozen, first 3 layers) plus the head, `mu`
+and `sd` read from `ser_w2v_full.onnx` reproduce its logits to ≤ 1.2e-5. Not recoverable from the shipped files:
+the head's training hyperparameters, the exact augmentation parameters and the original RAVDESS/TESS split
+lists. A rerun of the recipe therefore produces a new model of the same architecture, not the same weights.
 
 ## Usage
 
