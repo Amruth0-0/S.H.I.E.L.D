@@ -71,8 +71,10 @@ threshold with a calibrated `fusion_theta`.
 ## D5. Test-only CI
 
 **Decision.** `.github/workflows/ci.yml` runs backend and ML pytest, the frontend
-type check, vitest and build, and `cargo test` on every pull request. It does not
-deploy and does not fetch Git LFS weights (tests needing them are skipped).
+type check, vitest and build, and `cargo test` on pull requests. Since
+2026-10-10, each job runs only when its area changed, and there is no second run
+on push to `main`. It does not deploy and does not fetch Git LFS weights (tests
+needing them are skipped).
 
 **Why.** Two merges in a row broke `main` on 2026-10-09. Branch protection is
 configured but not enforced on a private repository without GitHub Pro, so the

@@ -1,5 +1,10 @@
-# Test-only CI: runs every test suite on each pull request and push to main.
-# It builds and deploys nothing (deployment, issue #30, is out of scope).
+# Test-only CI: runs on pull requests only (merges into main are tested by the
+# PR run first, so there is no second run on push). It builds and deploys
+# nothing (deployment, issue #30, is out of scope).
+#
+# Each job runs only when the PR touches its part of the repository (see the
+# `changes` job); a docs-only PR runs nothing heavy. Editing this workflow runs
+# every job. "Run workflow" on the Actions tab (workflow_dispatch) also runs all.
 #
 # Model weights live in Git LFS (~540 MB) and are NOT downloaded here: the free
 # LFS bandwidth (1 GB/month) would run out within a few runs. Tests that need
@@ -10,16 +15,60 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+
+      - name: Match changed paths
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            files=".github/workflows/ci.yml"   # manual run: everything
+          else
+            files=$(git diff --name-only "$BASE_SHA"...HEAD)
+          fi
+          printf '%s\n' "$files"
+          # has PATTERN [EXCLUDE]: true if any changed file matches PATTERN
+          # (and not EXCLUDE), or if this workflow itself changed.
+          has() {
+            local hits
+            hits=$(grep -E "$1" <<<"$files" | grep -Ev "${2:-^$}" || true)
+            if [ -n "$hits" ] || grep -qx '.github/workflows/ci.yml' <<<"$files"; then
+              echo true
+            else
+              echo false
+            fi
+          }
+          {
+            echo "python=$(has '^(backend|shield_models|shield_analytics)/')"
+            echo "frontend=$(has '^frontend/' '^frontend/src-tauri/')"
+            echo "native=$(has '^frontend/src-tauri/')"
+          } | tee -a "$GITHUB_OUTPUT"
+
   python:
     name: Backend + ML tests (pytest)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -56,6 +105,8 @@ jobs:
 
   frontend:
     name: Frontend (tsc, vitest, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -82,6 +133,8 @@ jobs:
 
   native-shell:
     name: Native shell (cargo test)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

@@ -274,6 +274,17 @@ misc
 
 # Step 10 — Open a Pull Request
 
+Nothing is pushed to `main` directly; every change reaches it through a pull
+request. There is no `dev` or integration branch.
+
+| Change | Pull request |
+|--------|--------------|
+| Major implementation (a feature, a model change, a new subsystem) | Its own branch and PR |
+| Minor change (bug fix, docs, small improvement) | Collected with 3–4 others on one branch; one PR for the batch |
+
+A batch still has at most 2 commits, grouped by area (for example `fix: …` and
+`docs: …`), and its PR description lists every item.
+
 A pull request should answer:
 
 - What problem does this solve?
@@ -312,17 +323,25 @@ Merge only after:
 - Branch is up to date.
 - CI passes (when available).
 
-Delete merged branches to keep the repository clean.
+Merged branches are deleted automatically (repository setting *Automatically
+delete head branches*).
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+`.github/workflows/ci.yml` runs on pull requests only. There is no second run when
+a PR is merged, because the PR run already tested that code. A `changes` job
+compares the PR with its base, and each test job runs only when its part of the
+repository changed:
 
-| Job | Runs |
-|-----|------|
-| Backend + ML tests | `pytest` for `backend/` and `shield_models/tests` (Python 3.12, CPU-only torch) |
-| Frontend | `npm ci`, `tsc -b`, `vitest run`, `vite build` |
-| Native shell | `cargo test --locked` (Tauri and ALSA system libraries) |
+| Job | Runs when the PR changes | Runs |
+|-----|--------------------------|------|
+| Backend + ML tests | `backend/`, `shield_models/`, `shield_analytics/` | `pytest` for `backend/` and `shield_models/tests` (Python 3.12, CPU-only torch) |
+| Frontend | `frontend/` except `src-tauri/` | `npm ci`, `tsc -b`, `vitest run`, `vite build` |
+| Native shell | `frontend/src-tauri/` | `cargo test --locked` (Tauri and ALSA system libraries) |
+
+A job that is not needed shows as *skipped*, which counts as passing. A docs-only
+PR runs only the `changes` job. Changing `ci.yml` itself runs every job, and so
+does **Run workflow** on the Actions tab.
 
 CI does not download Git LFS model weights: they total about 540 MB, and GitHub's
 free LFS bandwidth is 1 GB per month. Tests that need real weights skip in CI and
