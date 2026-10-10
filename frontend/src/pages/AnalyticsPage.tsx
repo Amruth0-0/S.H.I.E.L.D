@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   LineChart, Line,
   BarChart, Bar,
@@ -48,12 +49,16 @@ function StatCell({
 
 const AnalyticsPage: React.FC = () => {
   // Persisted, cross-session aggregates from /analytics/* …
-  const { totals, daily, sessions, isLoading, error, lastUpdated } = useAnalytics(30_000);
+  const { totals, daily, sessions, isLoading, hasLoaded, error, lastUpdated, refresh } = useAnalytics(30_000);
   // … and the live feed of the current browser session for per-event charts.
   const { events } = useModerationContext();
 
   const topSessions = useMemo(
-    () => [...sessions].sort((a, b) => b.total_decisions - a.total_decisions).slice(0, 10),
+    () =>
+      sessions
+        .filter((s) => s.total_decisions > 0)
+        .sort((a, b) => b.total_decisions - a.total_decisions)
+        .slice(0, 10),
     [sessions],
   );
 
@@ -108,12 +113,23 @@ const AnalyticsPage: React.FC = () => {
   return (
     <div className="flex flex-col gap-0">
       {/* Header */}
-      <div className="border-b border-white/6 px-8 py-5">
-        <h1 className="text-2xl font-black text-white">Analytics</h1>
-        <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
-          PERSISTED MODERATION METRICS · AUTO-REFRESH 30S
-          {lastUpdated && ` · UPDATED ${lastUpdated.toLocaleTimeString()}`}
-        </p>
+      <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
+        <div>
+          <h1 className="text-2xl font-black text-white">Analytics</h1>
+          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+            PERSISTED MODERATION METRICS · AUTO-REFRESH 30S
+            {lastUpdated && ` · UPDATED ${lastUpdated.toLocaleTimeString()}`}
+          </p>
+        </div>
+        <button
+          id="analytics-refresh-button"
+          onClick={() => void refresh()}
+          disabled={isLoading}
+          className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          Refresh
+        </button>
       </div>
 
       {error && (
@@ -122,71 +138,86 @@ const AnalyticsPage: React.FC = () => {
           className="mx-8 mt-4 rounded-lg border border-red-500/20 bg-red-950/20 px-4 py-2.5 text-xs text-red-300"
         >
           Could not load analytics: {error}
+          {hasLoaded && lastUpdated && (
+            <span className="text-red-300/60"> Showing data from {lastUpdated.toLocaleTimeString()}.</span>
+          )}
         </div>
       )}
 
-      {/* Stat Row (from /analytics/trends/totals and /analytics/sessions/summary) */}
-      <div className="grid grid-cols-3 divide-x divide-white/6 border-b border-white/6 md:grid-cols-7">
-        <StatCell label="SESSIONS" value={sessions.length} />
-        <StatCell label="DECISIONS" value={totals.total} />
-        <StatCell label="ALLOWED" value={totals.allow} valueColor="text-emerald-400" />
-        <StatCell label="WARNED" value={totals.warn} valueColor={totals.warn > 0 ? 'text-amber-400' : 'text-white'} />
-        <StatCell label="MASKED" value={totals.mask} valueColor={totals.mask > 0 ? 'text-purple-400' : 'text-white'} />
-        <StatCell label="MUTED" value={totals.mute} valueColor={totals.mute > 0 ? 'text-orange-400' : 'text-white'} />
-        <StatCell label="FLAGGED" value={totals.flag} valueColor={totals.flag > 0 ? 'text-red-400' : 'text-white'} />
-      </div>
-
-      {/* Persisted trend + per-session summary */}
-      {totals.total === 0 ? (
+      {!hasLoaded ? (
         <div className="flex h-40 items-center justify-center border-b border-white/6">
-          <p className="text-sm text-white/25">
-            {isLoading ? 'Loading analytics…' : 'No persisted decisions yet. Start a session or upload audio.'}
+          <p className="text-sm text-white/25" role={isLoading ? 'status' : undefined}>
+            {isLoading
+              ? 'Loading analytics…'
+              : 'Analytics are unavailable until the backend responds. Use Refresh to try again.'}
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 divide-x divide-white/6 border-b border-white/6 md:grid-cols-2">
-          <div className="px-8 py-6">
-            <p className="mb-4 text-xs font-medium tracking-widest text-white/40">DECISIONS PER DAY</p>
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={daily} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                <XAxis dataKey="date" tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
-                <Tooltip {...tooltipStyle} />
-                <Legend wrapperStyle={{ fontSize: 10 }} />
-                {(Object.keys(ACTION_COLORS) as (keyof typeof ACTION_COLORS)[]).map((action) => (
-                  <Bar key={action} dataKey={action} stackId="actions" fill={ACTION_COLORS[action]} />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div className="px-8 py-6">
-            <p className="mb-4 text-xs font-medium tracking-widest text-white/40">TOP SESSIONS</p>
-            <table className="w-full text-left text-xs">
-              <thead className="text-white/30">
-                <tr>
-                  <th className="pb-2 font-medium">Session</th>
-                  <th className="pb-2 text-right font-medium">Decisions</th>
-                  <th className="pb-2 text-right font-medium">Avg toxicity</th>
-                  <th className="pb-2 text-right font-medium">Avg fusion</th>
-                  <th className="pb-2 text-right font-medium">Dominant</th>
-                </tr>
-              </thead>
-              <tbody className="text-white/70">
-                {topSessions.map((row) => (
-                  <tr key={row.session_id} className="border-t border-white/5">
-                    <td className="max-w-[10rem] truncate py-1.5 font-mono" title={row.session_id}>{row.session_id}</td>
-                    <td className="py-1.5 text-right tabular-nums">{row.total_decisions}</td>
-                    <td className="py-1.5 text-right tabular-nums">{pct(row.avg_toxicity_conf)}</td>
-                    <td className="py-1.5 text-right tabular-nums">{pct(row.avg_fusion_score)}</td>
-                    <td className="py-1.5 text-right uppercase">{row.dominant_action ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <>
+        {/* Stat Row (from /analytics/trends/totals and /analytics/sessions/summary) */}
+        <div className="grid grid-cols-3 divide-x divide-white/6 border-b border-white/6 md:grid-cols-7">
+          <StatCell label="SESSIONS" value={sessions.length} />
+          <StatCell label="DECISIONS" value={totals.total} />
+          <StatCell label="ALLOWED" value={totals.allow} valueColor="text-emerald-400" />
+          <StatCell label="WARNED" value={totals.warn} valueColor={totals.warn > 0 ? 'text-amber-400' : 'text-white'} />
+          <StatCell label="MASKED" value={totals.mask} valueColor={totals.mask > 0 ? 'text-purple-400' : 'text-white'} />
+          <StatCell label="MUTED" value={totals.mute} valueColor={totals.mute > 0 ? 'text-orange-400' : 'text-white'} />
+          <StatCell label="FLAGGED" value={totals.flag} valueColor={totals.flag > 0 ? 'text-red-400' : 'text-white'} />
         </div>
+
+        {/* Persisted trend + per-session summary */}
+        {totals.total === 0 ? (
+          <div className="flex h-40 items-center justify-center border-b border-white/6">
+            <p className="text-sm text-white/25">
+              No persisted decisions yet. Start a live session or upload audio to see trends here.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 divide-x divide-white/6 border-b border-white/6 md:grid-cols-2">
+            <div className="px-8 py-6">
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">DECISIONS PER DAY</p>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={daily} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
+                  <XAxis dataKey="date" tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
+                  <Tooltip {...tooltipStyle} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  {(Object.keys(ACTION_COLORS) as (keyof typeof ACTION_COLORS)[]).map((action) => (
+                    <Bar key={action} dataKey={action} stackId="actions" fill={ACTION_COLORS[action]} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="px-8 py-6">
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">TOP SESSIONS</p>
+              <table className="w-full text-left text-xs">
+                <thead className="text-white/30">
+                  <tr>
+                    <th className="pb-2 font-medium">Session</th>
+                    <th className="pb-2 text-right font-medium">Decisions</th>
+                    <th className="pb-2 text-right font-medium">Avg toxicity</th>
+                    <th className="pb-2 text-right font-medium">Avg fusion</th>
+                    <th className="pb-2 text-right font-medium">Dominant</th>
+                  </tr>
+                </thead>
+                <tbody className="text-white/70">
+                  {topSessions.map((row) => (
+                    <tr key={row.session_id} className="border-t border-white/5">
+                      <td className="max-w-[10rem] truncate py-1.5 font-mono" title={row.session_id}>{row.session_id}</td>
+                      <td className="py-1.5 text-right tabular-nums">{row.total_decisions}</td>
+                      <td className="py-1.5 text-right tabular-nums">{pct(row.avg_toxicity_conf)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{pct(row.avg_fusion_score)}</td>
+                      <td className="py-1.5 text-right uppercase">{row.dominant_action ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        </>
       )}
 
       {/* Charts */}

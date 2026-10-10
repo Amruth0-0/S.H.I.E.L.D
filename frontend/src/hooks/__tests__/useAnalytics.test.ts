@@ -65,6 +65,7 @@ describe('useAnalytics', () => {
     expect(result.current.daily).toEqual([{ date: '2026-10-08', allow: 0, warn: 0, mask: 0, mute: 2, flag: 0 }]);
     expect(result.current.sessions.map((s) => s.session_id)).toEqual(['s1']);
     expect(result.current.lastUpdated).not.toBeNull();
+    expect(result.current.hasLoaded).toBe(true);
   });
 
   it('surfaces API errors', async () => {
@@ -76,5 +77,7 @@ describe('useAnalytics', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.error).toBe('Session expired. Please sign in again.');
     expect(result.current.totals.total).toBe(0);
+    // Never loaded: the page must show "unavailable", not "no decisions yet".
+    expect(result.current.hasLoaded).toBe(false);
   });
 });

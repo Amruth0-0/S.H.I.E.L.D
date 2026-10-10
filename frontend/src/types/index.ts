@@ -148,6 +148,8 @@ export interface ApiError {
   success: false;
   error: {
     message: string;
+    /** HTTP status as a string ("0" = unreachable), when known. */
+    code?: string;
   };
 }
 
@@ -194,6 +196,18 @@ export type NativeAudioErrorCode =
 
 export interface NativeAudioError {
   code: NativeAudioErrorCode;
+  message: string;   // human-readable, safe to surface in UI
+}
+
+/** Non-fatal fallbacks reported by the shell's `capture_warning` event. */
+export type NativeAudioWarningCode =
+  | 'loopback_fallback'       // no loopback device: capturing the default input
+  | 'output_device_missing'   // chosen Intercepted Audio Output not found
+  | 'playback_loop_guard'     // playback off to avoid an echo loop
+  | 'no_output_device';       // headless: nothing to play censored audio on
+
+export interface NativeAudioWarning {
+  code: NativeAudioWarningCode;
   message: string;   // human-readable, safe to surface in UI
 }
 

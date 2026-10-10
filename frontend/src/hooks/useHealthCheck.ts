@@ -8,6 +8,12 @@ interface HealthState {
   latencyMs: number | null;
   error: string | null;
   isChecking: boolean;
+  /** False until the first check finished (avoids an "offline" flash on load). */
+  hasChecked: boolean;
+  /** /health `pipeline.ready`: every model loaded (null when unknown/offline). */
+  modelsReady: boolean | null;
+  /** /health `pipeline.mode`: "real" or "mock" (null when unknown/offline). */
+  pipelineMode: string | null;
 }
 
 /**
@@ -22,6 +28,9 @@ export function useHealthCheck() {
     latencyMs: null,
     error: null,
     isChecking: false,
+    hasChecked: false,
+    modelsReady: null,
+    pipelineMode: null,
   });
 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -31,11 +40,15 @@ export function useHealthCheck() {
     const result = await healthApi.check();
 
     if (result.success) {
+      const pipeline = (result.data as { pipeline?: { ready?: boolean; mode?: string } }).pipeline;
       setState({
         isOnline: true,
         latencyMs: result.data.latencyMs,
         error: null,
         isChecking: false,
+        hasChecked: true,
+        modelsReady: typeof pipeline?.ready === 'boolean' ? pipeline.ready : null,
+        pipelineMode: pipeline?.mode ?? null,
       });
     } else {
       setState({
@@ -43,6 +56,9 @@ export function useHealthCheck() {
         latencyMs: null,
         error: result.error.message,
         isChecking: false,
+        hasChecked: true,
+        modelsReady: null,
+        pipelineMode: null,
       });
     }
   }, []);

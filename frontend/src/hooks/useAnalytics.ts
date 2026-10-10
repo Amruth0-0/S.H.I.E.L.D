@@ -70,6 +70,8 @@ interface AnalyticsState {
   daily: DailyActionPoint[];
   sessions: SessionSummaryRow[];
   isLoading: boolean;
+  /** True once one load succeeded; later failures keep the old data. */
+  hasLoaded: boolean;
   error: string | null;
   lastUpdated: Date | null;
 }
@@ -88,6 +90,7 @@ export function useAnalytics(refreshMs = 30_000) {
     daily: [],
     sessions: [],
     isLoading: true,
+    hasLoaded: false,
     error: null,
     lastUpdated: null,
   });
@@ -107,6 +110,7 @@ export function useAnalytics(refreshMs = 30_000) {
         daily: pivotDaily(daily.rows),
         sessions: sessions.rows,
         isLoading: false,
+        hasLoaded: true,
         error: null,
         lastUpdated: new Date(),
       });

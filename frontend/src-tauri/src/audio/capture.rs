@@ -20,8 +20,14 @@
 //! resampled back to the output device's native format.
 //!
 //! # IPC Events emitted
-//! - `audio_chunk`   → `AudioChunkPayload`
-//! - `capture_error` → `CaptureErrorPayload`
+//! - `audio_chunk`     → `AudioChunkPayload`
+//! - `capture_error`   → `CaptureErrorPayload` (capture stopped or broke)
+//! - `capture_warning` → `CaptureErrorPayload` (capture runs, but with a
+//!   fallback the user should know about, e.g. no loopback device)
+//!
+//! Failures before capture starts reject `start_audio_capture` with
+//! `"<code>: <message>"` instead (see `audio::guidance`). All messages are
+//! actionable and name the virtual-device setup for the OS.
 //!
 //! # Binary Frame Contract (native shell → backend)
 //! Each binary PCM frame sent over the webview WebSocket is prefixed with a
@@ -44,6 +50,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::dsp::{i16_to_f32, FrameAssembler, OutputResampler};
+use crate::audio::guidance;
 use crate::audio::routing::{pick_output_device, pick_system_audio_device, playback_would_loop};
 use crate::config::DelayBufferConfig;
 use crate::intercept::SubstitutionKind;
@@ -110,7 +117,8 @@ pub struct AudioChunkPayload {
     capture_ts: f64,
 }
 
-/// Emitted when a non-recoverable capture error occurs.
+/// Emitted as `capture_error` when a non-recoverable capture error occurs,
+/// and as `capture_warning` for a non-fatal fallback.
 #[derive(Serialize, Clone)]
 pub struct CaptureErrorPayload {
     code:    String,  // NativeAudioErrorCode matching frontend types
@@ -124,6 +132,20 @@ fn emit_error(app: &AppHandle, code: &str, message: &str) {
         code:    code.to_string(),
         message: message.to_string(),
     });
+}
+
+fn emit_warning(app: &AppHandle, code: &str, message: &str) {
+    log::warn!("[capture] {code}: {message}");
+    let _ = app.emit("capture_warning", CaptureErrorPayload {
+        code:    code.to_string(),
+        message: message.to_string(),
+    });
+}
+
+/// Logs a synchronous start failure and returns the command rejection.
+fn reject(code: &str, message: String) -> String {
+    log::error!("[capture] {code}: {message}");
+    guidance::command_error(code, &message)
 }
 
 fn unix_now() -> f64 {
@@ -146,6 +168,7 @@ where
     f32: FromSample<T>,
 {
     let mut scratch: Vec<f32> = Vec::new();
+    let err_device = device.name().unwrap_or_else(|_| "unknown".to_string());
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -155,7 +178,11 @@ where
         },
         move |err| {
             log::error!("[capture] stream error: {err}");
-            emit_error(&err_app, "capture_failed", &err.to_string());
+            emit_error(
+                &err_app,
+                guidance::CAPTURE_FAILED,
+                &guidance::capture_failed_message(&err_device, &err.to_string()),
+            );
         },
         None,
     )
@@ -222,8 +249,9 @@ fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfi
 /// pipeline (which assigns each chunk its `seq`) and emitted to the webview
 /// as `audio_chunk` events.
 ///
-/// Errors are surfaced via `capture_error` events rather than command return
-/// values so the frontend does not need to await-then-handle on the same call.
+/// Failures before the stream runs reject the command with
+/// `"<code>: <message>"` (`audio::guidance`); errors after that arrive as
+/// `capture_error` events, non-fatal fallbacks as `capture_warning` events.
 #[tauri::command]
 pub async fn start_audio_capture(
     source:        String,
@@ -238,12 +266,14 @@ pub async fn start_audio_capture(
     state.output_stream.lock().unwrap().take();
 
     let host = cpal::default_host();
+    let os = std::env::consts::OS;
 
     // Select device based on source type.
     let device = match source.as_str() {
         "microphone" => {
-            host.default_input_device()
-                .ok_or_else(|| "device_not_found".to_string())?
+            host.default_input_device().ok_or_else(|| {
+                reject(guidance::DEVICE_NOT_FOUND, guidance::device_not_found_message(os))
+            })?
         }
         "system_audio" => {
             // On Linux (PulseAudio/PipeWire) the monitor source appears as an
@@ -251,8 +281,15 @@ pub async fn start_audio_capture(
             // uses a separate host; on macOS a virtual driver is required.
             // Prefer the dedicated "shield" null-sink monitor (see
             // audio::routing); fall back to default input with a warning.
-            let mut devices: Vec<cpal::Device> =
-                host.input_devices().map_err(|e| e.to_string())?.collect();
+            let mut devices: Vec<cpal::Device> = host
+                .input_devices()
+                .map_err(|e| {
+                    reject(guidance::LOOPBACK_UNAVAILABLE, format!(
+                        "Could not list input devices ({e}). {}",
+                        guidance::virtual_device_setup(os)
+                    ))
+                })?
+                .collect();
             let names: Vec<String> = devices
                 .iter()
                 .map(|d| d.name().unwrap_or_default())
@@ -260,19 +297,36 @@ pub async fn start_audio_capture(
             match pick_system_audio_device(&names) {
                 Some(i) => devices.swap_remove(i),
                 None => {
-                    log::warn!("[capture] no monitor source found — using default input");
-                    host.default_input_device()
-                        .ok_or_else(|| "loopback_unavailable".to_string())?
+                    let fallback = host.default_input_device().ok_or_else(|| {
+                        reject(
+                            guidance::LOOPBACK_UNAVAILABLE,
+                            guidance::loopback_unavailable_message(os),
+                        )
+                    })?;
+                    let name = fallback.name().unwrap_or_else(|_| "unknown".to_string());
+                    emit_warning(
+                        &app,
+                        guidance::LOOPBACK_FALLBACK,
+                        &guidance::loopback_fallback_message(os, &name),
+                    );
+                    fallback
                 }
             }
         }
-        _ => return Err(format!("Unknown source: {source}")),
+        _ => {
+            return Err(reject(
+                guidance::CAPTURE_FAILED,
+                format!("Unknown audio source \"{source}\" (expected microphone or system_audio)."),
+            ))
+        }
     };
 
     let device_name = device.name().unwrap_or_else(|_| "unknown".to_string());
     log::debug!("[capture] using device: {device_name}");
 
-    let supported = pick_input_config(&device)?;
+    let supported = pick_input_config(&device).map_err(|e| {
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e))
+    })?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     log::info!(
@@ -336,19 +390,21 @@ pub async fn start_audio_capture(
         cpal::SampleFormat::F32 => build_input::<f32>(&device, &config, on_samples, app.clone()),
         cpal::SampleFormat::F64 => build_input::<f64>(&device, &config, on_samples, app.clone()),
         other => {
-            let msg = format!("unsupported input sample format {other:?}");
-            emit_error(&app, "capture_failed", &msg);
-            return Err(msg);
+            return Err(reject(
+                guidance::CAPTURE_FAILED,
+                guidance::capture_failed_message(
+                    &device_name,
+                    &format!("unsupported input sample format {other:?}"),
+                ),
+            ));
         }
     };
     let stream = built.map_err(|e| {
-        emit_error(&app, "capture_failed", &e.to_string());
-        e.to_string()
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e.to_string()))
     })?;
 
     stream.play().map_err(|e| {
-        emit_error(&app, "capture_failed", &e.to_string());
-        e.to_string()
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e.to_string()))
     })?;
 
     // Store the input stream so it stays alive (drop = stop).
@@ -356,13 +412,20 @@ pub async fn start_audio_capture(
 
     // ── Output stream: plays back delay-buffered, intercepted audio ───────────
     // Non-fatal if no output device exists (headless); capture still works.
-    let (out_device, out_is_default) = select_output_device(&host, output_device.as_deref());
+    let (out_device, out_is_default, missing_output) =
+        select_output_device(&host, output_device.as_deref());
+    if let Some(requested) = missing_output {
+        emit_warning(
+            &app,
+            guidance::OUTPUT_DEVICE_MISSING,
+            &guidance::output_device_missing_message(os, &requested),
+        );
+    }
     if playback_would_loop(&source, &device_name, out_is_default) {
-        log::warn!(
-            "[capture] '{device_name}' is a monitor of a regular output — local \
-             playback disabled to avoid a feedback loop. Capture the monitor of a \
-             dedicated 'shield' null sink, or play to a non-default output, to \
-             enable intercepted playback."
+        emit_warning(
+            &app,
+            guidance::PLAYBACK_LOOP_GUARD,
+            &guidance::playback_loop_guard_message(os, &device_name),
         );
     } else if let Some(out_device) = out_device {
         let out_name = out_device.name().unwrap_or_else(|_| "unknown".to_string());
@@ -374,7 +437,7 @@ pub async fn start_audio_capture(
             Err(e) => log::warn!("[capture] output stream unavailable on '{out_name}': {e}"),
         }
     } else {
-        log::warn!("[capture] no output device — playback disabled");
+        emit_warning(&app, guidance::NO_OUTPUT_DEVICE, &guidance::no_output_device_message());
     }
 
     log::info!("[capture] capture started for source={source}");
@@ -383,8 +446,12 @@ pub async fn start_audio_capture(
 
 /// The requested output device, else the default output. The flag is true
 /// when the default output is used (the only one that can feed a monitor
-/// back into capture, see `audio::routing`).
-fn select_output_device(host: &cpal::Host, requested: Option<&str>) -> (Option<cpal::Device>, bool) {
+/// back into capture, see `audio::routing`); the last item names a requested
+/// device that was not found.
+fn select_output_device(
+    host: &cpal::Host,
+    requested: Option<&str>,
+) -> (Option<cpal::Device>, bool, Option<String>) {
     if let Some(name) = requested.filter(|n| !n.trim().is_empty()) {
         let mut devices: Vec<cpal::Device> = host
             .output_devices()
@@ -396,11 +463,11 @@ fn select_output_device(host: &cpal::Host, requested: Option<&str>) -> (Option<c
                 .default_output_device()
                 .and_then(|d| d.name().ok())
                 .is_some_and(|d| d == names[i]);
-            return (Some(devices.swap_remove(i)), is_default);
+            return (Some(devices.swap_remove(i)), is_default, None);
         }
-        log::warn!("[capture] output device '{name}' not found — using the default output");
+        return (host.default_output_device(), true, Some(name.trim().to_string()));
     }
-    (host.default_output_device(), true)
+    (host.default_output_device(), true, None)
 }
 
 fn start_output(

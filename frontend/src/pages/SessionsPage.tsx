@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useSessionContext } from '../context/SessionContext';
 import type { Session } from '../types';
@@ -10,6 +10,9 @@ import { formatTimestamp } from '../utils/formatters';
 
 function SessionRow({ session }: { session: Session }) {
   const navigate = useNavigate();
+  // GET /sessions reports live stream stats, not decision counts: show "—"
+  // instead of a fake 0 % until counts are known.
+  const hasCounts = session.eventCount > 0;
   const maxRisk = Math.round((session.flaggedCount / Math.max(session.eventCount, 1)) * 100);
 
   return (
@@ -24,15 +27,19 @@ function SessionRow({ session }: { session: Session }) {
       <td className="px-6 py-3.5 tabular-nums text-white/50">
         {formatTimestamp(session.startedAt)}
       </td>
-      <td className="px-6 py-3.5 tabular-nums text-white/70">{session.eventCount}</td>
+      <td className="px-6 py-3.5 tabular-nums text-white/70">{hasCounts ? session.eventCount : '—'}</td>
       <td className="px-6 py-3.5 tabular-nums">
-        <span
-          className={`font-semibold ${
-            maxRisk > 60 ? 'text-red-400' : maxRisk > 30 ? 'text-amber-400' : 'text-emerald-400'
-          }`}
-        >
-          {maxRisk}%
-        </span>
+        {!hasCounts ? (
+          <span className="text-white/30">—</span>
+        ) : (
+          <span
+            className={`font-semibold ${
+              maxRisk > 60 ? 'text-red-400' : maxRisk > 30 ? 'text-amber-400' : 'text-emerald-400'
+            }`}
+          >
+            {maxRisk}%
+          </span>
+        )}
       </td>
       <td className="px-6 py-3.5">
         <span
@@ -101,7 +108,10 @@ const SessionsPage: React.FC = () => {
       {/* Table */}
       {sessions.length === 0 && !isLoading ? (
         <div className="flex flex-col items-center gap-4 py-20 text-center">
-          <p className="text-sm text-white/25">No sessions yet.</p>
+          <p className="text-sm text-white/25">
+            No live sessions. Past sessions and their decisions are in{' '}
+            <Link to="/history" className="text-indigo-400 hover:underline">History</Link>.
+          </p>
           <button
             onClick={startSession}
             className="rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"

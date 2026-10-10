@@ -237,22 +237,32 @@ export function simulateUploadAnalysis(
     setTimeout(() => {
       dispatchProcessingStatus('idle', 0);
 
-      resolve({
+      const now = new Date().toISOString();
+      const event: ModerationEvent = {
+        id: `demo-upload-${Date.now()}`,
         sessionId: _sessionId || 'demo-upload-session',
-        eventId: `demo-upload-${Date.now()}`,
+        timestamp: now,
         transcript: s.transcript,
-        emotion: {
-          emotion: s.emotion,
-          confidence: s.emotionConfidence,
-          timestamp: new Date().toISOString(),
-        },
-        toxicity: {
-          label: s.toxicityLabel,
-          confidence: s.toxicityConfidence,
-          timestamp: new Date().toISOString(),
-        },
+        emotion: { emotion: s.emotion, confidence: s.emotionConfidence, timestamp: now },
+        toxicity: { label: s.toxicityLabel, confidence: s.toxicityConfidence, timestamp: now },
         severity: s.severity,
         action: s.action,
+        startSec: 0,
+        endSec: 12,
+      };
+      resolve({
+        sessionId: event.sessionId,
+        eventId: event.id,
+        transcript: event.transcript,
+        emotion: event.emotion,
+        toxicity: event.toxicity,
+        severity: event.severity,
+        action: event.action,
+        reason: 'Simulated decision (Demo Mode).',
+        events: [event],
+        chunksAnalyzed: 48,
+        speechChunks: 40,
+        durationSec: 12,
       });
     }, cumulativeDelay + 200);
   });
