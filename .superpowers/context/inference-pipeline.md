@@ -189,6 +189,25 @@ The utterance containing the triggering chunk is passed to Whisper once it
 ends (see *Utterance Windows*).  Whisper output then passes the
 *ASR Hallucination Guard* before it reaches the toxicity model.
 
+## ASR engines
+
+`ASR_ENGINE` selects the implementation behind `ASRService`
+(`pipeline/asr_service.py`); both use the bounded decoding of D7 (English,
+`temperature=0`, no conditioning on earlier text) and report the segment
+confidence the hallucination guard needs.
+
+| `ASR_ENGINE` | Service | Model setting | Runtime |
+|---|---|---|---|
+| `openai` | `WhisperASRService` | `WHISPER_MODEL_SIZE` (`tiny`) | openai-whisper on PyTorch, fp32 |
+| `faster` (default) | `FasterWhisperASRService` | `FASTER_WHISPER_MODEL` (`tiny.en`) | faster-whisper on CTranslate2, `FASTER_WHISPER_COMPUTE_TYPE` (`int8`), `beam_size=1`, `ASR_CPU_THREADS` threads (0 = library default) |
+
+Both load from the offline cache filled by `scripts/fetch_models.sh`
+(`models_cache/whisper/<size>.pt`, `models_cache/faster-whisper/<name>/`, Hub
+revisions pinned in `shield_models/model_cache.py`); a model missing from the
+cache is downloaded on first use.  Compare engines with
+`backend/evaluation/asr_benchmark.py` (WER and per-call latency on the frozen
+live test set); D13 records the measured numbers.
+
 Responsibilities:
 
 - Convert speech into text.
@@ -388,7 +407,7 @@ Target:
 | Audio Capture | < 20 ms | — |
 | Streaming | < 50 ms | — |
 | SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk; measured ≈ 24 ms p50 / 30 ms p95 per 500 ms chunk (int8, see below) |
-| Whisper (tiny, CPU) | < 500 ms | Runs only when SER triggers |
+| Whisper (faster-whisper tiny.en int8, CPU) | < 500 ms | Runs only when SER triggers; measured 597 ms p50 / 915 ms p95 per utterance under heavy background load (D13) |
 | Toxicity | < 80 ms (mock) / < 100 ms (real) | Runs only when ASR succeeds |
 | Decision Engine | < 20 ms | Pure logic, no IO |
 | Dashboard Update | < 50 ms | — |
@@ -548,7 +567,7 @@ rule (`warn` when SER triggered, never `mute`/`mask`).  The reason is kept on
 | Highest segment no-speech probability | `PIPELINE_ASR_MAX_NO_SPEECH_PROB` | 0.8 |
 
 The last two come from Whisper's segments (`ASRResult.avg_logprob`,
-`ASRResult.no_speech_prob`, filled by `WhisperASRService`) and are skipped for
+`ASRResult.no_speech_prob`, filled by both Whisper engines) and are skipped for
 engines that do not report them.  On 59 real MuTox speech clips whisper-tiny
 gave avg log-prob −0.19 … −0.85, no-speech ≤ 0.17 and compression ≤ 1.34, so
 the defaults leave margin for real speech; Whisper itself already returns no

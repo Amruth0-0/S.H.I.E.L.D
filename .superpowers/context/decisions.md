@@ -19,6 +19,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D10 | 2026-10-10 | Transcripts not logged; optional retention; offline model cache | #57 |
 | D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
 | D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
+| D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
 
 ---
 
@@ -170,6 +171,34 @@ interacts with D8.
 
 Deployment (Issue #30) and multilingual moderation are out of scope for this
 release. The system is English-only and runs locally.
+
+## D13. faster-whisper `tiny.en` (int8) as the ASR engine
+
+**Decision.** `ASR_ENGINE="faster"` (default) runs Whisper `tiny.en` on
+CTranslate2 through `faster-whisper`, int8 on CPU, with the bounded decoding of
+D7 plus `beam_size=1`. `ASR_ENGINE="openai"` restores openai-whisper `tiny`.
+
+**Why.** Since D11 a decision waits for the end of the utterance, so Whisper
+time decides whether the 2 s buffer (D8) can still mute in time.
+`backend/evaluation/asr_benchmark.py` on the 584-clip live test set (D9;
+whole-clip transcription, reporting only):
+
+| Engine | WER | CREMA-D | MuTox | p50 ms | p95 ms | Guard-rejected |
+|---|---|---|---|---|---|---|
+| openai-whisper `tiny` (before) | 12.2% | 12.0% | 12.3% | 735 | 1 151 | 3 |
+| **faster-whisper `tiny.en` int8** | **9.4%** | **6.6%** | **10.9%** | **597** | **915** | 0 |
+| faster-whisper `base.en` int8 | 7.8% | 4.2% | 9.7% | 1 163 | 1 717 | 1 |
+
+Intel i5-1155G7 (4 cores / 8 threads), 4 threads per call, engines interleaved
+clip by clip, run at `nice 10` while another evaluation kept the load average
+at 6–9 — absolute latencies are inflated, the comparison is not. `tiny.en`
+is 19% faster at p50 and 20% at p95 and cuts WER by 2.8 points; `base.en` is
+the most accurate but 1.6× slower than the old engine, too slow for the
+delay buffer on this CPU.
+
+**Not yet measured.** End-to-end `live_eval.py` (pipeline toxicity F1,
+decision latency) with the new engine; the guard thresholds were kept as
+they are.
 
 ---
 

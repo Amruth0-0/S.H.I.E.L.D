@@ -285,7 +285,7 @@ flowchart TD
     SER -- "not triggered" --> AL["allow (fast path, latency log only)"]
     SER --> SEG["Utterance segmenter<br/>end on 0.5 s silence, 4 s max, 0.5 s overlap"]
     S --> SEG
-    SEG -- "utterance with ≥ 1 triggered chunk" --> ASR["Whisper tiny<br/>en, greedy, no previous-text conditioning"]
+    SEG -- "utterance with ≥ 1 triggered chunk" --> ASR["Whisper tiny.en (faster-whisper, int8)<br/>en, greedy, no previous-text conditioning"]
     ASR --> G{"Hallucination guard"}
     G -- rejected --> E["empty transcript: no toxicity call"]
     G -- ok --> TOX["Toxicity: DistilBERT ONNX int8<br/>toxic ≥ 0.70, offensive ≥ 0.50"]
