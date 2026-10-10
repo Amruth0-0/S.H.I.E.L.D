@@ -128,9 +128,16 @@ Clean Audio
 
 # Step 4 — Speech Emotion Recognition (SER)
 
-Every speech chunk (500 ms, after VAD) is passed to the SER model.  On the
+Every speech chunk (500 ms, after VAD) is scored by the SER model.  On the
 live WebSocket path this happens on a per-session worker task, never on the
 receive loop (see "Live Scheduling" below).
+
+The model does not see only the 0.5 s chunk: it scores the last
+`PIPELINE_SER_WINDOW_SECONDS` (default **1.5 s**) of audio ending at the
+chunk's end, cut from the job's rolling window
+(`ser_service.ser_analysis_audio`).  Chunks still arrive every 250 ms, and
+the window only looks back, so no decision waits longer; the cost is SER
+compute (≈ 2.5× a 0.5 s window, see *Short-window trigger* below).
 
 SER v2 (`shield_models/inference/ser_inference.py`, metadata in
 `shield_models/exported/ser_w2v_meta.json`) is one self-contained ONNX graph —
@@ -158,8 +165,13 @@ Labels: neutral, happy, sad, angry, fearful, disgust, surprised.
 Trigger (emotion-aware): SER forwards audio to ASR only when
 
 ```text
-max(P(angry), P(disgust), P(fearful)) ≥ anger_threshold   (meta: 0.40, override: PIPELINE_SER_AGGRESSION_THRESHOLD)
+max(P(angry), P(disgust), P(fearful)) ≥ PIPELINE_SER_AGGRESSION_THRESHOLD   (default 0.60;
+                                                                            None = meta anger_threshold 0.40)
 ```
+
+The metadata's 0.40 was tuned on whole clips.  The live default 0.60 was
+chosen together with the 1.5 s window (decisions.md D14); change the two
+together.
 
 A confident "happy" or "surprised" prediction never triggers ASR.  When
 triggered, `SERResult.emotion/confidence` report the aggression emotion that
@@ -178,8 +190,63 @@ Example output:
 
 The backend treats the model as a black box behind `RealSERInference`.
 
-Known limitation: SER v2 was trained on whole utterances but runs on 500 ms
-chunks live; accuracy on short chunks has not been measured yet.
+## Short-window trigger
+
+SER v2 was trained on whole utterances.  On 0.5 s chunks its validation
+clip accuracy falls from 92.5% (full clips) to 35.5%, and almost any speech
+crosses the trigger: live, SER fired on 88% of the frozen test clips and
+calm sentences got `warn` 68% of the time.
+
+`shield_models/ser/live_trigger.py` replays the **validation** split
+(RAVDESS actors 05 and 14, TESS split by word; 484 clips) through the live
+chunking: 0.5 s chunks every 0.25 s, the backend's energy VAD, one clip = one
+utterance, the utterance goes to Whisper if any chunk fires.  Before the VAD,
+each clip is scaled so its loudest chunk is at −20 dBFS RMS; without that,
+the quiet RAVDESS recordings fail the absolute VAD threshold and most calm
+RAVDESS clips are never scored.  SER normalises the waveform itself, so the
+scaling changes only which chunks count as speech.
+
+Validation split, 484 clips (204 angry/disgust/fearful, 280 calm); "false
+trigger" = share of calm clips (neutral, happy, sad, surprised) sent to
+Whisper, "recall" = share of angry/disgust/fearful clips sent; "degraded" =
+mic band-limit + clipping + 10 dB white noise. Shipped int8 model, T = 1.0.
+
+| Option | Window | False trigger, calm utterances (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) | Disgust recall (clean / degraded) |
+|---|---|---|---|---|
+| shipped setting | 0.5 s | 77.9% / 89.3% | 99.5% / 98.5% | 98.5% / 95.6% |
+| (a) threshold 0.50 | 0.5 s | 61.4% / 76.1% | 95.1% / 91.2% | 85.3% / 79.4% |
+| (a) threshold 0.60 | 0.5 s | 46.1% / 62.5% | 84.8% / 74.5% | 61.8% / 48.5% |
+| (b) mean of 3 chunks | 0.5 s | 41.8% / 65.7% | 87.2% / 82.3% | 66.2% / 61.8% |
+| (b) 2-of-3 chunks @0.50 | 0.5 s | 30.7% / 50.7% | 77.5% / 70.1% | 51.5% / 44.1% |
+| (c) 1.0 s window @0.50 | 1 s | 41.1% / 60.4% | 99.5% / 93.1% | 100.0% / 79.4% |
+| (c) 1.5 s window @0.50 | 1.5 s | 31.4% / 43.6% | 99.5% / 95.1% | 100.0% / 89.7% |
+| **(c) 1.5 s window @0.60 (chosen)** | 1.5 s | 18.6% / 27.9% | 99.5% / 88.2% | 100.0% / 73.5% |
+| (b)+(c) 1.5 s + mean of 3 @0.50 | 1.5 s | 12.5% / 23.2% | 98.5% / 83.8% | 97.1% / 61.8% |
+| (d) reference: head re-trained, no crops | 0.5 s | 93.6% / 73.6% | 100.0% / 95.6% | 100.0% / 86.8% |
+| (d) reference + 1.5 s + mean of 3 | 1.5 s | 28.2% / 13.2% | 98.0% / 95.6% | 97.1% / 88.2% |
+
+The (d) rows use a head re-trained by the same recipe on the same train split
+(no crops), at T = 1.0; its probabilities are near-saturated at that
+temperature, so a higher threshold barely moves it. It is a reference for a
+re-trained model, not a candidate.
+
+Result: a 1.5 s window at threshold 0.60 (`single` rule) keeps the recall of
+the shipped setting on clean speech (99.5%) and cuts calm-utterance false
+triggers about 4× (77.9% → 18.6%; degraded 89.3% → 27.9%).  The price is
+recall on degraded audio (98.5% → 88.2%, mostly disgust).  If that matters
+more than compute, 0.50 with the same window keeps 95.1% degraded recall at
+43.6% degraded false triggers.  Temporal smoothing (`mean`/`k-of-n` over the last chunks) helps at
+0.5 s but adds little on top of the longer window, and needs per-utterance
+state, so it is not used live.  Re-training the head with short crops
+(`train_ser --crop-copies`) is implemented but was not evaluated in time
+(D14).
+
+Commands (validation only; the script refuses other splits):
+
+```bash
+python -m shield_models.ser.live_trigger --manifest ser_manifest.csv --data-root datasets/raw \
+    --model shield_models/exported/ser_w2v_full_int8.onnx --out runs/ser/live_trigger.json
+```
 
 ---
 
@@ -443,7 +510,13 @@ Hardware: 11th Gen Intel Core i5-1155G7 @ 2.50 GHz (4 cores / 8 threads),
 | `ser_w2v_full.onnx` (fallback) | 26.9 ms | 35.4 ms | 17.6–34.2 ms | 29.1–53.7 ms | ≈ 970 MB | 126 MB |
 
 Both are well inside the 150 ms real-model budget and below 10 % of real time
-(RTF ≈ 0.05).  int8 is only ~10 % faster here, but it is half the size and
+(RTF ≈ 0.05).
+
+Since D14 the live path scores a 1.5 s window per chunk.  Measured on the same
+laptop under heavy load (load average 13, 40 calls each, int8): 0.5 s → 46 ms
+p50 / 99 ms p95, 1.0 s → 66 / 111 ms, 1.5 s → 117 / 132 ms.  About 2.5× the
+0.5 s cost, still inside the 150 ms budget and the 250 ms chunk hop; re-measure
+on an idle machine with `benchmark_ser`.  int8 is only ~10 % faster here, but it is half the size and
 ~80 MB lighter in RAM, so it stays the default.  Run-to-run spread is large
 on this laptop (CPU frequency scaling + background load); re-measure on the
 demo machine.  Most of the RSS (~740 MB) is the `shield_models.inference`
