@@ -110,6 +110,12 @@ latency of p50 334 ms and p95 421 ms. 98.9% of decisions arrived within 2.0 s an
 97% of each flagged range could still be muted. To be re-measured on the public
 test set before the paper.
 
+**Update 2026-10-10.** With utterance windows (D11), real speech (284 MuTox clips)
+gives p50 769 ms and p95 990 ms. 99.3% of decisions still arrive within 2.0 s,
+but only 57% of each flagged range can still be muted at 2.0 s, against 81% at
+3.0 s and 96% at 4.0 s (`delay-buffer-intercept.md`). The buffer length is open
+again; re-measure with faster-whisper (D13) before deciding.
+
 **Trade-off.** A decision covers the audio of its ASR window. At 2.0 s, the start
 of a long flagged phrase may already have played; only the part still in the
 buffer can be masked or muted.

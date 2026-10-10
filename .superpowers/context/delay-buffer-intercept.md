@@ -249,6 +249,35 @@ demo laptop before choosing the buffer length.
 `python -m evaluation.live_eval --concat-for-latency DIR` builds that speech
 clip from the live test set (`inference-pipeline.md` → Live Evaluation).
 
+### Real speech with utterance windows (2026-10-10)
+
+`decision_latency.py --buffers 2 3 4 5` on the 284 MuTox clips (natural toxic and
+clean web speech) joined with 1 s gaps, about 25 minutes streamed in real time.
+`main` at PR #62: utterance windows (D11), openai-whisper `tiny`, Jigsaw toxicity.
+Same laptop; the other evaluation jobs held their heavy work during the run.
+Raw report: `datasets/raw/live_eval/latency_utterance/latency.json` (gitignored).
+
+| Measure | Value |
+|---------|-------|
+| Decisions | 428 |
+| Decision latency p50 / p95 / max (end of flagged audio → decision at the shell) | 769 / 990 / 3 603 ms |
+| Pipeline model time p50 / p95 | 351 / 536 ms |
+
+| Buffer | Decisions in time | Average share of the flagged range still muteable |
+|--------|-------------------|---------------------------------------------------|
+| 2.0 s | 99.3% | 56.6% |
+| 3.0 s | 99.5% | 80.6% |
+| 4.0 s | 100% | 96.1% |
+| 5.0 s | 100% | 99.8% |
+
+Almost every decision still arrives within 2 s. But a decision now covers a whole
+utterance (up to 4 s), and the start of that utterance has often already played.
+At 2.0 s only about half of each flagged range can still be muted; on the team's
+recordings with fixed 1 s windows it was 97%. Choosing between 2 s and 3 s is
+therefore a real trade-off between delay and how much of an insult is heard (D8).
+faster-whisper `tiny.en` (D13) cut ASR time by about 20% after this run; re-measure
+with it before fixing the buffer length.
+
 ## Perceived Delay Acceptability
 
 A 2 s delay falls within the range used by broadcast television (7 s) and is below the threshold that makes conversation feel artificial.  Per [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114), one-way delay up to 150 ms is preferred; up to 400 ms is acceptable for most applications.  For moderation (not conversation quality), a 2 s delay is an acceptable trade-off and is documented as such.

@@ -81,6 +81,21 @@ Licence: CC BY-NC-SA 4.0 (non-commercial).
 Use in SER v2: speaker-independent split. Test = 5 actors (300 clips), validation = 2 actors.
 RAVDESS test accuracy is the headline SER figure because its test speakers are unseen.
 
+Preparation (`shield_models/preprocessing/ser_datasets.py`, PR #63):
+
+```bash
+python -m shield_models.preprocessing.ser_datasets fetch --corpus ravdess --out datasets/raw
+```
+
+- Downloads `Audio_Speech_Actors_01-24.zip` from Zenodo record 1188976
+  (208,468,073 bytes, md5 `bc696df654c87fed845eb13823edef8a`).
+- Unpacks it to `datasets/raw/ravdess/Actor_XX/03-01-EE-II-SS-RR-AA.wav`.
+- The reproducible recipe splits by actor: validation = actors 05 and 14,
+  test = 01, 08, 11, 16 and 21, and the other 17 actors train (1,020 / 120 / 300 clips).
+- The shipped model's original split lists were not recovered. It scores 73–98% on
+  23 of 24 actors, so the validation actors may have been in its training data.
+
+
 ---
 
 ### TESS
@@ -104,6 +119,25 @@ Source: University of Toronto
 Use in SER v2: only 2 female speakers, and the same speakers appear in train, validation and
 test. TESS accuracy (100 %) therefore does not measure generalisation and inflates any combined
 RAVDESS+TESS figure.
+
+Preparation (`ser_datasets.py`, PR #63):
+
+```bash
+python -m shield_models.preprocessing.ser_datasets fetch --corpus tess --out datasets/raw
+```
+
+- Downloads 2,800 WAVs from Borealis (doi:10.5683/SP2/E8H2MF; 281,330,024 bytes,
+  24,414 Hz, CC BY-NC 4.0).
+- Saves them as `datasets/raw/tess/{OAF,YAF}_<word>_<emotion>.wav`.
+- Splits by word (seed 42; 13% of words each for validation and test: 2,071 / 364 /
+  364 clips).
+- The shipped model predicts *happy* for 88% of pleasant-surprise clips, including
+  its own training data. The original run probably labelled `ps` as happy, which
+  would explain its recorded 100% TESS accuracy. This could not be confirmed.
+
+Both corpora: `ser_datasets manifest --out datasets/metadata/ser_manifest.csv` writes
+the split manifest.
+
 
 ---
 

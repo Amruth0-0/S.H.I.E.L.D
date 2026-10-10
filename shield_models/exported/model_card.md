@@ -231,10 +231,10 @@ not something re-tuned on this test set.
 |-------|--------|
 | Accuracy on live calls (spontaneous speech, real microphones and noise) | Not yet measured |
 | SER accuracy on 0.5 s live chunks | Measured on validation (see *Accuracy on short windows*); not on live calls |
-| Accuracy of the int8 SER model | Not yet measured |
-| End-to-end latency (audio in → decision) | Not yet measured |
-| Compute savings from gating ASR + toxicity on SER | Not yet measured |
-| Latency on the demo machine | SER measured on the laptop above; toxicity and end-to-end not yet measured |
+| Accuracy of the int8 SER model | Measured on validation windows (*Accuracy on short windows* uses the shipped int8 file); no int8 vs fp32 comparison yet |
+| End-to-end latency (audio in → decision) | Measured on recorded speech streamed in real time on the i5-1155G7 laptop: p50 769 ms / p95 990 ms with utterance windows (`delay-buffer-intercept.md`); not yet with faster-whisper |
+| Compute savings from gating ASR + toxicity on SER | Measured on the 584-clip live test set: 88% of speech chunks never reach ASR (`results-and-limitations.md`); live calls not measured |
+| Latency on the demo machine | SER, ASR (D13) and end-to-end decision latency measured on the laptop above; a dedicated demo machine has not been measured |
 
 ---
 
