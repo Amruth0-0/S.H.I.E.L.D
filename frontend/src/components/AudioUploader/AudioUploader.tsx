@@ -48,17 +48,19 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleUpload = async () => {
-    await upload(sessionId);
-    if (result) onUploadComplete?.(result);
-  };
+  // The result arrives through hook state; report it from the effect below.
+  const handleUpload = () => upload(sessionId);
+
+  // Latest callbacks without re-running the effect when the parent re-renders.
+  const callbacks = React.useRef({ onUploadComplete, onError });
+  callbacks.current = { onUploadComplete, onError };
 
   React.useEffect(() => {
     if (status === 'success' && result) {
-      onUploadComplete?.(result);
+      callbacks.current.onUploadComplete?.(result);
     }
-    if ((status === 'error') && (validationError || uploadError)) {
-      onError?.(validationError ?? uploadError ?? 'Upload failed.');
+    if (status === 'error' && (validationError || uploadError)) {
+      callbacks.current.onError?.(validationError ?? uploadError ?? 'Upload failed.');
     }
   }, [status, result, validationError, uploadError]);
 
@@ -107,7 +109,9 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
       );
     }
 
-    if (selectedFile && status === 'idle') {
+    // A failed upload keeps the file so it can be retried as-is.
+    if (selectedFile && (status === 'idle' || (status === 'error' && uploadError))) {
+      const failed = status === 'error';
       return (
         <div className="flex flex-col items-center gap-3">
           <File className="h-8 w-8 text-indigo-400" />
@@ -118,11 +122,11 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
           <div className="flex items-center gap-2">
             <button
               id="start-upload-button"
-              onClick={handleUpload}
+              onClick={() => void handleUpload()}
               className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500"
             >
               <Upload className="h-3.5 w-3.5" />
-              Analyze File
+              {failed ? 'Retry Analysis' : 'Analyze File'}
             </button>
             <button
               onClick={reset}
@@ -203,7 +207,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
                 : 'border-white/10 bg-white/2 hover:border-white/20 hover:bg-white/3'
         }`}
         onClick={() => {
-          if (status === 'idle' && !selectedFile) {
+          if ((status === 'idle' || status === 'error') && !selectedFile) {
             fileInputRef.current?.click();
           }
         }}

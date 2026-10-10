@@ -24,6 +24,7 @@ import DecisionCard from '../components/DecisionCard';
 import SystemStatus from '../components/SystemStatus';
 import ExportButton from '../components/ExportButton';
 import AudioPlayer from '../components/AudioPlayer';
+import { NativeErrorBanner, NativeWarningBanner } from '../components/AudioSessionControls';
 import type { ModerationEvent, EmotionChartPoint, ChartDataPoint } from '../types';
 import { formatTimestamp } from '../utils/formatters';
 
@@ -77,7 +78,14 @@ function fallbackReason(severity: ModerationEvent['severity']): string {
 const DashboardPage: React.FC = () => {
   const { events, stats, latestEvent } = useModerationContext();
   const { activeSession, startSession, endSession, isLoading } = useSessionContext();
-  const { isStreaming, startStreaming, stopStreaming, error: audioError } = useAudioStream();
+  const {
+    isStreaming,
+    startStreaming,
+    stopStreaming,
+    error: audioError,
+    nativeError,
+    warning: audioWarning,
+  } = useAudioStream();
 
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<DashboardTab>('live');
@@ -214,11 +222,15 @@ const DashboardPage: React.FC = () => {
       )}
 
       {/* ── Audio Error ───────────────────────────────────────────────── */}
-      {audioError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-950/40 px-4 py-3 text-sm text-red-300">
+      {nativeError ? (
+        <NativeErrorBanner error={nativeError} />
+      ) : audioError ? (
+        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-950/40 px-4 py-3 text-sm text-red-300">
           {audioError}
         </div>
-      )}
+      ) : audioWarning ? (
+        <NativeWarningBanner warning={audioWarning} />
+      ) : null}
 
       {/* ── Audio Waveform & Player ───────────────────────────────────── */}
       {activeSession && (

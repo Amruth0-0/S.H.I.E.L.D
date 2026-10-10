@@ -17,7 +17,8 @@ import {
   loadOutputDevice,
   saveOutputDevice,
 } from '../services/playbackConfig';
-import { nativeAudioBridge } from '../services/nativeAudioBridge';
+import { isTauri, nativeAudioBridge } from '../services/nativeAudioBridge';
+import { detectPlatform, virtualDeviceSetup } from '../services/audioDeviceGuidance';
 
 // ─── Threshold Types ──────────────────────────────────────────────────────────
 
@@ -338,6 +339,7 @@ const SettingsPage: React.FC = () => {
   // Where intercepted audio plays ('' = system default output).
   const [outputDevice, setOutputDevice] = useState<string>(() => loadOutputDevice());
   const [outputDevices, setOutputDevices] = useState<string[]>([]);
+  const platform = detectPlatform();
 
   useEffect(() => {
     let cancelled = false;
@@ -451,7 +453,8 @@ const SettingsPage: React.FC = () => {
             <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <p className="text-xs text-amber-300">
-                One or more services are offline. Start the FastAPI backend to enable full functionality.
+                One or more services are offline. Start the FastAPI backend (see backend/README.md) and
+                check that its models are fetched (scripts/fetch_models.sh).
               </p>
             </div>
           )}
@@ -634,10 +637,19 @@ const SettingsPage: React.FC = () => {
             <div>
               <p className="text-sm font-medium text-white/70">Intercepted Audio Output</p>
               <p className="text-xs text-white/30">
-                Where censored audio plays. Choose <span className="font-mono">shield_out</span> and
-                select <span className="font-mono">shield_mic</span> as the microphone in your call
-                app so the other side hears the censored audio. Applies when capture next starts.
+                Where censored audio plays. Applies when capture next starts.
               </p>
+              <p className="mt-1 text-xs text-white/40" id="output-device-setup-hint">
+                {platform === 'linux'
+                  ? 'Linux lists only ALSA devices here; leave "System default" and route with ' +
+                    'scripts/setup_virtual_sink.sh (up, then speak or listen) while capture runs.'
+                  : virtualDeviceSetup(platform)}
+              </p>
+              {!isTauri() && (
+                <p className="mt-1 text-xs text-white/25">
+                  Output devices are listed in the desktop app only.
+                </p>
+              )}
             </div>
             <select
               id="select-output-device"
@@ -680,8 +692,16 @@ const SettingsPage: React.FC = () => {
         <Section
           icon={<Brain className="h-4 w-4" />}
           title="Moderation Thresholds"
-          subtitle="Toxicity score bands that determine the decision engine action"
+          subtitle="Saved in this browser only — not sent to the backend"
         >
+          <div className="mb-5 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+            <p className="text-xs text-amber-300/80">
+              These bands do not change live decisions yet. The backend decision engine uses its own
+              server-side thresholds (PIPELINE_TOXICITY_THRESHOLD, PIPELINE_FUSION_MUTE_THRESHOLD, … in
+              backend/.env).
+            </p>
+          </div>
           {/* Visual band legend */}
           <div className="mb-5 flex h-3 w-full overflow-hidden rounded-full">
             <div

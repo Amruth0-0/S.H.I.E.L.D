@@ -94,7 +94,7 @@ export function listHistorySessions(q: SessionListQuery): Promise<PaginatedSessi
 }
 
 export function getHistorySession(sessionId: string): Promise<SessionDetailResult> {
-  return apiJson<SessionDetailResult>(`/history/sessions/${sessionId}`);
+  return apiJson<SessionDetailResult>(`/history/sessions/${encodeURIComponent(sessionId)}`);
 }
 
 export function listHistoryDecisions(
@@ -103,11 +103,13 @@ export function listHistoryDecisions(
   offset = 0,
 ): Promise<PaginatedDecisions> {
   return apiJson<PaginatedDecisions>(
-    `/history/sessions/${sessionId}/decisions?limit=${limit}&offset=${offset}`,
+    `/history/sessions/${encodeURIComponent(sessionId)}/decisions?limit=${limit}&offset=${offset}`,
   );
 }
 
 export async function deleteHistorySession(sessionId: string): Promise<DeleteResult> {
-  const res = await apiFetch(`/history/sessions/${sessionId}`, { method: 'DELETE' });
+  const res = await apiFetch(`/history/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  });
   return res.json() as Promise<DeleteResult>;
 }

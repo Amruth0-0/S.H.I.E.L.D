@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Upload, CheckCircle, Shield, Zap, Brain, FlaskConical } from 'lucide-react';
+import { Upload, Shield, Zap, Brain, FlaskConical } from 'lucide-react';
 
 import AudioUploader from '../components/AudioUploader';
 import ProcessingPipeline from '../components/ProcessingPipeline';
-import StatusCard from '../components/StatusCard';
+import UploadResultPanel from '../components/UploadResultPanel';
 import Loader from '../components/Loader';
 import { useSessionContext } from '../context/SessionContext';
 import { useDemoContext } from '../context/DemoContext';
@@ -11,80 +11,7 @@ import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import { useHealthCheck } from '../hooks/useHealthCheck';
 import { simulateUploadAnalysis } from '../services/demo.service';
 import type { AudioUploadResult } from '../types';
-import { EMOTION_EMOJI, SEVERITY_COLORS } from '../utils/formatters';
 
-
-// ─── Result Card ─────────────────────────────────────────────────────────────
-
-function UploadResultPanel({ result }: { result: AudioUploadResult }) {
-  const toxPct = Math.round(result.toxicity.confidence * 100);
-  const emotionPct = Math.round(result.emotion.confidence * 100);
-
-  const severityVariant =
-    result.severity === 'mute' ? 'mute'
-    : result.severity === 'flag' ? 'flag'
-    : result.severity === 'warn' ? 'warn'
-    : 'safe';
-
-  return (
-    <div className="flex flex-col gap-4 rounded-xl border border-white/8 bg-white/3 p-5">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/6 pb-4">
-        <div className="flex items-center gap-2">
-          <CheckCircle className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-          <p className="text-sm font-semibold text-white">Analysis Complete</p>
-        </div>
-        <span
-          className={`rounded px-2 py-0.5 text-xs font-medium uppercase tracking-wider ${SEVERITY_COLORS[result.severity]}`}
-        >
-          {result.action}
-        </span>
-      </div>
-
-      {/* Transcript */}
-      {result.transcript && (
-        <div className="rounded-lg border border-white/6 bg-white/2 px-4 py-3">
-          <p className="mb-1 text-xs font-medium tracking-widest text-white/30">TRANSCRIPT</p>
-          <p className="text-sm leading-relaxed text-white/80">"{result.transcript}"</p>
-        </div>
-      )}
-
-      {/* Decision engine explanation */}
-      {result.reason && (
-        <p className="text-xs leading-relaxed text-white/50">
-          {result.reason}
-          {result.events && result.events.length > 1 && (
-            <span className="text-white/30">
-              {' '}· {result.events.length} decisions across {result.durationSec?.toFixed(1)} s
-            </span>
-          )}
-        </p>
-      )}
-
-      {/* Metrics grid */}
-      <div className="grid grid-cols-3 gap-3">
-        <StatusCard
-          label="Emotion"
-          value={`${EMOTION_EMOJI[result.emotion.emotion]} ${result.emotion.emotion}`}
-          sublabel={`${emotionPct}% confidence`}
-          variant="neutral"
-        />
-        <StatusCard
-          label="Toxicity"
-          value={`${toxPct}%`}
-          sublabel={result.toxicity.label.replace(/_/g, ' ')}
-          variant={severityVariant}
-        />
-        <StatusCard
-          label="Decision"
-          value={result.action.toUpperCase()}
-          sublabel={`Severity: ${result.severity}`}
-          variant={severityVariant}
-        />
-      </div>
-    </div>
-  );
-}
 
 // ─── Upload Guide ─────────────────────────────────────────────────────────────
 
@@ -198,25 +125,14 @@ const UploadPage: React.FC = () => {
   const { currentStage, elapsedMs } = useProcessingStatus(
     isDemoMode ? (demoSessionId ?? undefined) : activeSession?.id,
   );
-  const { isOnline } = useHealthCheck();
+  const { isOnline, hasChecked, modelsReady, pipelineMode } = useHealthCheck();
 
   const [result, setResult] = useState<AudioUploadResult | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDemoAnalyzing, setIsDemoAnalyzing] = useState(false);
 
-  const handleUploadComplete = (res: AudioUploadResult) => {
-    setResult(res);
-    setUploadError(null);
-  };
-
-  const handleError = (message: string) => {
-    setUploadError(message);
-  };
-
-  const handleNewUpload = () => {
-    setResult(null);
-    setUploadError(null);
-  };
+  // Upload errors are shown by AudioUploader itself (with a Retry button).
+  const handleUploadComplete = (res: AudioUploadResult) => setResult(res);
+  const handleNewUpload = () => setResult(null);
 
   const handleDemoResult = async (res: AudioUploadResult) => {
     setIsDemoAnalyzing(true);
@@ -244,15 +160,36 @@ const UploadPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Backend offline warning — only when not in demo mode */}
-      {!isDemoMode && !isOnline && (
+      {/* Backend warnings — only when not in demo mode, after the first health check */}
+      {!isDemoMode && hasChecked && !isOnline && (
         <div
           role="alert"
           className="mx-8 mt-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5"
         >
           <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
           <p className="text-xs text-amber-300">
-            Backend is unreachable. Start the FastAPI server before uploading.
+            Backend is unreachable. Start the FastAPI server (see backend/README.md) before uploading,
+            or launch Demo Mode from Settings.
+          </p>
+        </div>
+      )}
+      {!isDemoMode && isOnline && modelsReady === false && (
+        <div
+          role="alert"
+          className="mx-8 mt-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5"
+        >
+          <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
+          <p className="text-xs text-amber-300">
+            The backend is running without its moderation models, so uploads will fail. Fetch them with
+            scripts/fetch_models.sh and restart the backend (Settings → System Status shows which model is missing).
+          </p>
+        </div>
+      )}
+      {!isDemoMode && isOnline && pipelineMode === 'mock' && (
+        <div className="mx-8 mt-4 flex items-center gap-2 rounded-lg border border-indigo-500/20 bg-indigo-950/20 px-4 py-2.5">
+          <span className="h-2 w-2 rounded-full bg-indigo-400" aria-hidden="true" />
+          <p className="text-xs text-indigo-300">
+            Backend runs with PIPELINE_MODE=mock: results come from mock models, not real moderation.
           </p>
         </div>
       )}
@@ -301,21 +238,7 @@ const UploadPage: React.FC = () => {
             /* Demo upload panel */
             <DemoUploadPanel onResult={handleDemoResult} isAnalyzing={isDemoAnalyzing} />
           ) : (
-            <AudioUploader
-              sessionId={sessionId}
-              onUploadComplete={handleUploadComplete}
-              onError={handleError}
-            />
-          )}
-
-          {/* Global upload error */}
-          {uploadError && !result && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/20 bg-red-950/20 px-4 py-3 text-xs text-red-300"
-            >
-              {uploadError}
-            </div>
+            <AudioUploader sessionId={sessionId} onUploadComplete={handleUploadComplete} />
           )}
         </div>
 
@@ -329,7 +252,7 @@ const UploadPage: React.FC = () => {
               <p className="mb-1 text-xs font-medium tracking-widest text-white/30">SESSION</p>
               <p className="font-mono text-xs text-indigo-400">{activeSession.id.slice(0, 16)}…</p>
               <p className="mt-0.5 text-xs text-white/25">
-                {activeSession.eventCount} events
+                {activeSession.status === 'active' ? 'Live session' : 'Ended'} · results are saved to it
               </p>
             </div>
           )}

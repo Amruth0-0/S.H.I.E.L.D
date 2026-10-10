@@ -19,9 +19,9 @@ interface SessionContextValue {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
-  const { sessions, activeSession, isLoading, error, startSession: _startSession, endSession: _endSession, refresh } =
-    useSessions();
   const { status: authStatus } = useAuth();
+  const { sessions, activeSession, isLoading, error, startSession: _startSession, endSession: _endSession, refresh } =
+    useSessions(authStatus === 'authenticated');
 
   /**
    * Wraps useSessions.startSession to also reconnect the WebSocket to the

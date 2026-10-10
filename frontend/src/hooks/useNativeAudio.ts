@@ -9,8 +9,10 @@ import { applyPlaybackConfig, loadOutputDevice, loadPlaybackPrefs } from '../ser
 import type {
   AudioSource,
   NativeAudioError,
+  NativeAudioWarning,
   NativePermissionState,
 } from '../types';
+import { nativeErrorGuidance } from '../services/audioDeviceGuidance';
 
 type NativeAudioStatus =
   | 'idle'
@@ -25,6 +27,8 @@ interface UseNativeAudioReturn {
   permissionState: NativePermissionState;
   audioSource: AudioSource;
   nativeError: NativeAudioError | null;
+  /** Latest non-fatal fallback from the shell (capture keeps running). */
+  nativeWarning: NativeAudioWarning | null;
   requestPermission: (source: AudioSource) => Promise<NativePermissionState>;
   startCapture: (source: AudioSource) => Promise<void>;
   pauseCapture: () => void;
@@ -47,6 +51,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     useState<NativePermissionState>('unknown');
   const [audioSource, setAudioSource] = useState<AudioSource>('microphone');
   const [nativeError, setNativeError] = useState<NativeAudioError | null>(null);
+  const [nativeWarning, setNativeWarning] = useState<NativeAudioWarning | null>(null);
 
   // Track whether we're paused in-memory (native shell keeps capturing;
   // we just stop forwarding chunks to the WebSocket).
@@ -79,15 +84,17 @@ export function useNativeAudio(): UseNativeAudioReturn {
         code: 'permission_denied',
         message:
           source === 'microphone'
-            ? 'Microphone permission denied. Open System Settings → Privacy → Microphone and allow S.H.I.E.L.D.'
-            : 'System audio permission denied. Screen Recording access may be required on macOS.',
+            ? `Microphone permission denied. ${nativeErrorGuidance('permission_denied')}`
+            : 'System audio permission denied. On macOS, allow S.H.I.E.L.D. under System Settings → ' +
+              'Privacy & Security → Screen & System Audio Recording, then press Start again.',
       });
       setStatus('error');
     } else if (state === 'unavailable') {
       setNativeError({
         code: 'tauri_unavailable',
         message:
-          'Native audio capture is only available in the packaged Tauri application.',
+          'Native audio capture is only available in the S.H.I.E.L.D. desktop app. ' +
+          nativeErrorGuidance('tauri_unavailable'),
       });
       setStatus('error');
     }
@@ -100,6 +107,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     setStatus('capturing');
     setAudioSource(source);
     setNativeError(null);
+    setNativeWarning(null);
     isPausedRef.current = false;
     decisionBridgeRef.current?.();
     decisionBridgeRef.current = startChunkDecisionBridge();
@@ -132,6 +140,8 @@ export function useNativeAudio(): UseNativeAudioReturn {
       },
       // Where intercepted audio plays ('' = system default output).
       loadOutputDevice(),
+      // onWarning — capture runs, but the user should fix their routing
+      setNativeWarning,
     );
   }, []);
 
@@ -154,6 +164,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     isPausedRef.current = false;
     setStatus('idle');
     setNativeError(null);
+    setNativeWarning(null);
   }, []);
 
   return {
@@ -162,6 +173,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     permissionState,
     audioSource,
     nativeError,
+    nativeWarning,
     requestPermission,
     startCapture,
     pauseCapture,

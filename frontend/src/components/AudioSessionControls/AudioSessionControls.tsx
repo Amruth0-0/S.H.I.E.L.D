@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { useAudioStream } from '../../hooks/useAudioStream';
 import { isTauri } from '../../services/nativeAudioBridge';
-import type { AudioSource } from '../../types';
+import { nativeErrorGuidance } from '../../services/audioDeviceGuidance';
+import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../../types';
 import Loader from '../Loader';
 
 interface AudioSessionControlsProps {
@@ -28,28 +29,10 @@ const SOURCE_OPTIONS: { id: AudioSource; label: string; description: string; ico
   {
     id: 'system_audio',
     label: 'System Audio',
-    description: 'Capture system-wide audio (loopback)',
+    description: 'Capture call / system audio (needs a virtual audio device)',
     icon: <MonitorSpeaker className="h-4 w-4" />,
   },
 ];
-
-/** Maps NativeAudioErrorCode to actionable user guidance */
-function getNativeErrorGuidance(code: string): string {
-  switch (code) {
-    case 'permission_denied':
-      return 'Open System Settings → Privacy & Security to grant access.';
-    case 'device_not_found':
-      return 'No audio device detected. Check your audio settings.';
-    case 'loopback_unavailable':
-      return 'System audio loopback is unavailable. Install a virtual audio driver (e.g. BlackHole on macOS).';
-    case 'driver_not_installed':
-      return 'Required audio driver is not installed. Follow the setup guide.';
-    case 'tauri_unavailable':
-      return 'Launch the packaged app for native audio capture.';
-    default:
-      return 'An unexpected audio error occurred. Restart the application.';
-  }
-}
 
 /**
  * AudioSessionControls
@@ -70,6 +53,8 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
     isStreaming,
     audioSource,
     error,
+    nativeError,
+    warning,
     startStreaming,
     pauseStreaming,
     stopStreaming,
@@ -214,25 +199,30 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
       </div>
 
       {/* Native Error */}
-      {isError && error && (
-        <NativeErrorBanner errorMessage={error} />
-      )}
+      {isError && nativeError && <NativeErrorBanner error={nativeError} />}
+
+      {/* Non-fatal fallback (capture keeps running) */}
+      {!isError && warning && <NativeWarningBanner warning={warning} />}
     </div>
   );
 };
 
 // ─── NativeErrorBanner ────────────────────────────────────────────────────────
 
-function NativeErrorBanner({ errorMessage }: { errorMessage: string }) {
-  // Extract error code from message if present (heuristic)
-  const code = errorMessage.includes('permission') ? 'permission_denied'
-    : errorMessage.includes('loopback') ? 'loopback_unavailable'
-    : errorMessage.includes('driver') ? 'driver_not_installed'
-    : errorMessage.includes('device') ? 'device_not_found'
-    : errorMessage.includes('Tauri') || errorMessage.includes('native') ? 'tauri_unavailable'
-    : 'capture_failed';
+const ERROR_TITLES: Record<NativeAudioError['code'], string> = {
+  permission_denied: 'Audio permission denied',
+  device_not_found: 'No microphone found',
+  loopback_unavailable: 'System audio needs a virtual audio device',
+  driver_not_installed: 'Virtual audio driver missing',
+  capture_failed: 'Audio capture failed',
+  tauri_unavailable: 'Native capture unavailable',
+};
 
-  const guidance = getNativeErrorGuidance(code);
+export function NativeErrorBanner({ error }: { error: NativeAudioError }) {
+  // The shell's message already carries OS-specific steps; add ours only when
+  // it does not (e.g. permission errors raised in the webview).
+  const guidance = nativeErrorGuidance(error.code);
+  const showGuidance = guidance && !error.message.includes(guidance);
 
   return (
     <div
@@ -241,10 +231,34 @@ function NativeErrorBanner({ errorMessage }: { errorMessage: string }) {
     >
       <div className="flex items-center gap-2">
         <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
-        <p className="text-xs font-semibold text-red-300">Native Audio Error</p>
+        <p className="text-xs font-semibold text-red-300">{ERROR_TITLES[error.code] ?? 'Audio error'}</p>
       </div>
-      <p className="pl-6 text-xs text-red-300/70">{errorMessage}</p>
-      <p className="pl-6 text-xs text-white/35">{guidance}</p>
+      <p className="select-text pl-6 text-xs text-red-300/80">{error.message}</p>
+      {showGuidance && <p className="select-text pl-6 text-xs text-white/40">{guidance}</p>}
+    </div>
+  );
+}
+
+const WARNING_TITLES: Record<NativeAudioWarning['code'], string> = {
+  loopback_fallback: 'Capturing your default input, not system audio',
+  output_device_missing: 'Intercepted Audio Output not found',
+  playback_loop_guard: 'Censored playback is off',
+  no_output_device: 'No audio output device',
+};
+
+export function NativeWarningBanner({ warning }: { warning: NativeAudioWarning }) {
+  return (
+    <div
+      role="status"
+      className="flex flex-col gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-4 py-3"
+    >
+      <div className="flex items-center gap-2">
+        <Info className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+        <p className="text-xs font-semibold text-amber-300">
+          {WARNING_TITLES[warning.code] ?? 'Audio routing warning'}
+        </p>
+      </div>
+      <p className="select-text pl-6 text-xs text-amber-200/70">{warning.message}</p>
     </div>
   );
 }

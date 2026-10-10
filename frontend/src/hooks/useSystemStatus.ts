@@ -5,6 +5,49 @@ import type { SystemServiceState } from '../types';
 
 const POLL_INTERVAL_MS = 10_000;
 
+type ModelServiceName = 'ser_model' | 'asr_model' | 'toxicity_model';
+
+const STAGE_SERVICES: Record<string, ModelServiceName> = {
+  ser: 'ser_model',
+  asr: 'asr_model',
+  toxicity: 'toxicity_model',
+};
+
+interface ModelStatus {
+  loaded?: boolean;
+  implementation?: string;
+  mock?: boolean;
+  detail?: string | null;
+  error?: string | null;
+}
+
+/**
+ * Map GET /health's `pipeline` block (backend/pipeline/factory.py
+ * `PipelineRuntime.describe()`) to one service row per model:
+ * loaded → online (degraded when it is a mock), not loaded → offline with
+ * the load error, missing → degraded.
+ */
+export function modelServiceStates(
+  health: unknown,
+): Record<ModelServiceName, Pick<SystemServiceState, 'status' | 'detail'>> {
+  const pipeline = (health as { pipeline?: { mode?: string; models?: Record<string, ModelStatus> } })
+    ?.pipeline;
+  const out = {} as Record<ModelServiceName, Pick<SystemServiceState, 'status' | 'detail'>>;
+  for (const [stage, service] of Object.entries(STAGE_SERVICES)) {
+    const m = pipeline?.models?.[stage];
+    if (!m) {
+      out[service] = { status: 'degraded', detail: 'Not reported by /health' };
+    } else if (!m.loaded) {
+      out[service] = { status: 'offline', detail: `Not loaded: ${m.error ?? 'unknown error'}` };
+    } else if (m.mock) {
+      out[service] = { status: 'degraded', detail: `Mock (${m.implementation ?? 'PIPELINE_MODE=mock'}) — decisions are not model-based` };
+    } else {
+      out[service] = { status: 'online', detail: m.detail ?? m.implementation ?? 'loaded' };
+    }
+  }
+  return out;
+}
+
 /**
  * useSystemStatus
  *
@@ -45,34 +88,12 @@ export function useSystemStatus() {
         };
       }
 
-      // ML models — backend returns their status in /health when available
+      // ML models — /health reports `pipeline.models.{ser,asr,toxicity}`
       if (result.success) {
-        const healthData = result.data as Record<string, unknown>;
-        const models = healthData['models'] as Record<string, string> | undefined;
-
-        const modelMap: Record<string, 'ser_model' | 'asr_model' | 'toxicity_model'> = {
-          ser: 'ser_model',
-          asr: 'asr_model',
-          toxicity: 'toxicity_model',
-        };
-
-        for (const [key, serviceName] of Object.entries(modelMap)) {
-          const idx = next.findIndex((s) => s.name === serviceName);
-          if (idx !== -1) {
-            const modelStatus = models?.[key];
-            next[idx] = {
-              ...next[idx],
-              status:
-                modelStatus === 'ready'
-                  ? 'online'
-                  : modelStatus === 'loading'
-                    ? 'loading'
-                    : modelStatus === 'error'
-                      ? 'offline'
-                      : 'degraded',
-              detail: modelStatus ?? 'unknown',
-            };
-          }
+        const models = modelServiceStates(result.data);
+        for (const [name, state] of Object.entries(models)) {
+          const idx = next.findIndex((s) => s.name === name);
+          if (idx !== -1) next[idx] = { ...next[idx], ...state };
         }
       } else {
         // Backend offline → mark all models as degraded

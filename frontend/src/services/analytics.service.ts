@@ -40,6 +40,11 @@ export interface TrendResult {
   rows: DailyTrendRow[];
 }
 
+/**
+ * One row of GET /analytics/sessions/summary after `normaliseSummaryRow`.
+ * The backend serialises a pandas frame: sessions without decisions have
+ * `total_decisions: null`, `is_active` is 0/1 and a missing `ended_at` is "NaT".
+ */
 export interface SessionSummaryRow {
   session_id: string;
   user_id: number | null;
@@ -82,6 +87,35 @@ export function getDailyTrends(range: DateRange = {}): Promise<TrendResult> {
   return apiJson<TrendResult>(`/analytics/trends/daily${rangeQuery(range)}`);
 }
 
-export function getSessionSummary(): Promise<SessionSummaryResult> {
-  return apiJson<SessionSummaryResult>('/analytics/sessions/summary');
+function finiteOrNull(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : value == null ? NaN : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isoOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value && value !== 'NaT' ? value : null;
+}
+
+/** Coerce a raw summary row (see SessionSummaryRow) into its declared types. */
+export function normaliseSummaryRow(raw: Record<string, unknown>): SessionSummaryRow {
+  return {
+    session_id: String(raw.session_id ?? ''),
+    user_id: finiteOrNull(raw.user_id),
+    created_at: isoOrNull(raw.created_at),
+    ended_at: isoOrNull(raw.ended_at),
+    is_active: Boolean(Number(raw.is_active ?? 0)),
+    total_decisions: finiteOrNull(raw.total_decisions) ?? 0,
+    avg_emotion_conf: finiteOrNull(raw.avg_emotion_conf),
+    avg_toxicity_conf: finiteOrNull(raw.avg_toxicity_conf),
+    avg_fusion_score: finiteOrNull(raw.avg_fusion_score),
+    dominant_action: typeof raw.dominant_action === 'string' ? raw.dominant_action : null,
+  };
+}
+
+export async function getSessionSummary(): Promise<SessionSummaryResult> {
+  const raw = await apiJson<{ success: boolean; total_sessions: number; rows?: Record<string, unknown>[] }>(
+    '/analytics/sessions/summary',
+  );
+  const rows = (raw.rows ?? []).map(normaliseSummaryRow);
+  return { success: raw.success, total_sessions: raw.total_sessions ?? rows.length, rows };
 }

@@ -110,25 +110,35 @@ const SessionDetailPage: React.FC = () => {
   const [events, setEvents] = useState<ModerationEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;
     setIsLoading(true);
+    setError(null);
+    setEventsError(null);
     Promise.all([sessionApi.get(id), eventsApi.list(id)]).then(
       ([sessionRes, eventsRes]) => {
+        if (cancelled) return;
         setIsLoading(false);
         if (sessionRes.success) setSession(sessionRes.data);
         else setError(sessionRes.error.message);
         if (eventsRes.success) setEvents(eventsRes.data);
+        else setEventsError(eventsRes.error.message);
       },
     );
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const stats = useMemo(() => buildStats(events), [events]);
 
   const toxicityTimeline = useMemo<ChartDataPoint[]>(
     () =>
-      [...events].reverse().map((e, i) => ({
+      // GET /sessions/{id}/events is oldest first.
+      events.map((e, i) => ({
         time: String(i + 1),
         value: Math.round(e.toxicity.confidence * 100),
       })),
@@ -184,13 +194,27 @@ const SessionDetailPage: React.FC = () => {
           </h1>
           {session && (
             <p className="mt-0.5 text-xs text-white/30">
-              {formatDate(session.startedAt)} ·{' '}
-              {formatDuration(session.startedAt, session.endedAt)} ·{' '}
-              {events.length} utterances
+              {session.status === 'active' ? 'Live' : 'Ended'} ·{' '}
+              {events.length > 0 && (
+                <>
+                  {formatDate(events[0].timestamp)} ·{' '}
+                  {formatDuration(events[0].timestamp, events[events.length - 1].timestamp)} ·{' '}
+                </>
+              )}
+              {events.length} decisions
             </p>
           )}
         </div>
       </div>
+
+      {eventsError && (
+        <div
+          role="alert"
+          className="mx-8 mt-4 rounded-lg border border-red-500/20 bg-red-950/20 px-4 py-2.5 text-xs text-red-300"
+        >
+          Could not load this session's decisions: {eventsError}
+        </div>
+      )}
 
       {/* Stat Row */}
       <div className="grid grid-cols-5 divide-x divide-white/6 border-b border-white/6">
