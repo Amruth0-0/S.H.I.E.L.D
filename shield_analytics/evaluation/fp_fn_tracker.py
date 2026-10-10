@@ -57,6 +57,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Session as SyncSession
 
+from shield_analytics.actions import normalise_actions
+
 logger = logging.getLogger(__name__)
 
 
@@ -265,6 +267,7 @@ class FPFNTracker:
                 conn,
                 params=params,
             )
+        normalise_actions(decisions_df)
 
         merged = reviews_df.merge(
             decisions_df.rename(columns={"id": "decision_id", "action": "pipeline_action"}),

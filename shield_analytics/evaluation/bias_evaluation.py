@@ -93,6 +93,8 @@ from typing import Optional
 import pandas as pd
 from sqlalchemy import create_engine, text
 
+from shield_analytics.actions import normalise_actions
+
 logger = logging.getLogger(__name__)
 
 # ── Dialect proxy constants ────────────────────────────────────────────────────
@@ -536,7 +538,7 @@ class BiasEvaluator:
 
         if not df.empty:
             df["created_at"] = pd.to_datetime(df["created_at"], utc=True)
-        return df
+        return normalise_actions(df)
 
     def _load_reviewed_decisions(self) -> pd.DataFrame:
         """
@@ -563,6 +565,7 @@ class BiasEvaluator:
 
         if df.empty:
             return df
+        normalise_actions(df)
 
         scores_labels = df["transcript"].apply(
             lambda t: pd.Series(

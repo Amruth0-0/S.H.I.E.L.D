@@ -29,6 +29,8 @@ from typing import Optional
 import pandas as pd
 from sqlalchemy import create_engine, text
 
+from shield_analytics.actions import normalise_actions
+
 logger = logging.getLogger(__name__)
 
 
@@ -167,7 +169,7 @@ class SessionSummaryAggregator:
         with self._engine.connect() as conn:
             df = pd.read_sql(text(query), conn, params=params)
 
-        return df
+        return normalise_actions(df)
 
     @staticmethod
     def _compute_decision_stats(decisions_df: pd.DataFrame) -> pd.DataFrame:

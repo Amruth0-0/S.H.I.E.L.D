@@ -32,6 +32,8 @@ from typing import Optional
 import pandas as pd
 from sqlalchemy import create_engine, text
 
+from shield_analytics.actions import normalise_actions
+
 logger = logging.getLogger(__name__)
 
 # Valid action types produced by the decision engine.
@@ -239,7 +241,7 @@ class TrendAggregator:
             return df
 
         df["created_at"] = pd.to_datetime(df["created_at"], utc=True)
-        return df
+        return normalise_actions(df)
 
     @staticmethod
     def _empty_trend_dataframe(date_col: str = "date") -> pd.DataFrame:
