@@ -24,8 +24,35 @@ Each component should be independently replaceable without requiring major chang
 
 # High-Level Architecture
 
-```text
-              +------------------------------------+
+```mermaid
+flowchart LR
+    subgraph Shell["Native Shell (Tauri, Rust)"]
+        CAP["cpal capture<br/>250 ms frames, seq"] --> DB["DelayBuffer<br/>(2.0 s hold)"]
+        DB --> OUT["Playback / virtual sink<br/>(allow · beep · silence)"]
+    end
+    subgraph Web["React dashboard (webview)"]
+        FR["[uint32 LE seq][PCM] framer"]
+        BR["chunkDecisionBridge"]
+        UI["Live view, history, analytics"]
+    end
+    subgraph API["FastAPI backend"]
+        WS["WS /ws/audio/{session_id}"]
+        WK["Per-session inference worker"]
+        REST["REST: auth, sessions, events, analytics"]
+        DBS[("SQLite: decisions, audit log")]
+    end
+    CAP -- "IPC audio_chunk" --> FR --> WS --> WK
+    WK -- "chunk_decision" --> BR -- "IPC apply_decision" --> DB
+    WK -- "moderation_event, processing_status" --> UI
+    WK --> DBS
+    UI <--> REST <--> DBS
+```
+
+The webview relays audio and decisions; it never decides anything itself. The
+`seq` index contract that ties a decision to buffered audio is described in
+`delay-buffer-intercept.md`.
+
+------------------------------------+
               |     Native Shell (Tauri, Rust)      |
               |  - Overlay window                   |
               |  - System audio capture (loopback)  |
@@ -246,35 +273,31 @@ Should NOT own
 
 # Communication Flow
 
-Communication follows a one-way pipeline.
+Communication follows a one-way pipeline per WebSocket session
+(`backend/app/inference_worker.py`, `backend/pipeline/moderation_pipeline.py`).
 
-```text
-Native Shell (system audio capture)
-    │
-    ▼
-Frontend
-    │
-    ▼
-FastAPI API / WebSocket
-    │
-    ▼
-Audio Processing
-    │
-    ▼
-Speech Emotion Recognition
-    │
-    ▼
-Whisper
-    │
-    ▼
-Toxicity Classification
-    │
-    ▼
-Decision Engine
-    │
-    ▼
-Frontend Dashboard
+```mermaid
+flowchart TD
+    F["250 ms frames"] --> C["AudioChunker<br/>500 ms chunks, 250 ms hop"]
+    C --> V{"VAD: speech?"}
+    V -- no --> S["Segmenter.on_silence<br/>(closes an utterance after 0.5 s)"]
+    V -- yes --> SER["SER: wav2vec2 ONNX int8<br/>trigger = P(angry|disgust|fearful) ≥ 0.40"]
+    SER -- "not triggered" --> AL["allow (fast path, latency log only)"]
+    SER --> SEG["Utterance segmenter<br/>end on 0.5 s silence, 4 s max, 0.5 s overlap"]
+    S --> SEG
+    SEG -- "utterance with ≥ 1 triggered chunk" --> ASR["Whisper tiny<br/>en, greedy, no previous-text conditioning"]
+    ASR --> G{"Hallucination guard"}
+    G -- rejected --> E["empty transcript: no toxicity call"]
+    G -- ok --> TOX["Toxicity: DistilBERT ONNX int8<br/>toxic ≥ 0.70, offensive ≥ 0.50"]
+    TOX --> DE["Decision engine<br/>fusion = 0.4·emotion + 0.6·toxicity"]
+    E --> DE
+    DE --> CD["chunk_decision → shell (allow / warn / mask / mute)"]
+    DE --> ME["moderation_event → dashboard, persisted"]
 ```
+
+Utterances in which no chunk triggered SER never reach Whisper, which is where the
+compute savings come from, and also why calm-voiced abuse is not transcribed (see
+`decisions.md`).
 
 No module should directly bypass another layer.
 

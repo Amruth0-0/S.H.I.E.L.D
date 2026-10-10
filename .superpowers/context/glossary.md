@@ -72,11 +72,9 @@ S.H.I.E.L.D. uses Whisper for STT.
 
 OpenAI's speech recognition model used for transcription.
 
-Responsibilities
-
-- Audio transcription
-- Language detection
-- Future multilingual support
+S.H.I.E.L.D. runs Whisper tiny on CPU with bounded decoding: English only,
+greedy (temperature 0), and no conditioning on the previous text.
+Multilingual support is out of scope.
 
 ---
 
@@ -84,14 +82,14 @@ Responsibilities
 
 The task of determining whether text contains harmful or abusive language.
 
-Possible labels
+The current model is a binary DistilBERT classifier. Its P(toxic) is mapped to
+three labels:
 
-- Safe
-- Toxic
-- Offensive
-- Hate Speech
-- Threat
-- Harassment
+- **toxic:** P(toxic) ≥ 0.70
+- **offensive:** P(toxic) ≥ 0.50
+- **safe:** otherwise
+
+Multi-class labels (hate speech, threat, harassment) are future work.
 
 ---
 
@@ -100,6 +98,59 @@ Possible labels
 The component responsible for combining outputs from multiple models into a single moderation decision.
 
 It does not perform inference itself.
+
+---
+
+# Fusion Score
+
+`0.4 × emotion confidence + 0.6 × P(toxic)`. The decision engine compares it with
+the mask (0.55) and mute (0.70) thresholds.
+
+---
+
+# Moderation Actions
+
+- **allow:** play the audio unchanged.
+- **warn:** play the audio and alert the dashboard.
+- **mask:** replace the flagged audio with a 1 kHz beep.
+- **mute:** replace the flagged audio with silence.
+- **flag_for_review:** ASR failed, so a human should check the audio.
+
+---
+
+# SER Gate
+
+Only utterances in which at least one 0.5 s chunk has
+P(angry) + P(disgust) + P(fearful) ≥ 0.40 are transcribed. This saves compute,
+but calm speech is never checked for toxicity.
+
+---
+
+# Utterance Window
+
+The audio sent to Whisper in one call. It runs from the start of an utterance to
+0.5 s of silence, or is cut at 4 s with 0.5 s of overlap.
+
+---
+
+# Hallucination Guard
+
+A filter that discards Whisper output that is repetitive, low-confidence or
+probably non-speech, so the toxicity model never sees it.
+
+---
+
+# Delay Buffer
+
+The native shell holds captured audio for 2.0 s before playback. A decision can
+change only the audio still inside the buffer.
+
+---
+
+# Sequence Number (seq)
+
+A 32-bit counter the shell attaches to every 250 ms frame. Decisions name an
+inclusive seq range so the shell can find the audio they apply to.
 
 ---
 
