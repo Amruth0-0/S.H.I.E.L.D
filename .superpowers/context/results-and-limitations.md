@@ -118,6 +118,37 @@ ground-truth text and 0.632 on whole-clip ASR).
 - Calm CREMA-D sentences get `warn` more often (68%), because SER triggers on 88%
   of clips.
 
+Decision latency with utterance windows (284 MuTox clips streamed in real time,
+`delay-buffer-intercept.md`):
+
+| Buffer | Decisions in time | Share of the flagged range still muteable |
+|--------|-------------------|-------------------------------------------|
+| 2.0 s | 99.3% | 57% |
+| 3.0 s | 99.5% | 81% |
+| 4.0 s | 100% | 96% |
+
+The p50 / p95 decision latency is 769 / 990 ms, against 334 / 421 ms with fixed
+windows on the team recordings.
+
+---
+
+# Components Changed Since These Runs
+
+`main` now differs from the pipeline measured above in three components. Their own
+measurements are below; the full pipeline has not been re-run with all three yet.
+
+| Component | Change | Measured on | Result | Source |
+|-----------|--------|-------------|--------|--------|
+| ASR | faster-whisper `tiny.en` int8 replaces openai-whisper `tiny` (PR #64) | 584 clips, whole-clip transcription | WER 12.2% → 9.4%; per-call latency about 20% lower | `decisions.md` D13 |
+| Toxicity | Spoken model fine-tuned on MuTox `train` (PR #65), default | 284 MuTox clips, ground-truth text | P 0.65 → 0.96, R 0.73 → 0.39, F1 0.69 → 0.55, ROC-AUC 0.76 → 0.83 | `model_card.md` |
+| SER (unchanged model) | Short-window accuracy measured (PR #63) | RAVDESS validation actors | Accuracy 92.5% full clip → 46.0% at 1 s → 35.5% at 0.5 s; 38% of non-aggressive 0.5 s windows trigger | `model_card.md`, `inference-pipeline.md` |
+
+- The spoken toxicity model is precision-first at its validation-chosen threshold.
+  It leaves clean speech alone but misses most insults; lowering
+  `PIPELINE_OFFENSIVE_THRESHOLD` trades precision for recall (`model_card.md`).
+- The SER numbers explain why the gate triggers on nearly all live speech. It was
+  trained on whole clips and runs on 0.5 s chunks.
+
 ---
 
 # Limitations
@@ -133,8 +164,9 @@ ground-truth text and 0.632 on whole-clip ASR).
    that mention identity groups are scored more toxic. This has not been audited
    here.
 4. **Only the end of a long phrase can be muted.** With a 2.0 s buffer, audio older
-   than 2 s has already played when the decision arrives. Utterance windows (up to
-   4 s) make decisions arrive later than fixed windows did.
+   than 2 s has already played when the decision arrives. With utterance windows
+   (up to 4 s), only 57% of a flagged range can still be muted at 2 s, against 81%
+   at 3 s.
 5. **Remote callers.** The moderated stream reaches a remote party only if the
    user routes it through a virtual device (D6).
 6. **English only, single local machine** (D12).

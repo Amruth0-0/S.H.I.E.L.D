@@ -16,6 +16,7 @@ torchaudio>=2.1.0
 scikit-learn>=1.3.0
 tqdm>=4.66.0
 nltk>=3.8.0                # optional text augmentation
+onnx>=1.22.0               # ONNX export + int8 quantisation (shield_models/ser/export.py, train_toxicity.py)
 
 # Notebooks & visualisation
 jupyterlab>=4.0.0
