@@ -203,9 +203,25 @@ is 19% faster at p50 and 20% at p95 and cuts WER by 2.8 points; `base.en` is
 the most accurate but 1.6× slower than the old engine, too slow for the
 delay buffer on this CPU.
 
-**Not yet measured.** End-to-end `live_eval.py` (pipeline toxicity F1,
-decision latency) with the new engine; the guard thresholds were kept as
-they are.
+**End to end (2026-10-11).** `live_eval.py` on the same 584 clips and
+`decision_latency.py` on the 1 480 s `natural_clean+natural_toxic` concatenation
+(D8), both engines from cae248a (before D14, so the SER gate is the 0.5 s
+chunk at 0.40), run back to back at `nice 10` (reporting only, nothing tuned):
+
+| Engine | Pipeline tox F1 | Expected-action acc. | WER | ASR p50 / p95 ms | Decision latency p50 / p95 ms | In time at 2.0 s |
+|---|---|---|---|---|---|---|
+| openai-whisper `tiny` | 0.603 | 0.760 | 12.2% | 492 / 678 | 1 855 / 2 949 | 57.3% |
+| **faster-whisper `tiny.en` int8** | **0.616** | **0.765** | **9.4%** | **472 / 588** | **1 212 / 1 655** | **97.9%** |
+
+The openai run reproduces the 2026-10-10 baseline exactly (F1 0.603, WER 12.2%,
+88% compute savings, the same 639 ASR calls). The SER gate is untouched, so
+trigger rate and savings are identical; whole-clip ASR F1 rose from 0.632 to
+0.657 and ASR max fell from 3.5 s to 0.7 s. Same i5-1155G7, but another
+session's training job (nice 19, about two threads) ran throughout: load
+average 6–9 for `live_eval`, 7–10 for the faster latency run and 10–11 for
+the openai one. Decision latency is load sensitive (unloaded on 2026-10-10:
+openai p50 769 ms, 99.3% in time), so the latency gap is partly load; the
+direction and the shorter ASR tail are not. Guard thresholds unchanged.
 
 ---
 
