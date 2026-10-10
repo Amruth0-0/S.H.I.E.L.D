@@ -70,7 +70,14 @@ page stores it as `shield_output_device`. An unknown name falls back to the
 default output. Playback to a chosen non-default output is never treated as a
 feedback-loop risk (`audio::routing::playback_would_loop`).
 
-**Output**: `void` (errors emitted via `capture_error` event)
+**Output**: `void`. A failure before the stream runs **rejects** with
+`"<code>: <message>"` (code ∈ `device_not_found`, `loopback_unavailable`,
+`capture_failed`); the message is written for the user's OS by
+`src-tauri/src/audio/guidance.rs` and names the virtual-device setup
+(`scripts/setup_virtual_sink.sh` / VB-Cable / BlackHole). The frontend splits it
+with `parseNativeError` (`src/services/audioDeviceGuidance.ts`). Failures after
+the stream runs arrive as `capture_error`; non-fatal fallbacks as
+`capture_warning`.
 
 ## `stop_audio_capture`
 
@@ -161,7 +168,8 @@ The webview sends each chunk as `[uint32 LE seq][PCM]` and records `seq → capt
 
 ## `capture_error`
 
-Emitted when a non-recoverable capture error occurs.
+Emitted when the running capture stream fails (device unplugged, driver error).
+Start failures reject `start_audio_capture` instead (see above).
 
 **Payload**
 
@@ -182,6 +190,19 @@ interface CaptureErrorPayload {
 | `driver_not_installed` | Required audio driver missing (e.g. BlackHole on macOS) |
 | `capture_failed` | Generic capture failure (device disconnected, etc.) |
 | `tauri_unavailable` | `window.__TAURI__` not present (browser dev mode — stub only) |
+
+## `capture_warning`
+
+Emitted when capture starts but with a fallback the user should fix. Same
+payload shape (`{ code, message }`, `NativeAudioWarning` in `src/types`);
+capture keeps running. The UI shows it as an amber `NativeWarningBanner`.
+
+| Code | Cause |
+|------|-------|
+| `loopback_fallback` | `system_audio` requested, no monitor/loopback input: the default input is captured instead (the normal path on Linux, where cpal lists only ALSA names — route with `setup_virtual_sink.sh listen`) |
+| `output_device_missing` | The Settings "Intercepted Audio Output" device is gone; the default output is used |
+| `playback_loop_guard` | Capturing a monitor of the default output: local playback is off to avoid an echo |
+| `no_output_device` | No output device at all; moderation runs, nothing is played |
 
 ---
 
@@ -239,13 +260,22 @@ Frontend control: `src/components/OverlayToggle/OverlayToggle.tsx`
 
 **Tauri APIs used:**
 
+Window logic: `src/services/overlayWindow.ts` (`enterOverlay` / `exitOverlay`).
+
 | API | Purpose |
 |-----|---------|
-| `window.setAlwaysOnTop(true)` | Pin window above all other apps |
-| `window.setSize(PhysicalSize)` | Resize to 380×260 |
+| `window.setMinSize(null)` | Lift the 900×600 minimum from `tauri.conf.json` — otherwise the OS clamps the resize and nothing changes |
+| `window.setSize(LogicalSize)` | Resize to 380×260 logical px (same look on HiDPI) |
 | `window.setResizable(false)` | Lock size in overlay mode |
+| `window.setAlwaysOnTop(true)` | Pin window above all other apps |
 
-When overlay mode is exited, the previous window dimensions are restored from `sessionStorage`.
+Capabilities (`src-tauri/capabilities/default.json`): `core:window:allow-set-always-on-top`,
+`allow-set-size`, `allow-set-min-size`, `allow-set-resizable` (getters such as
+`innerSize` / `scaleFactor` are in `core:window:default`).
+
+On exit the previous inner size (kept in memory, never below 900×600) and the
+minimum are restored. A failed switch is shown under the button
+(`overlayErrorMessage`) and the window is put back into normal mode.
 
 CSS targeting: `[data-overlay="true"]` on the root AppLayout `<div>`.
 
@@ -280,6 +310,10 @@ Test coverage includes:
 - `src/hooks/__tests__/useNativeAudio.test.ts` — verifies custom hook state transitions, capture lifecycle, and pause/stop controls.
 - `src/services/__tests__/chunkDecisionBridge.test.ts` — decision forwarding with real capture timestamps; no reset on reconnect.
 - `src/services/__tests__/playbackConfig.test.ts` — Settings persistence and `set_playback_config` IPC.
+- `src/services/__tests__/audioDeviceGuidance.test.ts` — `"<code>: <message>"` parsing and per-OS virtual-device guidance.
+- `src/services/__tests__/overlayWindow.test.ts` — overlay call order (min size lifted first) and restore.
+- `src/components/__tests__/statusStates.test.tsx` — native error / warning banners.
+- `src-tauri/tests/test_guidance.rs` (`cargo test`) — every OS message names its setup tool.
 
 ---
 

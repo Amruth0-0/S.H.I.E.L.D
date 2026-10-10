@@ -46,11 +46,31 @@ npx tsc --noEmit
 | `/` | Home | Landing page with animated background + demo CTA |
 | `/console` | Live Console | Compact two-column moderation view: waveform + timeline |
 | `/dashboard` | Live Dashboard | Feature-rich view: emotion/toxicity charts, tabbed detail panels, export |
-| `/upload` | Upload | Drag-and-drop audio file analysis with full pipeline visualization |
-| `/analytics` | Analytics | Historical aggregated emotion & toxicity charts |
-| `/sessions` | Sessions | Table of all past moderation sessions |
-| `/sessions/:id` | Session Detail | Full event log + transcript for a single session |
-| `/settings` | Settings | Backend health, threshold sliders, demo mode controls |
+| `/upload` | Upload | Drag-and-drop audio file analysis (`POST /sessions/{id}/analyze`): every decision with its time range, a "nothing to moderate" state, retryable errors |
+| `/analytics` | Analytics | Persisted totals, daily trend and top sessions (`/analytics/*`) plus live-feed charts |
+| `/sessions` | Sessions | The caller's live sessions (`GET /sessions`); past sessions are under History |
+| `/sessions/:id` | Session Detail | Persisted decisions for one session (`GET /sessions/{id}/events`) |
+| `/history` | History | Paginated past sessions and decisions (`/history/*`) |
+| `/settings` | Settings | Backend + model health (`GET /health`), delay buffer, output device, demo mode |
+
+### Backend API shapes
+
+Pages talk to the FastAPI backend through `src/services/`; each adapter turns
+the backend's response into the UI type, so pages never see raw shapes:
+
+| Endpoint | Adapter | Notes |
+|----------|---------|-------|
+| `GET/POST /sessions`, `GET /sessions/{id}` | `normaliseSession` (`api.service.ts`) | snake_case live stats (`session_id`, `created_at`, no event counts) → `Session`; unknown counts show as "—" |
+| `POST /sessions/{id}/analyze` | `moderationApi.uploadFile` | raw file body; refresh-on-401 like `apiFetch`; 413 / 415 / 503 mapped to actionable text (`uploadErrorMessage`) |
+| `GET /analytics/sessions/summary` | `normaliseSummaryRow` (`analytics.service.ts`) | pandas output: `total_decisions: null`, `is_active: 0/1`, `ended_at: "NaT"` |
+| `GET /health` | `modelServiceStates` (`useSystemStatus.ts`) | reads `pipeline.models.{ser,asr,toxicity}`; mock models show as Degraded |
+
+Errors use FastAPI's `detail` (422 validation lists are joined); a bare 5xx or
+an unreachable backend gets a status-specific message (`errorMessageFor`,
+`UNREACHABLE_MESSAGE` in `http.ts`). Data pages distinguish *loading*, *error
+before any data*, *error with stale data* and *empty*. The Moderation
+Thresholds sliders in Settings are stored in the browser only; the backend's
+decision engine uses its own `PIPELINE_*` thresholds.
 
 ---
 
@@ -134,13 +154,43 @@ The app detects Tauri at runtime via `isTauri()` in
 
 | Feature | Browser | Tauri |
 |---------|---------|-------|
-| Microphone capture | `getUserMedia` | Native IPC via Tauri plugin |
-| System audio loopback | ❌ Not available | ✅ via `audio-loopback` plugin |
-| Overlay / always-on-top | ❌ Button hidden | ✅ `OverlayToggle` resizes window |
+| Microphone capture | `getUserMedia` (Web Audio) | Native capture (cpal) via IPC |
+| System audio loopback | ❌ Not available | ✅ needs a virtual audio device (below) |
+| Overlay / always-on-top | ❌ Button hidden | ✅ `OverlayToggle` → `services/overlayWindow.ts` |
 | Audio permissions | Browser prompt | OS-level request via IPC |
 
 `src-tauri/` is managed by the Native Shell Agent. The frontend degrades
 gracefully to browser mode when Tauri is not present.
+
+### Audio device errors and warnings
+
+The shell writes every audio message in `src-tauri/src/audio/guidance.rs`
+with the fix for the current OS:
+
+- **Start failures** reject `start_audio_capture` with `"<code>: <message>"`
+  (`device_not_found`, `loopback_unavailable`, `capture_failed`);
+  `parseNativeError` (`services/audioDeviceGuidance.ts`) turns that into a
+  `NativeAudioError` and `NativeErrorBanner` shows it.
+- **Non-fatal fallbacks** arrive as `capture_warning` events
+  (`loopback_fallback`, `output_device_missing`, `playback_loop_guard`,
+  `no_output_device`) and show as an amber `NativeWarningBanner`; capture keeps
+  running.
+
+Virtual audio device per OS (also shown in Settings → Intercepted Audio Output):
+
+| OS | Setup |
+|----|-------|
+| Linux | `scripts/setup_virtual_sink.sh up`, start capture, then `… listen` (censor what you hear) or `… speak` (censor your voice). cpal only lists ALSA names, so the script moves the streams. |
+| Windows | Install [VB-Cable](https://vb-audio.com/Cable/); choose **CABLE Input** as Intercepted Audio Output and **CABLE Output** as the call app's microphone. |
+| macOS | Install [BlackHole 2ch](https://existential.audio/blackhole/); choose it as Intercepted Audio Output and as the call app's microphone. |
+
+### Overlay mode
+
+The overlay button (navbar, desktop app only) shrinks the window to 380×260
+logical px and pins it on top. The main window has a 900×600 minimum
+(`tauri.conf.json`), so the minimum is lifted first and restored on exit; this
+needs `core:window:allow-set-min-size` in `src-tauri/capabilities/default.json`.
+A failed switch is shown under the button and the window is put back.
 
 ---
 
@@ -178,5 +228,7 @@ npm run dev        # Start Vite dev server
 npm run build      # Build production bundle (tsc + vite build)
 npm run preview    # Preview production build locally
 npm run lint       # Lint with oxlint
-npx tsc --noEmit   # Type-check only (no output)
+npm test           # vitest (jsdom)
+npx tsc -b         # Type-check only
+cd src-tauri && cargo test   # native shell tests
 ```
