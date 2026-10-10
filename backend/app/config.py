@@ -119,8 +119,19 @@ class Settings(BaseSettings):
     PIPELINE_EMOTION_WEIGHT: float = 0.40
     PIPELINE_TOXICITY_WEIGHT: float = 0.60
 
+    # ASR engine (pipeline/asr_service.py): "faster" = faster-whisper on
+    # CTranslate2 (FasterWhisperASRService, FASTER_WHISPER_MODEL, default —
+    # lower WER and latency than openai-whisper tiny, see D13); "openai" =
+    # openai-whisper (WhisperASRService, WHISPER_MODEL_SIZE).
+    ASR_ENGINE: Literal["openai", "faster"] = "faster"
     # Whisper model size: tiny | base | small | medium | large
     WHISPER_MODEL_SIZE: str = "tiny"
+    # faster-whisper model (Systran/faster-whisper-<name>): tiny.en | base.en | …
+    FASTER_WHISPER_MODEL: str = "tiny.en"
+    # CTranslate2 quantisation for faster-whisper on CPU.
+    FASTER_WHISPER_COMPUTE_TYPE: str = "int8"
+    # CTranslate2 threads per faster-whisper call; 0 = library default (4).
+    ASR_CPU_THREADS: int = Field(default=0, ge=0)
     # Local model cache filled by scripts/fetch_models.sh (Whisper weights +
     # toxicity tokenizer). None = $SHIELD_MODELS_CACHE_DIR or <repo>/models_cache;
     # relative paths are resolved against the repository root. Models missing
