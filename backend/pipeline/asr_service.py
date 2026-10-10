@@ -52,6 +52,28 @@ class ASRResult:
     error: Optional[str] = None
     """Human-readable error description (only set when success=False)."""
 
+    avg_logprob: Optional[float] = None
+    """Token-weighted mean log-probability of the decode (Whisper only)."""
+
+    no_speech_prob: Optional[float] = None
+    """Highest Whisper no-speech probability over the segments (Whisper only)."""
+
+    rejected_reason: Optional[str] = None
+    """Set when the hallucination guard discarded the transcript (see asr_guard)."""
+
+
+def decode_confidence(segments: list) -> tuple[Optional[float], Optional[float]]:
+    """Summarise Whisper segments as (token-weighted avg_logprob, max no_speech_prob).
+
+    Returns ``(None, None)`` when Whisper produced no segments.
+    """
+    if not segments:
+        return None, None
+    weights = [max(1, len(seg.get("tokens") or ())) for seg in segments]
+    avg_logprob = sum(w * float(seg["avg_logprob"]) for w, seg in zip(weights, segments)) / sum(weights)
+    no_speech_prob = max(float(seg["no_speech_prob"]) for seg in segments)
+    return round(avg_logprob, 4), round(no_speech_prob, 4)
+
 
 # ── Abstract base ──────────────────────────────────────────────────────────────
 
@@ -245,11 +267,13 @@ class WhisperASRService(ASRService):
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             transcript = result.get("text", "").strip()
             language = result.get("language", "en")
+            avg_logprob, no_speech_prob = decode_confidence(result.get("segments") or [])
 
             logger.debug(
                 f"[WhisperASRService] transcribe — "
                 f"language={language}, "
                 f"transcript='{transcript[:60]}', "
+                f"avg_logprob={avg_logprob}, no_speech_prob={no_speech_prob}, "
                 f"latency={elapsed_ms:.1f}ms"
             )
             return ASRResult(
@@ -258,6 +282,8 @@ class WhisperASRService(ASRService):
                 latency_ms=round(elapsed_ms, 2),
                 success=True,
                 fallback=False,
+                avg_logprob=avg_logprob,
+                no_speech_prob=no_speech_prob,
             )
 
         except asyncio.TimeoutError:

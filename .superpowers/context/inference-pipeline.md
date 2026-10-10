@@ -185,7 +185,9 @@ chunks live; accuracy on short chunks has not been measured yet.
 
 # Step 5 — Speech-to-Text
 
-The same audio segment is passed to Whisper.
+The utterance containing the triggering chunk is passed to Whisper once it
+ends (see *Utterance Windows*).  Whisper output then passes the
+*ASR Hallucination Guard* before it reaches the toxicity model.
 
 Responsibilities:
 
@@ -342,18 +344,19 @@ only when the stage changes:
  "payload": {"stage": "transcription", "sessionId": "abc123", "chunkIndex": 12, "elapsedMs": 18.4}}
 ```
 
-Stages: `emotion_detection` → (`transcription` → `toxicity_analysis` →
-`decision`, only for SER-triggered chunks past the ASR debounce) → `idle`
-when the queue is empty. (`capturing` exists in the frontend type for the
+Stages: `emotion_detection` per speech chunk; `transcription` →
+`toxicity_analysis` → `decision` once per ASR window (in utterance mode
+usually after an `idle`, since the window closes on the silence that
+follows); `idle` when the queue is empty. (`capturing` exists in the frontend type for the
 demo mode only.)
 
 ### Offline analysis (same path)
 
 `POST /sessions/{id}/analyze` decodes an uploaded file to 16 kHz mono PCM and
 feeds it in 250 ms frames through the same `AudioChunker` (500 ms / 250 ms
-overlap) → VAD → `run_inference_job` (SER → ASR debounce → ASR → toxicity →
-decision) used by the live worker, so offline and live decisions are
-identical. Triggered decisions are persisted; the response carries them as
+overlap) → VAD → `run_inference_job` (SER → segmenter → ASR → guard →
+toxicity → decision) used by the live worker, so offline and live decisions
+are identical; the last utterance is flushed when the upload ends. Triggered decisions are persisted; the response carries them as
 `ModerationEvent`s plus a most-severe summary.
 
 ---
@@ -434,17 +437,122 @@ The triggering chunk is always included as the final segment of the window.
 The window is cut from `RollingAudioBuffer.recent_audio()` when the chunk is
 enqueued, so worker lag never shifts it.
 
-## ASR Debounce
+## Utterance Windows
 
-Chunks overlap by 250 ms, so consecutive triggered chunks would send almost
-identical 4 s windows to Whisper.  The worker's `AsrDebouncer` instead:
+Chunks overlap by 250 ms, so transcribing a window per triggered chunk would
+re-run Whisper on the same audio four times a second.  The legacy fix — fixed
+non-overlapping windows of ≥ 1 s — cut sentences wherever the threshold fell:
+in the first live evaluation (2026-10-09) "Go away, you annoying piece of
+trash" became "Go out there you annoying" + "peace of trash.", and toxicity F1
+dropped from 0.97 (whole-clip Whisper text) to 0.73 through the live path.
 
-- starts each ASR window where the previous ASR window ended (windows never overlap), and
-- skips ASR until at least `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` (default 1.0 s)
-  of untranscribed audio exist (counted as `asr_debounced`).
+`UtteranceSegmenter` (`app/inference_worker.py`, default
+`PIPELINE_ASR_SEGMENTATION=utterance`) transcribes whole utterances instead:
 
-Example — 3 s of sustained shouting produces 12 triggered chunks but only
-3 Whisper calls, each on ~1 s of new audio.
+- Every speech chunk (VAD) extends the open utterance, which starts at its
+  first speech chunk.  SER runs on every chunk as before.
+- The utterance is sent to Whisper **once**, and only if at least one of its
+  chunks triggered SER (the strongest triggered SER result goes to the
+  decision engine).  Untriggered utterances never reach Whisper.
+- It closes when
+  - `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` (0.5 s) of non-speech follow its
+    last speech chunk — the receive loop enqueues one non-speech marker per
+    pause once it is that long (`submit_silence`);
+  - it reaches `PIPELINE_UTTERANCE_MAX_SECONDS` (4.0 s).  The next window then
+    starts `PIPELINE_UTTERANCE_OVERLAP_SECONDS` (0.5 s) before the cut, so a
+    word on the cut is transcribed whole at least once;
+  - no job arrives for 1 s (the client stopped streaming), or the upload ends
+    (`POST /sessions/{id}/analyze`).
+- Index contract unchanged: the request ends at the utterance's last speech
+  chunk and `asr_window_range` extends the decision's inclusive seq range back
+  over the transcribed audio, so the range is exactly the utterance (plus the
+  overlap after a cut).  Chunks straddling a speech edge count as speech, so a
+  range can include one extra 250 ms slot at either end.
+- Triggered chunks that did not themselves close a window are counted as
+  `asr_debounced`.
+
+Fragments also caused false **mutes**: in a 300-clip CREMA-D evaluation
+(50 unseen speakers) all 5 clean sentences that were muted came from partial
+windows — e.g. "I wonder what this is about" → "I wonder what the fuck", "The
+airplane is almost full" → "The Airplayers Those fools" — while DistilBERT
+scored the true sentences ≈ 0.0005.  Replaying those 5 clips with the real
+models (2026-10-09):
+
+| Clip | `debounce` windows → action | `utterance` window → action |
+|------|------------------------------|-----------------------------|
+| crema1005 angry | "The airplane is up." + "almost bull" → **mute** | "The airplane is almost full." → warn |
+| crema1006 angry | "" (guard / empty) → warn | "I wonder what this is about." → warn |
+| crema1036 happy | "The Airplayers" + "" → warn | "The airplane is almost full!" → warn |
+| crema1072 angry | "I wonder what the fuck" → **mute** | "I wonder what this is about." → warn |
+| crema1072 disgust | "" + "like a new alarm." + "" → warn | "I would like a new alarm clock." → warn |
+
+(`warn` is the SER-only outcome: SER still triggers on calm speech.)  The
+fragments are kept as regression tests in `tests/test_asr_segmentation.py`.
+
+`PIPELINE_ASR_SEGMENTATION=debounce` restores the legacy `AsrDebouncer`
+(windows start where the previous one ended, ASR skipped until
+`PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` of new audio exist) for A/B evaluation.
+
+### Latency and the delay buffer
+
+A decision is late for slot *s* if it reaches the shell after *s* left the
+2.0 s delay buffer.  With `P` = queueing + Whisper + toxicity (live eval p95
+≈ 0.42 s):
+
+| Window closed by | Decision arrives after the window's **last** slot | After its **first** slot |
+|------------------|-----------------------------------|--------------------------|
+| silence | end-silence (0.5 s) + `P` ≈ 0.9 s worst case | utterance length + 0.5 s + `P` |
+| max length | `P` ≈ 0.4 s | 4.0 s + `P` ≈ 4.4 s |
+
+So the end of every window is always in time (≈ 1.1 s headroom), but only the
+last ≈ 2.0 − 0.5 − `P` ≈ 1.1 s of a silence-closed utterance (≈ 1.6 s of a
+max-length window) is still muteable: a toxic word early in a long utterance
+is detected, logged and persisted, but may already have been played.  This is
+the price of whole-sentence context (debounce windows were ≤ 1.25 s, so ~97 %
+of each range was muteable).  Lower `PIPELINE_UTTERANCE_MAX_SECONDS` (e.g.
+1.5) or raise the shell's delay buffer to trade context for coverage;
+`evaluation/decision_latency.py` reports both "in time" and "range still
+muteable" for any setting.
+
+Measured A/B (2026-10-09, i5-1155G7, **machine heavily loaded** by another
+job — load average ≈ 14, so absolute times are ≈ 3× the idle numbers above;
+compare the two rows, not against the 2.0 s budget).  Stream: 24 real MuTox
+clips (1–8 s each) separated by 1 s of silence, 131 s,
+`decision_latency.py --wav`:
+
+| Segmentation | Decisions | Shell latency p50 / p95 | Model time p50 | In time @ 2.0 s | Range muteable @ 2.0 s |
+|--------------|-----------|-------------------------|----------------|-----------------|------------------------|
+| `debounce` | 76 | 1 195 / 2 514 ms | 939 ms | 90.8 % | 56.0 % |
+| `utterance` | 39 | 1 734 / 2 881 ms | 1 340 ms | 71.8 % | 13.3 % |
+
+Utterance windows halve the Whisper calls and add ≈ 0.5 s (the end
+silence) plus a longer decode to each decision.  Re-run both on an idle
+machine before choosing the buffer for the demo.
+
+## ASR Hallucination Guard
+
+Whisper can turn clipped audio or noise into degenerate text (one live-eval
+clip became "H-H-H-H-…", which DistilBERT scored toxic → a false mute).
+`pipeline/asr_guard.check_transcript` runs after every successful
+transcription; output failing any check is logged
+(`ASR output rejected (…)`) and replaced by an empty transcript, so no
+toxicity call is made and the decision engine falls back to its emotion-only
+rule (`warn` when SER triggered, never `mute`/`mask`).  The reason is kept on
+`ASRResult.rejected_reason`.
+
+| Check | Setting | Default |
+|-------|---------|---------|
+| Same word more than N times in a row (`H-H-H-H-H-H`) | `PIPELINE_ASR_MAX_WORD_REPEATS` | 5 |
+| zlib compression ratio of the text (Whisper's repetition test) | `PIPELINE_ASR_MAX_COMPRESSION_RATIO` | 2.4 |
+| Token-weighted mean log-prob of the decode | `PIPELINE_ASR_MIN_AVG_LOGPROB` | −1.0 |
+| Highest segment no-speech probability | `PIPELINE_ASR_MAX_NO_SPEECH_PROB` | 0.8 |
+
+The last two come from Whisper's segments (`ASRResult.avg_logprob`,
+`ASRResult.no_speech_prob`, filled by `WhisperASRService`) and are skipped for
+engines that do not report them.  On 59 real MuTox speech clips whisper-tiny
+gave avg log-prob −0.19 … −0.85, no-speech ≤ 0.17 and compression ≤ 1.34, so
+the defaults leave margin for real speech; Whisper itself already returns no
+text for silence, noise and clipped tones.
 
 ---
 
@@ -458,7 +566,11 @@ receive loop ──submit()──► per-session asyncio.Queue ──► Session
 |---------|---------|--------|
 | `PIPELINE_INFERENCE_QUEUE_SIZE` | 8 | When full, the oldest pending chunk is dropped (`inference_dropped_overflow`) |
 | `PIPELINE_STALE_CHUNK_SECONDS` | 2.0 | Chunks older than this when dequeued are dropped (`inference_dropped_stale`) |
-| `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | ASR debounce (above) |
+| `PIPELINE_ASR_SEGMENTATION` | `utterance` | ASR windowing: `utterance` or legacy `debounce` (above) |
+| `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` | 0.5 | Non-speech that closes an utterance |
+| `PIPELINE_UTTERANCE_MAX_SECONDS` | 4.0 | Longest window sent to Whisper |
+| `PIPELINE_UTTERANCE_OVERLAP_SECONDS` | 0.5 | Overlap after a max-length cut |
+| `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | Legacy `debounce` window length |
 | `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
 
 Measuring SER-gating savings: `GET /status` → `metrics.pipeline_counters`

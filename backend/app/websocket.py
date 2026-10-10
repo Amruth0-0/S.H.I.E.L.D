@@ -61,7 +61,7 @@ from app.logger import logger
 from app.session_manager import session_manager
 from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
-from app.inference_worker import InferenceJob, SessionInferenceWorker
+from app.inference_worker import InferenceJob, SessionInferenceWorker, asr_context_seconds
 from app.vad import vad_detector
 from auth.jwt_handler import verify_websocket_token
 from pipeline.decision_engine import ModerationDecision
@@ -280,7 +280,8 @@ async def websocket_audio_endpoint(
         await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Moderation models unavailable")
         return
 
-    buffer = RollingAudioBuffer(session_id=session_id)
+    asr_window_seconds = asr_context_seconds()
+    buffer = RollingAudioBuffer(session_id=session_id, history_seconds=asr_window_seconds)
     chunker = AudioChunker(session_id=session_id)
 
     # Starlette sends must not interleave between the receive loop and the worker.
@@ -300,7 +301,7 @@ async def websocket_audio_endpoint(
         # The session row was claimed synchronously before accept().
         return await _persist_decision(session_id, decision)
 
-    asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
+    asr_window_bytes = int(asr_window_seconds * settings.SAMPLE_RATE) * settings.bytes_per_sample
     worker = SessionInferenceWorker(
         session_id=session_id,
         pipeline=runtime.pipeline,
@@ -309,8 +310,6 @@ async def websocket_audio_endpoint(
         count=lambda name: session_manager.increment(session, name),
         queue_size=settings.PIPELINE_INFERENCE_QUEUE_SIZE,
         stale_after_s=settings.PIPELINE_STALE_CHUNK_SECONDS,
-        min_new_asr_bytes=int(settings.PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS * settings.SAMPLE_RATE)
-        * settings.bytes_per_sample,
         sample_rate=settings.SAMPLE_RATE,
     )
     worker.start()
@@ -395,10 +394,10 @@ async def websocket_audio_endpoint(
 
                 # 8. Apply Voice Activity Detection (VAD)
                 is_speech, speech_ratio = vad_detector.is_speech_chunk(chunk["pcm_data"])
+                end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
 
                 if is_speech:
                     session_manager.increment(session, "speech_chunks")
-                    end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
                     window, window_start = buffer.recent_audio(end_byte, asr_window_bytes)
                     worker.submit(InferenceJob(
                         chunk_id=chunk["chunk_id"],
@@ -427,6 +426,21 @@ async def websocket_audio_endpoint(
                         "status": "forwarded_to_inference"
                     })
                 else:
+                    # Lets the utterance segmenter close a window on silence.
+                    worker.submit_silence(InferenceJob(
+                        chunk_id=chunk["chunk_id"],
+                        chunk_index=session.chunks_produced - 1,
+                        pcm=b"",
+                        start_ms=chunk["start_ms"],
+                        end_ms=chunk["end_ms"],
+                        end_byte=end_byte,
+                        window=b"",
+                        window_start_byte=end_byte,
+                        enqueued_at=time.monotonic(),
+                        start_chunk_idx=chunk["start_chunk_idx"],
+                        end_chunk_idx=chunk["end_chunk_idx"],
+                        is_speech=False,
+                    ))
                     await send_json({
                         "type": "chunk_filtered",
                         "chunk_id": chunk["chunk_id"],

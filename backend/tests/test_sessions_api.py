@@ -57,6 +57,9 @@ def _install(ser_conf: float, tox_label: str = "toxic", tox_conf: float = 0.90):
 def toxic_runtime(monkeypatch):
     previous = factory._runtime
     monkeypatch.setattr(vad_detector, "vad_engine", None)  # deterministic energy VAD
+    # Event counts / stage order below assume the legacy debounce windows;
+    # the utterance variants set PIPELINE_ASR_SEGMENTATION themselves.
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     _install(ser_conf=0.90)
     yield
     factory.set_pipeline_runtime(previous)
@@ -159,6 +162,20 @@ class TestAnalyzeAudio:
         assert detail["user_id"] == alice["id"]
         assert detail["is_active"] is False
         assert detail["chunks_produced"] == 11
+
+    def test_wav_upload_in_utterance_mode_is_one_event_per_utterance(self, toxic_runtime, monkeypatch):
+        monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "utterance")
+        alice = _new_user()
+        session_id = f"upload_{uuid.uuid4().hex[:8]}"
+        # 2 s tone, 1 s silence, 1.5 s tone: two utterances, one ASR call each
+        # (the second is flushed when the upload ends).  Chunks straddling a
+        # speech edge count as speech, so each utterance gains 250 ms there.
+        audio = np.concatenate([_tone(2.0), np.zeros(SR), _tone(1.5)])
+        resp = _analyze(alice, session_id, _wav_bytes(audio))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert [(e["startSec"], e["endSec"]) for e in body["events"]] == [(0.0, 2.25), (2.75, 4.5)]
+        assert all(e["action"] == "mute" for e in body["events"])
 
     def test_stereo_44k_wav_is_resampled(self, toxic_runtime):
         alice = _new_user()

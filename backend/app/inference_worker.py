@@ -6,13 +6,14 @@ Per-session inference scheduling for the live WebSocket path.
 The WebSocket receive loop must never wait on model inference, otherwise
 audio frames back up in the socket while Whisper runs.  Instead, each speech
 chunk becomes an :class:`InferenceJob` on a bounded per-session queue that a
-single worker task drains:
+single worker task drains (a pause long enough to end an utterance is
+enqueued too, as one cheap non-speech marker):
 
     receive loop ──submit()──► asyncio.Queue(maxsize) ──► worker task
                      │                                     │
           full → drop oldest job               older than stale_after → drop
                                                            │
-                                               SER ─► (ASR debounce) ─► pipeline
+                                     SER ─► segmenter (utterance windows) ─► pipeline
                                                            │
                                        persist ◄── decision ──► moderation_event
                                                            └──► chunk_decision (shell intercept)
@@ -21,13 +22,23 @@ Each stage change is also reported as a ``processing_status`` message
 (emotion_detection → transcription → toxicity_analysis → decision → idle),
 deduplicated so consecutive fast-path chunks do not repeat the same stage.
 
-ASR debounce
-────────────
-Consecutive 500 ms chunks overlap by 250 ms, and each SER trigger would
-otherwise send a 4 s window to Whisper, re-transcribing ~3.75 s of the same
-audio four times a second.  :class:`AsrDebouncer` trims every ASR window to
-start where the previous one ended and skips ASR until at least
-``min_new_bytes`` of untranscribed audio exist.
+ASR windows
+───────────
+Consecutive 500 ms chunks overlap by 250 ms; transcribing a window per
+SER-triggered chunk would re-run Whisper on the same audio four times a
+second.  A segmenter (``PIPELINE_ASR_SEGMENTATION``) decides when Whisper runs:
+
+- :class:`UtteranceSegmenter` (default) — one call per utterance that
+  contains at least one SER-triggered chunk, closed by
+  ``PIPELINE_UTTERANCE_END_SILENCE_SECONDS`` of VAD non-speech or cut at
+  ``PIPELINE_UTTERANCE_MAX_SECONDS`` (the next window overlaps the cut by
+  ``PIPELINE_UTTERANCE_OVERLAP_SECONDS``).  Whole sentences reach the
+  toxicity model instead of fragments.
+- :class:`AsrDebouncer` (legacy, ``debounce``) — non-overlapping windows of
+  at least ``PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS``, cut wherever they fall.
+
+Either way the decision's seq range ends at the window's last speech chunk
+and is extended back over the transcribed audio (``asr_window_range``).
 
 Shutdown
 ────────
@@ -44,11 +55,12 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional
+from dataclasses import dataclass, replace
+from typing import Awaitable, Callable, Optional, Protocol
 
 import anyio
 
+from app.config import settings
 from app.logger import logger
 from app.moderation_events import moderation_event_payload, processing_status_message
 from pipeline.decision_engine import ModerationDecision
@@ -59,7 +71,11 @@ from pipeline.ser_service import SERResult
 
 @dataclass
 class InferenceJob:
-    """One speech chunk plus the ASR context window captured at enqueue time."""
+    """One VAD chunk plus the ASR context window captured at enqueue time.
+
+    Non-speech chunks are enqueued as cheap markers (``is_speech=False``, no
+    PCM) so the utterance segmenter sees silence in stream order.
+    """
 
     chunk_id: str
     chunk_index: int
@@ -69,17 +85,71 @@ class InferenceJob:
     end_byte: int
     """Absolute byte offset (since session start) of the chunk's end."""
     window: bytes
-    """Up to PIPELINE_ASR_WINDOW_SECONDS of audio ending at ``end_byte``."""
+    """Up to the ASR window of audio ending at ``end_byte``."""
     window_start_byte: int
     enqueued_at: float
     start_chunk_idx: int = 0
     """First absolute shell seq covered by ``pcm`` (inclusive)."""
     end_chunk_idx: int = 0
     """Last absolute shell seq covered by ``pcm`` (inclusive)."""
+    is_speech: bool = True
+
+
+@dataclass
+class AsrRequest:
+    """Audio a segmenter decided to transcribe, ending at ``job``'s last slot."""
+
+    job: InferenceJob
+    """Last speech chunk of the window: its seq range ends the decision range."""
+    audio: bytes
+    start_byte: int
+    """Absolute byte offset of ``audio[0]``."""
+    ser_result: SERResult
+    """Strongest triggered SER result inside the window."""
+    reason: str
+    """``utterance_end`` | ``max_length`` | ``flush`` | ``debounce``."""
+
+    @property
+    def event_job(self) -> InferenceJob:
+        """``job`` with ``start_ms`` moved back to the start of the transcribed audio."""
+        start_ms = self.start_byte / (settings.SAMPLE_RATE * settings.bytes_per_sample) * 1000.0
+        return replace(self.job, start_ms=min(self.job.start_ms, start_ms))
+
+
+def _slice_window(job: InferenceJob, start_byte: int) -> tuple[bytes, int]:
+    """Audio of ``job.window`` from absolute ``start_byte`` (clamped to the window)."""
+    start = min(max(start_byte, job.window_start_byte), job.end_byte)
+    return job.window[start - job.window_start_byte:], start
+
+
+class AsrSegmenter(Protocol):
+    """Decides which audio goes to Whisper, one call per returned request."""
+
+    @property
+    def pending(self) -> bool:
+        """True while a triggered window is waiting for its end."""
+
+    @property
+    def end_silence_bytes(self) -> Optional[int]:
+        """Non-speech that closes a window, or None if silence is irrelevant."""
+
+    def on_speech(self, job: InferenceJob, ser_result: SERResult) -> Optional[AsrRequest]: ...
+
+    def on_silence(self, end_byte: int) -> Optional[AsrRequest]: ...
+
+    def flush(self) -> Optional[AsrRequest]: ...
 
 
 class AsrDebouncer:
-    """Keeps consecutive ASR windows from overlapping."""
+    """Legacy segmentation: fixed, non-overlapping windows (``PIPELINE_ASR_SEGMENTATION=debounce``).
+
+    Each SER-triggered chunk transcribes the audio since the previous ASR
+    window, once at least ``min_new_bytes`` of it exist.  Sentences are cut
+    wherever that threshold falls.
+    """
+
+    pending = False
+    end_silence_bytes = None
 
     def __init__(self, min_new_bytes: int) -> None:
         self._min_new_bytes = min_new_bytes
@@ -94,6 +164,110 @@ class AsrDebouncer:
 
     def commit(self, end_byte: int) -> None:
         self._last_end_byte = max(self._last_end_byte, end_byte)
+
+    def on_speech(self, job: InferenceJob, ser_result: SERResult) -> Optional[AsrRequest]:
+        if not ser_result.triggered:
+            return None
+        audio = self.select(job)
+        if audio is None:
+            return None
+        self.commit(job.end_byte)
+        return AsrRequest(job, audio, job.end_byte - len(audio), ser_result, "debounce")
+
+    def on_silence(self, end_byte: int) -> Optional[AsrRequest]:
+        return None
+
+    def flush(self) -> Optional[AsrRequest]:
+        return None
+
+
+class UtteranceSegmenter:
+    """Transcribes whole utterances instead of fixed windows.
+
+    Speech chunks extend the open utterance; it is transcribed once — only if
+    at least one of its chunks triggered SER — when
+
+    - ``end_silence_bytes`` of non-speech follow its last speech chunk
+      (``utterance_end``), or
+    - it reaches ``max_bytes`` (``max_length``); the next window then starts
+      ``overlap_bytes`` before the cut so a word on the cut is heard whole, or
+    - the stream stops (:meth:`flush`).
+
+    The request ends at the last speech chunk, so the decision's seq range
+    (extended back over the audio by ``asr_window_range``) covers exactly the
+    transcribed audio.  Untriggered utterances never reach Whisper.
+    """
+
+    def __init__(self, end_silence_bytes: int, max_bytes: int, overlap_bytes: int) -> None:
+        self._end_silence_bytes = max(0, end_silence_bytes)
+        self._max_bytes = max(1, max_bytes)
+        self._overlap_bytes = max(0, min(overlap_bytes, self._max_bytes // 2))
+        self._start_byte: Optional[int] = None
+        self._last_job: Optional[InferenceJob] = None
+        self._best: Optional[SERResult] = None
+
+    @property
+    def pending(self) -> bool:
+        return self._best is not None
+
+    @property
+    def end_silence_bytes(self) -> int:
+        return self._end_silence_bytes
+
+    def on_speech(self, job: InferenceJob, ser_result: SERResult) -> Optional[AsrRequest]:
+        if self._start_byte is None:
+            self._start_byte = job.end_byte - len(job.pcm)
+        self._last_job = job
+        if ser_result.triggered and (self._best is None or ser_result.confidence > self._best.confidence):
+            self._best = ser_result
+        if job.end_byte - self._start_byte < self._max_bytes:
+            return None
+        request = self._request("max_length")
+        # The utterance goes on: keep the tail as context for the next window.
+        self._start_byte = job.end_byte - self._overlap_bytes
+        self._best = None
+        return request
+
+    def on_silence(self, end_byte: int) -> Optional[AsrRequest]:
+        if self._last_job is None or end_byte - self._last_job.end_byte < self._end_silence_bytes:
+            return None
+        return self.flush("utterance_end")
+
+    def flush(self, reason: str = "flush") -> Optional[AsrRequest]:
+        request = self._request(reason)
+        self._start_byte, self._last_job, self._best = None, None, None
+        return request
+
+    def _request(self, reason: str) -> Optional[AsrRequest]:
+        if self._best is None or self._last_job is None or self._start_byte is None:
+            return None
+        audio, start = _slice_window(self._last_job, self._start_byte)
+        return AsrRequest(self._last_job, audio, start, self._best, reason)
+
+
+def build_segmenter() -> AsrSegmenter:
+    """Create the segmenter selected by ``PIPELINE_ASR_SEGMENTATION`` (read now)."""
+
+    def to_bytes(seconds: float) -> int:
+        return int(seconds * settings.SAMPLE_RATE) * settings.bytes_per_sample
+
+    mode = settings.PIPELINE_ASR_SEGMENTATION.strip().lower()
+    if mode == "debounce":
+        return AsrDebouncer(to_bytes(settings.PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS))
+    if mode != "utterance":
+        raise ValueError(f"PIPELINE_ASR_SEGMENTATION must be 'utterance' or 'debounce', not {mode!r}")
+    return UtteranceSegmenter(
+        end_silence_bytes=to_bytes(settings.PIPELINE_UTTERANCE_END_SILENCE_SECONDS),
+        max_bytes=to_bytes(settings.PIPELINE_UTTERANCE_MAX_SECONDS),
+        overlap_bytes=to_bytes(settings.PIPELINE_UTTERANCE_OVERLAP_SECONDS),
+    )
+
+
+def asr_context_seconds() -> float:
+    """Audio each job must carry (and the rolling buffer retain) for the active segmenter."""
+    if settings.PIPELINE_ASR_SEGMENTATION.strip().lower() == "utterance":
+        return max(settings.PIPELINE_ASR_WINDOW_SECONDS, settings.PIPELINE_UTTERANCE_MAX_SECONDS)
+    return settings.PIPELINE_ASR_WINDOW_SECONDS
 
 
 def build_moderation_event(
@@ -137,18 +311,19 @@ async def run_inference_job(
     pipeline: ModerationPipeline,
     session_id: str,
     job: InferenceJob,
-    debouncer: AsrDebouncer,
+    segmenter: AsrSegmenter,
     sample_rate: int,
     count: Callable[[str], None] = lambda _name: None,
     on_stage: Optional[StageCallback] = None,
-) -> tuple[SERResult, Optional[ModerationDecision]]:
-    """Run SER, the ASR debounce and (if triggered) the rest of the pipeline on one job.
+) -> tuple[SERResult, Optional[ModerationDecision], Optional[AsrRequest]]:
+    """Run SER on one speech job, feed the segmenter, and run ASR if it asks for it.
 
     Shared by the live worker and ``POST /sessions/{id}/analyze``.
 
     Returns:
-        (ser_result, decision) — ``decision`` is None for the SER fast path
-        (logged for latency analysis only) and for debounced chunks.
+        (ser_result, decision, request) — ``decision`` and ``request`` are None
+        unless this chunk closed an ASR window.  SER fast-path decisions are
+        logged for latency analysis only.
     """
     if on_stage is not None:
         await on_stage("emotion_detection")
@@ -157,7 +332,7 @@ async def run_inference_job(
 
     if not ser_result.triggered:
         # Fast path: allow.  Logged for latency analysis, not persisted/emitted.
-        decision = await pipeline.process(
+        fast = await pipeline.process(
             job.pcm,
             session_id,
             sample_rate,
@@ -165,30 +340,46 @@ async def run_inference_job(
             end_chunk_idx=job.end_chunk_idx,
             ser_result=ser_result,
         )
-        latency_logger.record(decision, chunk_index=job.chunk_index)
-        return ser_result, None
+        latency_logger.record(fast, chunk_index=job.chunk_index)
 
-    asr_window = debouncer.select(job)
-    if asr_window is None:
-        count("asr_debounced")
-        return ser_result, None
-    debouncer.commit(job.end_byte)
+    request = segmenter.on_speech(job, ser_result)
+    if request is None:
+        if ser_result.triggered:
+            count("asr_debounced")
+        return ser_result, None, None
+    decision = await run_asr_request(pipeline, session_id, request, sample_rate, count, on_stage)
+    return ser_result, decision, request
+
+
+async def run_asr_request(
+    pipeline: ModerationPipeline,
+    session_id: str,
+    request: AsrRequest,
+    sample_rate: int,
+    count: Callable[[str], None] = lambda _name: None,
+    on_stage: Optional[StageCallback] = None,
+) -> ModerationDecision:
+    """Transcribe one segmenter window and run toxicity + decision on it."""
     count("asr_invocations")
-
+    job = request.job
+    logger.debug(
+        f"[InferenceWorker] session={session_id} ASR on {len(request.audio)} B "
+        f"ending at seq {job.end_chunk_idx} ({request.reason})"
+    )
     decision = await pipeline.process(
         job.pcm,
         session_id,
         sample_rate,
-        rolling_pcm_window=asr_window,
+        rolling_pcm_window=request.audio,
         start_chunk_idx=job.start_chunk_idx,
         end_chunk_idx=job.end_chunk_idx,
-        ser_result=ser_result,
+        ser_result=request.ser_result,
         on_stage=on_stage,
     )
     latency_logger.record(decision, chunk_index=job.chunk_index)
     if on_stage is not None:
         await on_stage("decision")
-    return ser_result, decision
+    return decision
 
 
 class SessionInferenceWorker:
@@ -203,8 +394,10 @@ class SessionInferenceWorker:
         count:          Callback incrementing a named counter (SessionStats field).
         queue_size:     Max pending jobs; the oldest is dropped when full.
         stale_after_s:  Jobs older than this when dequeued are dropped.
-        min_new_asr_bytes: ASR debounce threshold (see :class:`AsrDebouncer`).
         sample_rate:    PCM sample rate.
+        segmenter:      ASR windowing (default: :func:`build_segmenter`).
+        idle_flush_s:   Transcribe a pending utterance when no job arrives for
+                        this long (the client stopped streaming mid-utterance).
         stop_timeout_s: Upper bound on :meth:`stop` waiting for an in-flight job.
     """
 
@@ -217,8 +410,9 @@ class SessionInferenceWorker:
         count: Callable[[str], None],
         queue_size: int,
         stale_after_s: float,
-        min_new_asr_bytes: int,
         sample_rate: int,
+        segmenter: Optional[AsrSegmenter] = None,
+        idle_flush_s: float = 1.0,
         stop_timeout_s: float = 10.0,
     ) -> None:
         self._session_id = session_id
@@ -228,13 +422,15 @@ class SessionInferenceWorker:
         self._count = count
         self._queue: asyncio.Queue[InferenceJob] = asyncio.Queue(maxsize=max(1, queue_size))
         self._stale_after_s = stale_after_s
-        self._debouncer = AsrDebouncer(min_new_asr_bytes)
+        self._segmenter = segmenter or build_segmenter()
+        self._idle_flush_s = idle_flush_s
         self._sample_rate = sample_rate
         self._stop_timeout_s = stop_timeout_s
         self._task: Optional[asyncio.Task] = None
         self._last_stage = "idle"
         self._job_started_at = time.monotonic()
         self._persist_task: Optional[asyncio.Task] = None
+        self._last_speech_end_byte: Optional[int] = None
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name=f"inference-{self._session_id}")
@@ -281,11 +477,28 @@ class SessionInferenceWorker:
                 f"dropped chunk {dropped.chunk_id}"
             )
         self._queue.put_nowait(job)
+        if job.is_speech:
+            self._last_speech_end_byte = job.end_byte
+
+    def submit_silence(self, job: InferenceJob) -> None:
+        """Report a non-speech chunk; enqueues one marker per pause, once it is long enough."""
+        silence_bytes = self._segmenter.end_silence_bytes
+        if silence_bytes is None or self._last_speech_end_byte is None:
+            return
+        if job.end_byte - self._last_speech_end_byte < silence_bytes:
+            return
+        self._last_speech_end_byte = None
+        self.submit(replace(job, is_speech=False, pcm=b"", window=b""))
 
     async def _run(self) -> None:
         while True:
-            job = await self._queue.get()
-            if time.monotonic() - job.enqueued_at > self._stale_after_s:
+            try:
+                job = await self._next_job()
+            except asyncio.TimeoutError:
+                # Stream went quiet mid-utterance: transcribe what we have.
+                await self._run_request(self._segmenter.flush())
+                continue
+            if job.is_speech and time.monotonic() - job.enqueued_at > self._stale_after_s:
                 self._count("inference_dropped_stale")
                 logger.debug(f"[InferenceWorker] session={self._session_id} dropped stale {job.chunk_id}")
                 continue
@@ -298,6 +511,12 @@ class SessionInferenceWorker:
             if self._queue.empty():
                 await self._emit_stage("idle", job)
 
+    async def _next_job(self) -> InferenceJob:
+        """Next queued job; raises TimeoutError if an utterance is pending and the queue stays empty."""
+        if not self._segmenter.pending:
+            return await self._queue.get()
+        return await asyncio.wait_for(self._queue.get(), timeout=self._idle_flush_s)
+
     async def _emit_stage(self, stage: str, job: InferenceJob) -> None:
         """Send ``processing_status`` on stage changes only (no per-chunk repeats)."""
         if stage == self._last_stage:
@@ -308,17 +527,50 @@ class SessionInferenceWorker:
 
     async def _process(self, job: InferenceJob) -> None:
         self._job_started_at = time.monotonic()
-        _, decision = await run_inference_job(
+        if not job.is_speech:
+            await self._run_request(self._segmenter.on_silence(job.end_byte))
+            return
+        _, decision, request = await run_inference_job(
             self._pipeline,
             self._session_id,
             job,
-            self._debouncer,
+            self._segmenter,
             self._sample_rate,
             count=self._count,
             on_stage=lambda stage: self._emit_stage(stage, job),
         )
-        if decision is None:
+        if decision is not None and request is not None:
+            await self._emit_decision(decision, request)
+
+    async def _run_request(self, request: Optional[AsrRequest]) -> None:
+        """Transcribe a window closed by silence or an idle flush."""
+        if request is None:
             return
+        if time.monotonic() - request.job.enqueued_at > self._stale_after_s:
+            self._count("inference_dropped_stale")
+            logger.debug(f"[InferenceWorker] session={self._session_id} dropped stale utterance")
+            return
+        self._job_started_at = time.monotonic()
+        try:
+            decision = await run_asr_request(
+                self._pipeline,
+                self._session_id,
+                request,
+                self._sample_rate,
+                count=self._count,
+                on_stage=lambda stage: self._emit_stage(stage, request.job),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[InferenceWorker] session={self._session_id} utterance ASR failed: {exc}")
+            return
+        await self._emit_decision(decision, request)
+        if self._queue.empty():
+            await self._emit_stage("idle", request.job)
+
+    async def _emit_decision(self, decision: ModerationDecision, request: AsrRequest) -> None:
+        job = request.event_job
         decision_id = await self._persist_shielded(decision)
         await self._send(build_chunk_decision(decision, job))
         await self._send(build_moderation_event(

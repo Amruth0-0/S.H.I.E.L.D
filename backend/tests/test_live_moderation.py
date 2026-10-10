@@ -112,6 +112,7 @@ def live_runtime(monkeypatch):
     # Deterministic scheduling: no overflow / stale drops, energy-based VAD.
     monkeypatch.setattr(settings, "PIPELINE_INFERENCE_QUEUE_SIZE", 64)
     monkeypatch.setattr(settings, "PIPELINE_STALE_CHUNK_SECONDS", 120.0)
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     monkeypatch.setattr(settings, "PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS", 1.0)
     monkeypatch.setattr(vad_detector, "vad_engine", None)
 
