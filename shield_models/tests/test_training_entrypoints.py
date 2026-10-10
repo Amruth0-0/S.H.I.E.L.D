@@ -1,9 +1,10 @@
 """
 Tests for the training entry points.
 
-The toxicity entry points must fail clearly (they are not implemented), the
-SER CLI must refuse to run without a manifest, and the smoke tests must write
-only to a temporary directory, never to ``shield_models/exported``.
+The HPO entry point must fail clearly (it is not implemented; the toxicity
+fine-tune is tested in test_toxicity_finetune.py), the SER CLI must refuse to
+run without a manifest, and the smoke tests must write only to a temporary
+directory, never to ``shield_models/exported``.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from shield_models.training.train_toxicity import ToxicityTrainer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULES = [
-    "shield_models.training.train_toxicity",
     "shield_models.training.hyperparameter_search",
 ]
 
@@ -36,7 +36,6 @@ def _exported_snapshot() -> dict:
 
 
 @pytest.mark.parametrize("call", [
-    lambda: ToxicityTrainer().train(),
     lambda: ToxicityHPO().run_search(),
 ])
 def test_real_entry_points_raise(call):

@@ -136,7 +136,7 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
     def load_toxicity() -> tuple:
         from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
 
-        engine = ToxicityEngine(models_cache_dir=cfg.SHIELD_MODELS_CACHE_DIR)
+        engine = ToxicityEngine(models_cache_dir=cfg.SHIELD_MODELS_CACHE_DIR, variant=cfg.PIPELINE_TOXICITY_MODEL)
         tox = RealToxicityInference(
             engine,
             executor,

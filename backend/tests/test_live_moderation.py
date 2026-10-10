@@ -192,7 +192,7 @@ def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch, 
         assert event["sessionId"] == session_id
         assert event["transcript"] == TOXIC_TRANSCRIPT
         assert event["toxicity"]["label"] == "toxic"
-        assert event["toxicity"]["confidence"] > 0.9  # real DistilBERT score
+        assert event["toxicity"]["confidence"] >= settings.PIPELINE_TOXICITY_THRESHOLD  # real DistilBERT score
         assert event["emotion"]["emotion"] in ("angry", "disgust", "fear")
         assert event["action"] == "mute"
         assert event["severity"] == "mute"
