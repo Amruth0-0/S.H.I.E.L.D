@@ -221,8 +221,19 @@ Avoid aggressive cleaning that changes sentence intent.
 # Step 7 — Toxicity Classification
 
 The cleaned transcription is evaluated using a transformer-based NLP model
-(DistilBERT, `toxicity_model_int8.onnx`), which outputs a single P(toxic).
-`RealToxicityInference` maps it onto pipeline labels:
+(DistilBERT, int8 ONNX), which outputs a single P(toxic). `PIPELINE_TOXICITY_MODEL`
+picks the weights:
+
+| Value | File | Trained on |
+|-------|------|------------|
+| `spoken` (default) | `toxicity_spoken_int8.onnx` | Jigsaw release fine-tuned on MuTox natural speech transcripts + Jigsaw (`shield_models/training/train_toxicity.py`) |
+| `jigsaw` | `toxicity_model_int8.onnx` | Jigsaw written comments only (original release) |
+
+The `spoken` model's validation-chosen threshold (MuTox dev) is folded into its
+output bias, so the bands below apply to both models unchanged. Accuracy of
+both on held-out speech transcripts: `shield_models/exported/model_card.md`.
+
+`RealToxicityInference` maps P(toxic) onto pipeline labels:
 
 | P(toxic) | Label | Confidence |
 |----------|-------|------------|
@@ -284,6 +295,7 @@ Thresholds (`PipelineConfig`, from Settings / `.env`):
 | `PIPELINE_FUSION_MASK_THRESHOLD` | 0.55 | non-safe label masked at/above (warn below) |
 | `PIPELINE_THRESHOLDS_FILE` | unset | calibrated `thresholds.json`; its `fusion_theta` replaces the mute threshold |
 | `PIPELINE_TOXICITY_THRESHOLD` / `PIPELINE_OFFENSIVE_THRESHOLD` | 0.70 / 0.50 | P(toxic) label bands (Step 7) |
+| `PIPELINE_TOXICITY_MODEL` | `spoken` | toxicity weights: `spoken` (MuTox fine-tune) or `jigsaw` (original) (Step 7) |
 
 `PipelineConfig` rejects `mask > mute` or `offensive > toxicity` thresholds.
 

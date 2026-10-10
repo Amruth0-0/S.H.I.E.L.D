@@ -100,14 +100,18 @@ Current state (2026-10-09; details in `shield_models/exported/model_card.md`)
 - SER v2 (wav2vec2-base layer 3 + MLP, trained externally): 72.7 % on unseen RAVDESS speakers;
   latency measured on a Colab VM only.
 - Toxicity (DistilBERT, binary, trained externally): Jigsaw test macro-F1 0.913.
-- `shield_models/training/` cannot reproduce either model: its entry points fail with
-  "not implemented" and offer only `--smoke-test`. No hyperparameter search has been run.
+- Spoken toxicity (2026-10-10, default): the Jigsaw model fine-tuned on MuTox natural speech by
+  `shield_models/training/train_toxicity.py`; MuTox devtest F1 0.413 → 0.481, ROC-AUC 0.739 → 0.797
+  (int8, precision-first: recall 0.71 → 0.39; Jigsaw test F1 0.842 → 0.818).
+- SER v2 has a committed recipe (same architecture, not the same weights); the original Jigsaw model
+  cannot be reproduced. No hyperparameter search has been run.
 
 Next steps
 
-- Reproducible training scripts for SER v2 and the toxicity model, committed with their configs
+- Spoken toxicity recall: more spoken training data, or a lower `PIPELINE_OFFENSIVE_THRESHOLD` chosen on
+  validation (MuTox dev: P 0.30 / R 0.70 at 0.2)
 - Live-style SER test set; SER accuracy on 0.5 s chunks vs whole utterances (or a 1–2 s window)
-- Accuracy of the int8 SER and toxicity models
+- Accuracy of the int8 SER model
 - Toxicity accuracy on Whisper transcripts; toxicity latency benchmark with recorded hardware
 - SER latency on the demo machine
 - Identity-term bias audit of the toxicity model

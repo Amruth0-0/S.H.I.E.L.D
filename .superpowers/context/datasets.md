@@ -175,6 +175,36 @@ Known limitations
 Released model: DistilBERT fine-tuned on Jigsaw (binary). Test split: 23,814 comments.
 Metrics: `shield_models/exported/toxicity_evaluation.json`.
 
+The manifest's `split` column (train 111,128 / val 23,813 / test 23,814) is used as-is by
+`shield_models/training/train_toxicity.py` (12,000 random `train` comments mixed into the spoken
+fine-tune, 3,000 `val` comments as a regression check) and `evaluate_toxicity.py` (`test`).
+
+### MuTox (spoken toxicity)
+
+Costa-jussà et al., "MuTox: Universal MUltilingual Audio-based TOXicity Dataset and Zero-shot
+Detector", arXiv:2401.05060 (Meta, Seamless Communication). Licence: MIT.
+
+Source: `https://dl.fbaipublicfiles.com/seamless/datasets/mutox.tsv` → `datasets/raw/sources/mutox/mutox.tsv`
+(gitignored; sha256 recorded in `shield_models/exported/toxicity_spoken_meta.json`). Rows are
+segments of public web audio (podcasts, sermons, talk shows) with a human transcript
+(`audio_file_transcript`) and a binary `label` (toxic = 1); `toxicity_types` names the category.
+
+English rows (`lang == eng`):
+
+| Partition | Rows | Toxic | Use |
+|-----------|------|-------|-----|
+| `train` | 13,617 | 2,270 (17 %) | Spoken toxicity fine-tune (text, ASR-style augmentation) |
+| `dev` | 973 | 150 (15 %) | Validation: model selection + decision threshold |
+| `devtest` | 1,945 | 337 (17 %) | **Frozen test set** — final report only; the live evaluation clips come from it |
+
+`load_mutox` refuses `devtest` unless called with `allow_test=True` (evaluation only).
+
+Known limitations
+
+- Labels on short, context-free segments are noisy (profanity in a quote, violent scripture);
+  text-only models stay below F1 0.5 on devtest.
+- Only transcripts are used for training; audio is used only by the live evaluation clips.
+
 ## Future Datasets
 
 - Davidson et al. (2017) — hate_speech/offensive_language → toxic, neither → non_toxic

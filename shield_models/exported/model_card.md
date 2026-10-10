@@ -5,10 +5,11 @@ two models: a speech emotion recognition (SER) model that gates the pipeline, an
 that scores the Whisper transcript of the gated audio.
 
 Every number below is copied from a file in the repository, named next to it. Numbers that have no such
-source are listed as **not yet measured**. Neither model was trained by code in this repository (see
-[Reproducibility](#reproducibility)).
+source are listed as **not yet measured**. The SER model and the original Jigsaw toxicity model were trained
+outside this repository; the spoken toxicity model (Model 3, the default) was fine-tuned by
+`shield_models/training/train_toxicity.py` (see [Reproducibility](#reproducibility)).
 
-Card version 2.0 (2026-10-09). Replaces 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
+Card version 2.1 (2026-10-10): adds Model 3 (spoken toxicity). Version 2.0 (2026-10-09) replaced 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
 figures and listed `.h5` / `.keras` files had no source artifact.
 
 ---
@@ -155,14 +156,82 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 
 ---
 
+## Model 3: Toxicity Classification, spoken (default)
+
+The Jigsaw model (Model 2) fine-tuned on natural spoken toxicity. Selected with
+`PIPELINE_TOXICITY_MODEL=spoken` (default); `jigsaw` selects Model 2.
+
+| Field | Value |
+|-------|-------|
+| Architecture | Same graph as Model 2 (DistilBERT → [CLS] → Linear 256 → ReLU → Linear 2), initialised from `toxicity_model.onnx` |
+| Training data | MuTox English `train` partition (13,617 transcripts of natural web speech, 17 % toxic) + 12,000 random Jigsaw `train` comments. Each MuTox sample is shown Whisper-style (lowercase, no punctuation) with probability 0.5 |
+| Validation | MuTox English `dev` (973) for model selection and the threshold; 3,000 Jigsaw `val` comments as a regression check |
+| Never used | MuTox `devtest`: the frozen test partition the live evaluation clips come from |
+| Hyperparameters | 2 epochs, lr 2e-5 (linear, 6 % warm-up), batch 32, weight decay 0.01, max length 96 tokens, seed 42; CPU only (i5-1155G7, ~45 min per epoch) |
+| Threshold | Validation-best P(toxic) = 0.33 (epoch 2), folded into the output bias: P ≥ 0.5 on the exported model ⇔ P ≥ 0.33 before folding, so the pipeline bands are unchanged |
+| Files | `toxicity_spoken_int8.onnx` (dynamic int8, 66.6 MB, shipped via Git LFS). The fp32 export (265 MB) is not committed; the training script writes it |
+| Sources | `toxicity_spoken_meta.json` (data hashes, config, per-epoch validation log, file hashes) |
+
+Validation (MuTox dev, best threshold): F1 0.347 (Model 2) → 0.446 (epoch 1) → 0.450 (epoch 2).
+
+### Accuracy (held-out, int8, P(toxic) ≥ 0.5 = `offensive` band, what the pipeline acts on)
+
+Both models scored through `ToxicityInference` (`python -m shield_models.benchmarks.evaluate_toxicity`).
+"ASR-style" is the same text lowercased without punctuation.
+
+| Test set | Model | Precision | Recall | F1 | ROC-AUC | AP |
+|----------|-------|-----------|--------|----|---------|----|
+| MuTox eng devtest, ground-truth text (1,945; 337 toxic) | jigsaw | 0.291 | 0.712 | 0.413 | 0.739 | 0.440 |
+| | **spoken** | 0.630 | 0.389 | **0.481** | **0.797** | **0.530** |
+| MuTox eng devtest, ASR-style text | jigsaw | 0.282 | 0.709 | 0.403 | 0.735 | 0.449 |
+| | **spoken** | 0.597 | 0.409 | **0.486** | **0.797** | **0.515** |
+| Live evaluation MuTox clips, ground-truth text (284; 134 toxic) | jigsaw | 0.653 | 0.731 | **0.690** | 0.760 | 0.740 |
+| | spoken | 0.963 | 0.388 | 0.553 | **0.830** | **0.825** |
+| Jigsaw test split (23,814; 2,418 toxic) | jigsaw | 0.886 | 0.802 | 0.842 | 0.987 | 0.926 |
+| | spoken | 0.890 | 0.757 | 0.818 | 0.981 | 0.905 |
+
+Reading the table:
+
+- The spoken model ranks spoken toxicity better on every set (higher ROC-AUC and AP, which do not depend on the
+  threshold or on the share of toxic samples).
+- At the shipped operating point it is **precision-first**: about half the false positives of the Jigsaw model
+  on natural speech, at roughly half the recall. The threshold was picked on MuTox dev, where 15 % of samples
+  are toxic, close to real traffic. The 284 live clips are balanced (47 % toxic) by construction, which favours
+  a recall-heavy threshold, so F1 there drops even though ranking improves.
+- To trade precision back for recall, lower `PIPELINE_OFFENSIVE_THRESHOLD`. On MuTox **dev** (validation), the
+  spoken model at 0.2 has P 0.303 / R 0.700 vs the Jigsaw model at 0.5 with P 0.244 / R 0.660, so it is ahead
+  at that operating point too. This was not re-tuned on devtest.
+- Scripted text: on the Jigsaw test split the spoken model loses 0.024 F1 (macro-F1 0.912 → 0.900, accuracy 96.9 % → 96.6 %), mostly recall.
+
+### Live evaluation (584 clips: 300 CREMA-D + 284 MuTox devtest, int8, i5-1155G7)
+
+`backend/evaluation/live_eval.py`, pre-utterance-window pipeline (before PR #58) for both rows. The jigsaw row
+combines the two stored runs of 2026-10-09 (`live_eval_mutox/results`, `live_eval/results_cremad`, commit
+`f4daff4`); the spoken row is one run of all 584 clips (2026-10-10).
+
+| Metric | jigsaw | spoken |
+|--------|--------|--------|
+| Toxicity, ground-truth text — P / R / F1 | 0.653 / 0.731 / 0.690 | 0.963 / 0.388 / 0.553 |
+| Toxicity, whole-clip Whisper-tiny text — P / R / F1 | 0.636 / 0.627 / 0.632 | 0.976 / 0.298 / 0.457 |
+| Toxicity F1, gated live pipeline | 0.490 | 0.315 |
+| Expected-action accuracy (all 584) | 0.724 | 0.748 |
+| `natural_clean` clips left alone (`allow`/`warn`) | 0.687 | 0.980 |
+| `natural_toxic` clips masked or muted | 0.425 | 0.187 |
+| CREMA-D clean clips scored toxic | 0 / 300 | 0 / 300 |
+
+On real speech the spoken model almost never acts on clean talk (ground-truth text: 2 false positives in 450 clean clips, vs 52), but
+it misses more abuse. Raising recall is a configuration choice (`PIPELINE_OFFENSIVE_THRESHOLD`, see above),
+not something re-tuned on this test set.
+
+---
+
 ## Not yet measured
 
 | Claim | Status |
 |-------|--------|
 | Accuracy on live calls (spontaneous speech, real microphones and noise) | Not yet measured |
 | SER accuracy on 0.5 s live chunks | Measured on validation (see *Accuracy on short windows*); not on live calls |
-| Accuracy of the int8 SER and toxicity models | Not yet measured |
-| Toxicity accuracy on Whisper transcripts | Not yet measured |
+| Accuracy of the int8 SER model | Not yet measured |
 | End-to-end latency (audio in → decision) | Not yet measured |
 | Compute savings from gating ASR + toxicity on SER | Not yet measured |
 | Latency on the demo machine | SER measured on the laptop above; toxicity and end-to-end not yet measured |
@@ -181,9 +250,10 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
   the false-trigger rate rises from 2.8 % to 31–38 % (see *Accuracy on short windows*).
 - **Calm abuse is never transcribed.** ASR and toxicity run only when SER flags anger. Abuse spoken calmly is
   never transcribed or scored, so it is never censored.
-- **Toxicity domain.** The classifier was trained on written Wikipedia talk-page comments, not speech
-  transcripts. It is English-only and binary: the decision engine's hate_speech / threat / harassment rules
-  cannot be reached with it.
+- **Toxicity domain.** Model 2 was trained on written Wikipedia talk-page comments, not speech transcripts;
+  Model 3 adds MuTox web-speech transcripts (sermons, podcasts, talk shows), whose labels are themselves
+  noisy (best text-only F1 on devtest stays below 0.5). Both are English-only and
+  binary: the decision engine's hate_speech / threat / harassment rules cannot be reached with them.
 - **Identity-term bias.** Classifiers trained on Jigsaw are known to over-score non-toxic text that mentions
   identity terms (Dixon et al., 2018, "Measuring and Mitigating Unintended Bias in Text Classification"). This
   model has not been audited for it.
@@ -195,14 +265,28 @@ output. Re-measure with `python -m shield_models.benchmarks.benchmark_toxicity` 
 
 ## Reproducibility
 
-The toxicity model was not trained by code in this repository; `train_toxicity.py` raises
-`TrainingNotImplementedError`. SER v2 now has a committed recipe (`shield_models/README.md` →
-*SER v2 — Reproducible Recipe*).
+The released SER and Jigsaw toxicity weights were not trained by code in this repository. SER v2 has a
+committed recipe (`shield_models/README.md` → *SER v2 — Reproducible Recipe*). The spoken toxicity model is
+reproducible end to end:
+
+```bash
+backend/venv/bin/python -m shield_models.training.train_toxicity \
+    --mutox datasets/raw/sources/mutox/mutox.tsv \
+    --jigsaw-manifest datasets/metadata/jigsaw_manifest.json
+backend/venv/bin/python -m shield_models.benchmarks.evaluate_toxicity \
+    --live-sources datasets/raw/live_eval/sources.csv --out toxicity_eval.json
+```
+
+It needs `git lfs pull` (it starts from `toxicity_model.onnx`), the cached tokenizer, the MuTox TSV and the
+Jigsaw manifest (`.superpowers/context/datasets.md`). A per-epoch checkpoint in
+`datasets/raw/toxicity_finetune/` lets an interrupted run resume. CPU threading makes reruns close to, not
+bit-identical with, the shipped weights.
 
 | Model | Where the released weights were trained | What the repo holds |
 |-------|------------------------------------------|---------------------|
 | SER v2 | External Colab notebook (not in the repo) | Recipe that rebuilds the architecture, preprocessing, labels, export and int8 quantisation (`shield_models/ser/`, `training/train_ser.py`), dataset scripts, `calibrate_thresholds.py`; evaluation, latency, layer sweep, decisions log, exported ONNX |
-| Toxicity | External run (not in the repo) | Training log, test metrics, exported ONNX |
+| Toxicity (jigsaw) | External run (not in the repo) | Training log, test metrics, exported ONNX |
+| Toxicity (spoken) | `shield_models/training/train_toxicity.py` | Script, config + log + hashes (`toxicity_spoken_meta.json`), int8 ONNX |
 
 SER v2 rebuild check: the public `facebook/wav2vec2-base` weights (frozen, first 3 layers) plus the head, `mu`
 and `sd` read from `ser_w2v_full.onnx` reproduce its logits to ≤ 1.2e-5. Not recoverable from the shipped files:
@@ -214,7 +298,8 @@ lists. A rerun of the recipe therefore produces a new model of the same architec
 ```python
 from shield_models.inference import ToxicityInference
 
-tox = ToxicityInference()   # loads toxicity_model_int8.onnx
+tox = ToxicityInference()                  # loads toxicity_spoken_int8.onnx
+old = ToxicityInference(variant="jigsaw")  # loads toxicity_model_int8.onnx
 print(tox.predict("Sample transcribed speech snippet"))
 ```
 
