@@ -212,6 +212,7 @@ def build_pipeline_config(cfg: Settings) -> PipelineConfig:
     return PipelineConfig(
         ser_trigger_threshold=cfg.PIPELINE_SER_TRIGGER_THRESHOLD,
         ser_timeout_seconds=cfg.PIPELINE_SER_TIMEOUT_SECONDS,
+        ser_window_seconds=cfg.PIPELINE_SER_WINDOW_SECONDS,
         asr_window_seconds=cfg.PIPELINE_ASR_WINDOW_SECONDS,
         asr_timeout_seconds=cfg.PIPELINE_ASR_TIMEOUT_SECONDS,
         whisper_model_size=cfg.WHISPER_MODEL_SIZE,

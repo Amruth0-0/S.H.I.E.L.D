@@ -27,6 +27,9 @@ class PipelineConfig:
     ser_timeout_seconds: float = settings.PIPELINE_SER_TIMEOUT_SECONDS
     """Hard timeout for the SER inference call."""
 
+    ser_window_seconds: float = settings.PIPELINE_SER_WINDOW_SECONDS
+    """Audio (seconds, ending at the chunk's end) SER scores for each live chunk."""
+
     # ── ASR stage ─────────────────────────────────────────────────────────────
     asr_window_seconds: float = settings.PIPELINE_ASR_WINDOW_SECONDS
     """Rolling audio context window (seconds) collected before calling Whisper."""

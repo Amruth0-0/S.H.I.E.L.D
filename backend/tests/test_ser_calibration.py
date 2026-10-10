@@ -27,13 +27,25 @@ DEFAULT_CONDITION = Settings.model_fields["PIPELINE_SER_TEMPERATURE"].default
 def test_default_temperature_matches_anger_threshold_calibration():
     assert DEFAULT_CONDITION == META["anger_threshold_condition"] == "degraded"
     assert META["temperature"][DEFAULT_CONDITION] == pytest.approx(1.0)
-    assert Settings.model_fields["PIPELINE_SER_AGGRESSION_THRESHOLD"].default is None
+
+
+def test_live_threshold_is_paired_with_the_long_analysis_window():
+    """0.60 was chosen for 1.5 s windows on live-chunked validation clips (D14).
+
+    The metadata's 0.40 was tuned on whole clips; at 0.5 s it fires on most
+    calm speech. Changing one default without the other changes the trigger rate.
+    """
+    assert Settings.model_fields["PIPELINE_SER_AGGRESSION_THRESHOLD"].default == pytest.approx(0.60)
+    assert Settings.model_fields["PIPELINE_SER_WINDOW_SECONDS"].default == pytest.approx(1.5)
 
 
 def test_live_engine_runs_at_threshold_temperature():
     try:
-        engine = SERInference(temperature_condition=DEFAULT_CONDITION)
+        engine = SERInference(
+            temperature_condition=DEFAULT_CONDITION,
+            trigger_threshold=Settings.model_fields["PIPELINE_SER_AGGRESSION_THRESHOLD"].default,
+        )
     except ModelUnavailableError as exc:
         pytest.skip(f"SER weights unavailable: {exc}")
     assert engine.temperature == pytest.approx(1.0)
-    assert engine.trigger_threshold == pytest.approx(META["anger_threshold"])
+    assert engine.trigger_threshold == pytest.approx(0.60)

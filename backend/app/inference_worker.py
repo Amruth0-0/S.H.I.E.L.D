@@ -66,7 +66,7 @@ from app.moderation_events import moderation_event_payload, processing_status_me
 from pipeline.decision_engine import ModerationDecision
 from pipeline.latency_logger import latency_logger
 from pipeline.moderation_pipeline import ModerationPipeline, StageCallback
-from pipeline.ser_service import SERResult
+from pipeline.ser_service import SERResult, ser_analysis_audio
 
 
 @dataclass
@@ -264,10 +264,15 @@ def build_segmenter() -> AsrSegmenter:
 
 
 def asr_context_seconds() -> float:
-    """Audio each job must carry (and the rolling buffer retain) for the active segmenter."""
+    """Audio each job must carry (and the rolling buffer retain) for the active segmenter.
+
+    Never shorter than the SER analysis window, which is cut from the same audio.
+    """
     if settings.PIPELINE_ASR_SEGMENTATION.strip().lower() == "utterance":
-        return max(settings.PIPELINE_ASR_WINDOW_SECONDS, settings.PIPELINE_UTTERANCE_MAX_SECONDS)
-    return settings.PIPELINE_ASR_WINDOW_SECONDS
+        seconds = max(settings.PIPELINE_ASR_WINDOW_SECONDS, settings.PIPELINE_UTTERANCE_MAX_SECONDS)
+    else:
+        seconds = settings.PIPELINE_ASR_WINDOW_SECONDS
+    return max(seconds, settings.PIPELINE_SER_WINDOW_SECONDS)
 
 
 def build_moderation_event(
@@ -327,7 +332,10 @@ async def run_inference_job(
     """
     if on_stage is not None:
         await on_stage("emotion_detection")
-    ser_result = await pipeline.analyze_emotion(job.pcm, sample_rate)
+    ser_audio = ser_analysis_audio(
+        job.pcm, job.window, pipeline.config.ser_window_seconds, sample_rate, settings.bytes_per_sample
+    )
+    ser_result = await pipeline.analyze_emotion(ser_audio, sample_rate)
     count("ser_invocations")
 
     if not ser_result.triggered:

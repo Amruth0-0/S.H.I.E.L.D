@@ -17,8 +17,13 @@ Pipeline (``SERTrainer.train``)::
       ─► pooled layer-3 features, cached per split/condition   (backbone frozen)
            train: clean + ``aug_copies`` random degradations (noise 5/10/20 dB, mic, mic+noise)
            val:   clean, both            test: clean, noise10, mic, both
-      ─► head variants "clean" (clean train features) and "aug" (clean + degraded)
-           AdamW, cross-entropy, early stopping on mean(val_clean, val_both) accuracy
+           crop:  ``crop_copies`` random 0.5–1 s crops per clip that pass the live
+                  energy VAD, half of them degraded (short-window augmentation)
+           val:   + every live 0.5 s / 1 s analysis window when crops are on
+      ─► head variants "clean" (clean train features), "aug" (clean + degraded)
+           and "crop" (clean + degraded + crops, only with ``crop_copies`` > 0)
+           AdamW, cross-entropy, early stopping on the mean validation accuracy
+           over the conditions (val_clean, val_both[, val_win0.5, val_win1])
       ─► final = variant with the higher validation score
       ─► export ser_w2v_full.onnx + ser_w2v_full_int8.onnx + ser_w2v_meta.json
       ─► calibrate_thresholds on the validation split (exported int8 model)
@@ -60,6 +65,8 @@ except ImportError:  # pragma: no cover
     _TORCH_AVAILABLE = False
 
 VAL_CONDITIONS = ("clean", "both")
+# Live analysis windows (seconds) scored on validation when crop augmentation is on.
+VAL_WINDOWS = (0.5, 1.0)
 TEST_CONDITIONS = ("clean", "noise10", "mic", "both")
 
 
@@ -82,7 +89,61 @@ class SERTrainConfig:
     dropout: float = 0.3
     seed: int = 42
     threads: int = 2
+    crop_copies: int = 0
+    crop_seconds: Tuple[float, float] = (0.5, 1.0)
+    features_dir: Optional[str] = None
     variants: Tuple[str, ...] = field(default_factory=lambda: ("clean", "aug"))
+
+
+# ─── Short-window inputs ──────────────────────────────────────────────────────
+
+def random_crops(audio: np.ndarray, copies: int, seconds: Tuple[float, float],
+                 rng: np.random.Generator, sample_rate: int = 16_000) -> List[np.ndarray]:
+    """``copies`` random crops of ``seconds[0]``–``seconds[1]`` the live VAD calls speech.
+
+    The live VAD checks the last 0.5 s chunk of a window, so a crop is only
+    kept if that chunk passes the energy gate at the clip's speech level
+    (:func:`~shield_models.ser.live_trigger.level_gain`) (up to 20 tries per crop; a clip
+    without speech yields fewer crops). Every other crop is degraded with
+    :func:`augment_random`, as the "aug" variant degrades whole clips.
+    """
+    from shield_models.preprocessing.ser_augment import augment_random
+    from shield_models.ser.live_trigger import CHUNK_SECONDS, is_speech, level_gain
+
+    audio = np.asarray(audio, dtype=np.float32)
+    chunk = int(CHUNK_SECONDS * sample_rate)
+    gain = level_gain(audio, sample_rate)
+    crops: List[np.ndarray] = []
+    for i in range(copies):
+        size = min(len(audio), int(rng.uniform(*seconds) * sample_rate))
+        for _ in range(20):
+            start = int(rng.integers(0, len(audio) - size + 1))
+            crop = audio[start:start + size]
+            if is_speech(crop[-chunk:], gain):
+                crops.append(augment_random(crop, rng) if i % 2 else crop)
+                break
+    return crops
+
+
+def live_windows(audio: np.ndarray, seconds: float) -> List[np.ndarray]:
+    """Every analysis window of ``seconds`` the live path scores (speech chunks, levelled VAD).
+
+    A clip shorter than one live chunk is returned whole.
+    """
+    from shield_models.ser.live_trigger import (
+        CHUNK_SECONDS,
+        analysis_window,
+        chunk_ends,
+        is_speech,
+        level_gain,
+    )
+
+    size = int(CHUNK_SECONDS * 16_000)
+    if len(audio) < size:
+        return [np.asarray(audio, dtype=np.float32)]
+    gain = level_gain(audio)
+    return [analysis_window(audio, e, seconds) for e in chunk_ends(len(audio))
+            if is_speech(audio[e - size:e], gain)]
 
 
 # ─── Head training on cached features ─────────────────────────────────────────
@@ -162,7 +223,10 @@ class SERTrainer:
                   cache: Path) -> Tuple[np.ndarray, np.ndarray]:
         """Pooled features for ``clips`` (cached as ``.npz``).
 
-        ``condition="augment"`` produces ``copies`` random degradations per clip.
+        ``condition="augment"`` produces ``copies`` random degradations per clip,
+        ``"crop"`` ``copies`` random short crops (:func:`random_crops`) and
+        ``"win<seconds>"`` every live analysis window of that length
+        (:func:`live_windows`).
         """
         from shield_models.preprocessing.ser_augment import apply_condition, augment_random
         from shield_models.preprocessing.ser_datasets import LABELS, load_audio
@@ -170,6 +234,9 @@ class SERTrainer:
 
         key = hashlib.sha256("|".join(c.path for c in clips).encode()).hexdigest()[:12]
         path = cache / f"{condition}_x{copies}_{key}.npz"
+        if condition == "crop":
+            path = path.with_name(f"crop_x{copies}_{self.cfg.crop_seconds[0]:g}-{self.cfg.crop_seconds[1]:g}"
+                                  f"_{key}.npz")
         if path.exists():
             data = np.load(path)
             return data["x"], data["y"]
@@ -177,8 +244,15 @@ class SERTrainer:
         xs, ys = [], []
         for n, clip in enumerate(clips):
             audio = load_audio(Path(self.cfg.data_root) / clip.path)
-            for _ in range(copies):
-                a = augment_random(audio, rng) if condition == "augment" else apply_condition(audio, condition, rng)
+            if condition == "crop":
+                inputs = random_crops(audio, copies, self.cfg.crop_seconds, rng)
+            elif condition.startswith("win"):
+                inputs = live_windows(audio, float(condition[3:]))
+            elif condition == "augment":
+                inputs = [augment_random(audio, rng) for _ in range(copies)]
+            else:
+                inputs = [apply_condition(audio, condition, rng) for _ in range(copies)]
+            for a in inputs:
                 xs.append(pooled_features(backbone, torch.from_numpy(a)).numpy())
                 ys.append(LABELS.index(clip.label))
             if n % 200 == 0:
@@ -217,16 +291,28 @@ class SERTrainer:
         if not clips["train"] or not clips["val"]:
             raise ValueError("The manifest needs non-empty train and val splits.")
         backbone = backbone if backbone is not None else load_backbone(cfg.backbone, cfg.layer, cfg.backbone_revision)
-        cache = out / "features"
+        cache = Path(cfg.features_dir) if cfg.features_dir else out / "features"
 
         x_clean, y_clean = self._features(backbone, clips["train"], "clean", 1, cache)
         x_aug, y_aug = self._features(backbone, clips["train"], "augment", cfg.aug_copies, cache)
-        val = {c: self._features(backbone, clips["val"], c, 1, cache) for c in VAL_CONDITIONS}
+        val_conditions = list(VAL_CONDITIONS)
+        variants = list(cfg.variants)
+        if cfg.crop_copies > 0:
+            x_crop, y_crop = self._features(backbone, clips["train"], "crop", cfg.crop_copies, cache)
+            val_conditions += [f"win{w:g}" for w in VAL_WINDOWS]
+            variants += [] if "crop" in variants else ["crop"]
+        elif "crop" in variants:
+            raise ValueError("The 'crop' variant needs crop_copies > 0.")
+        val = {c: self._features(backbone, clips["val"], c, 1, cache) for c in val_conditions}
 
         runs = {}
-        for variant in cfg.variants:
-            x, y = (x_clean, y_clean) if variant == "clean" else (
-                np.concatenate([x_clean, x_aug]), np.concatenate([y_clean, y_aug]))
+        for variant in variants:
+            if variant == "clean":
+                x, y = x_clean, y_clean
+            elif variant == "aug":
+                x, y = np.concatenate([x_clean, x_aug]), np.concatenate([y_clean, y_aug])
+            else:
+                x, y = np.concatenate([x_clean, x_aug, x_crop]), np.concatenate([y_clean, y_aug, y_crop])
             mu, sd = standardise_stats(x)
             res = train_head(x, y, val, cfg, mu, sd)
             runs[variant] = {**res, "mu": mu, "sd": sd}
@@ -319,6 +405,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--aug-copies", type=int, default=SERTrainConfig.aug_copies)
     parser.add_argument("--seed", type=int, default=SERTrainConfig.seed)
     parser.add_argument("--threads", type=int, default=SERTrainConfig.threads)
+    parser.add_argument("--crop-copies", type=int, default=SERTrainConfig.crop_copies,
+                        help="Random 0.5-1 s training crops per clip; adds the 'crop' head variant.")
+    parser.add_argument("--variants", nargs="+", default=list(SERTrainConfig().variants),
+                        choices=("clean", "aug", "crop"), help="Head variants to train.")
+    parser.add_argument("--features-dir", type=str, default=None,
+                        help="Feature cache shared between runs (default <out-dir>/features).")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s — %(message)s")
@@ -331,7 +423,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     cfg = SERTrainConfig(manifest=args.manifest, data_root=args.data_root, out_dir=args.out_dir,
                          epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
-                         aug_copies=args.aug_copies, seed=args.seed, threads=args.threads)
+                         aug_copies=args.aug_copies, seed=args.seed, threads=args.threads,
+                         crop_copies=args.crop_copies, variants=tuple(args.variants),
+                         features_dir=args.features_dir)
     res = SERTrainer(cfg).train()
     print(json.dumps({k: res[k] for k in ("out_dir", "final_model", "comparison_table", "test")}, indent=2))
 

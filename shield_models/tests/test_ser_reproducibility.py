@@ -300,3 +300,18 @@ def test_rebuilt_model_matches_shipped_onnx(monkeypatch):
         pytest.skip(f"wav2vec2-base not cached: {exc}")
     audio = np.random.default_rng(0).standard_normal(8000).astype(np.float32) * 0.1
     assert verify_against(shipped, backbone, audio) < 1e-3
+
+
+def test_crop_variant_trains_on_short_windows(corpus, tmp_path):
+    """crop_copies > 0 adds the 'crop' head, scored on live 0.5 s / 1 s validation windows."""
+    from shield_models.training.train_ser import SERTrainConfig, SERTrainer
+
+    root, manifest = corpus
+    cfg = SERTrainConfig(manifest=str(manifest), data_root=str(root), out_dir=str(tmp_path / "run"),
+                         epochs=2, patience=2, batch_size=16, aug_copies=1, threads=1,
+                         crop_copies=2, variants=("crop",), features_dir=str(tmp_path / "feats"))
+    res = SERTrainer(cfg).train(backbone=_tiny_backbone())
+    assert res["final_model"] == "crop"
+    assert set(res["comparison_table"]["crop"]) == {"val_clean", "val_both", "val_win0.5", "val_win1"}
+    assert any(p.name.startswith("crop_x2_0.5-1_") for p in (tmp_path / "feats").iterdir())
+    assert (Path(res["out_dir"]) / "ser_w2v_full_int8.onnx").stat().st_size > 0

@@ -88,13 +88,20 @@ class Settings(BaseSettings):
     # SER trigger for mock SER: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
-    # audio to ASR. None = calibrated anger_threshold from ser_w2v_meta.json.
-    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = None
+    # audio to ASR. None = anger_threshold from ser_w2v_meta.json (0.40, tuned on
+    # whole clips). 0.60 is chosen with PIPELINE_SER_WINDOW_SECONDS = 1.5 on
+    # live-chunked validation clips (decisions.md D14); change them together.
+    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.60
     # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded").
     # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
     # tell clean from degraded audio, so only change this together with
     # PIPELINE_SER_AGGRESSION_THRESHOLD.
     PIPELINE_SER_TEMPERATURE: str = "degraded"
+    # Audio SER scores for each live chunk: the last N seconds ending at the
+    # chunk's end (taken from the job's rolling window), never less than the
+    # 0.5 s chunk itself.  Longer windows see more of the utterance; they look
+    # back, so they add SER compute but no decision delay.
+    PIPELINE_SER_WINDOW_SECONDS: float = 1.5
     # Toxicity: the binary classifier's P(toxic) is labelled "toxic" at/above
     # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,
     # "safe" otherwise.
