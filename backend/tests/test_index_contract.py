@@ -101,7 +101,9 @@ def client(monkeypatch):
         asr=MockASRService(forced_transcript="you're dead"),
         toxicity=MockToxicityInference(forced_label="threat", forced_confidence=0.95),
         engine=DecisionEngine(),
-        config=PipelineConfig(),
+        # AmplitudeSER fires on the offending slot itself; pin SER to the 0.5 s
+        # chunk so only the chunks containing that slot trigger.
+        config=PipelineConfig(ser_window_seconds=0.5),
     )
     previous = factory._runtime
     runtime = factory.build_mock_runtime()

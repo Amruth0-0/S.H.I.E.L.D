@@ -52,6 +52,25 @@ class SERResult:
     """Optional per-class probability map for debugging (e.g. {'angry': 0.91, ...})."""
 
 
+def ser_analysis_audio(
+    chunk_pcm: bytes,
+    context_pcm: bytes,
+    window_seconds: float,
+    sample_rate: int,
+    bytes_per_sample: int = 2,
+) -> bytes:
+    """Audio SER scores for one live chunk.
+
+    ``context_pcm`` is recent audio ending at the chunk's end (the job's ASR
+    window).  Returns its last ``window_seconds``, or the chunk itself when
+    that is not longer (window <= chunk, or no context yet).
+    """
+    want = int(window_seconds * sample_rate) * bytes_per_sample
+    if want <= len(chunk_pcm) or len(context_pcm) <= len(chunk_pcm):
+        return chunk_pcm
+    return context_pcm[-want:]
+
+
 # ── Abstract base ──────────────────────────────────────────────────────────────
 
 class SERInference(ABC):

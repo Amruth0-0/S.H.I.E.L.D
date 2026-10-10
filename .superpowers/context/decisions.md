@@ -20,6 +20,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
 | D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
 | D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
+| D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | — |
 
 ---
 
@@ -207,6 +208,66 @@ decision latency) with the new engine; the guard thresholds were kept as
 they are.
 
 ---
+
+## D14. SER on a 1.5 s window, threshold 0.60
+
+**Decision.** Each live 0.5 s speech chunk (still every 250 ms) is scored on
+the last 1.5 s of audio ending at the chunk (`PIPELINE_SER_WINDOW_SECONDS`),
+and fires when max P(angry, disgust, fearful) ≥ 0.60
+(`PIPELINE_SER_AGGRESSION_THRESHOLD`). The model is unchanged.
+
+**Why.** On 0.5 s chunks the gate fired on almost all speech: 88% of the frozen
+test clips, and 68% of calm CREMA-D sentences got `warn`. On the validation split,
+replayed through the live chunking (`shield_models/ser/live_trigger.py`, table
+in `inference-pipeline.md`):
+
+| Setting | False trigger, calm utterances (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) |
+|---|---|---|
+| Shipped: 0.5 s, threshold 0.40 | 77.9% / 89.3% | 99.5% / 98.5% |
+| (a) 0.5 s, threshold 0.60 | 46.1% / 62.5% | 84.8% / 74.5% |
+| (b) 0.5 s, mean of last 3 chunks ≥ 0.40 | 41.8% / 65.7% | 87.2% / 82.3% |
+| (c) 1.5 s, threshold 0.50 | 31.4% / 43.6% | 99.5% / 95.1% |
+| **(c) 1.5 s, threshold 0.60 (chosen)** | **18.6% / 27.9%** | **99.5% / 88.2%** |
+| (b)+(c) 1.5 s, mean of last 3 ≥ 0.50 | 12.5% / 23.2% | 98.5% / 83.8% |
+
+- A longer window is the strongest lever: the model was trained on whole
+  utterances and sees more of one.
+- A higher threshold alone (option a) cuts false triggers only by losing
+  disgust/angry recall.
+- Smoothing over the last chunks (option b) adds little at 1.5 s and needs
+  per-utterance state.
+- Re-training the head with 0.5–1 s crops (option d, `train_ser --crop-copies`)
+  is implemented but was not finished in time; a head re-trained without crops
+  on the same split is in the table as its reference.
+
+**Latency.** The window only looks back, so decisions are not delayed
+(utterance windows wait for the end of the utterance anyway, D11). SER costs
+≈ 2.5× more per chunk (117 ms against 46 ms p50 on a loaded laptop), still under
+the 250 ms hop.
+
+**Trade-off.** On degraded validation audio, recall falls from 98.5% to 88.2%,
+mostly disgust. 1.5 s at 0.50 keeps 95.1% recall at 43.6% false triggers.
+
+**End to end** (frozen 584-clip set, `live_eval.py`, report only, no tuning;
+main after PR #58 → this setting). Both columns use openai-whisper `tiny`,
+measured before D13 made faster-whisper the default; re-run with it:
+
+| Measure | 0.5 s, 0.40 | 1.5 s, 0.60 |
+|---|---|---|
+| SER trigger rate per clip / per speech chunk | 88% / — | 61.1% / 27.5% |
+| CREMA-D calm clips allowed | 32% | **68%** |
+| Expected-action accuracy (584 clips) | 76.0% | 77.0% |
+| Compute savings (1 − ASR calls ÷ speech chunks) | 88.0% | **92.1%** (420 / 5344) |
+| Toxicity F1, live pipeline (MuTox) | **0.603** (P 0.617, R 0.590) | 0.518 (P 0.663, R 0.425) |
+| MuTox toxic clips masked or muted | 79 / 134 | 57 / 134 |
+| MuTox clean clips masked or muted | 49 / 150 | 29 / 150 |
+
+The gate now does what it is for: calm speech is mostly allowed and fewer
+Whisper calls run. The cost is toxicity recall: more toxic MuTox utterances are
+said in a voice the acted-speech SER does not call aggressive, so they are never
+transcribed (limitation 1 in `results-and-limitations.md`). To favour recall,
+set `PIPELINE_SER_AGGRESSION_THRESHOLD=0.50`; to restore the old behaviour, set
+`PIPELINE_SER_WINDOW_SECONDS=0.5` and leave the threshold unset (`None` = meta 0.40).
 
 # Related Documents
 
