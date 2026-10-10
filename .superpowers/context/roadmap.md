@@ -56,6 +56,8 @@ Deliverables
 
 # Phase 2 — Core Intelligence + Live Intercept
 
+Status: implemented; evaluation in progress (see `decisions.md`, `results-and-limitations.md`)
+
 Goals
 
 Improve moderation quality and achieve genuine real-time prevention (not just detection).
@@ -79,8 +81,9 @@ Deliverables
 - Audio intercept and substitution (silence / beep before playback)
 - Late-decision fallback handling and audit logging
 - Evaluation scripts: p50/p95/p99 latency, miss rate, false-mute rate, buffer trade-off table
-- Research paper evaluation data for live-intervention claim
-  (end-to-end latency, live-call accuracy and SER-gating compute savings are not yet measured)
+- Research paper evaluation data for live-intervention claim: measured on a frozen
+  public test set (CREMA-D + MuTox, 584 clips) with `backend/evaluation/live_eval.py`
+  and `decision_latency.py`
 
 See `context/delay-buffer-intercept.md` for full design details.
 

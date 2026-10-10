@@ -1,0 +1,179 @@
+# Decisions Log
+
+Design decisions that changed the system after the original plan, with the
+evidence behind each one. Newest last. Each entry names the pull request that
+implemented it; measurements come from committed scripts (`backend/evaluation/`,
+`shield_models/`), run on an Intel Core i5-1155G7 laptop unless stated.
+
+| # | Date | Decision | PR |
+|---|------|----------|----|
+| D1 | 2026-10-08 | Real models on the live path; mock pipeline only by explicit opt-in | #43 |
+| D2 | 2026-10-08 | SER v2: wav2vec2 single-file ONNX, temperature 1.0 | #46, #48, #51 |
+| D3 | 2026-10-08 | Fabricated metrics removed; model card states only measured numbers | #47 |
+| D4 | 2026-10-09 | Tiered decision engine: allow / warn / mask / mute | #49 |
+| D5 | 2026-10-09 | Test-only CI on every PR; no deployment pipeline | #52 |
+| D6 | 2026-10-09 | Intercepted audio routed to a selectable output device | #53 |
+| D7 | 2026-10-09 | Bounded Whisper decoding | #55 |
+| D8 | 2026-10-09 | Keep the 2.0 s delay buffer | #54 |
+| D9 | 2026-10-09 | Live test set built from public corpora, not team recordings | #56 |
+| D10 | 2026-10-10 | Transcripts not logged; optional retention; offline model cache | #57 |
+| D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
+| D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
+
+---
+
+## D1. Real models on the live path
+
+**Decision.** `PIPELINE_MODE` defaults to `real`; the deterministic mocks are used
+only when a test or frontend developer opts in with `PIPELINE_MODE=mock`.
+
+**Why.** The audit of 2026-10-08 found the WebSocket path was running mocks, so no
+live number could be trusted. `GET /health` now reports which implementation of
+each stage is loaded.
+
+## D2. SER v2 as one ONNX file at T = 1.0
+
+**Decision.** Speech emotion recognition uses `ser_w2v_full_int8.onnx`
+(wav2vec2-base layer 3 + MLP head, waveform in, 7 emotion probabilities out),
+calibrated at temperature 1.0 (`PIPELINE_SER_TEMPERATURE="degraded"`). A chunk
+triggers ASR when P(angry) + P(disgust) + P(fearful) ≥ 0.40 (the calibrated
+`anger_threshold` in `ser_w2v_meta.json`).
+
+**Why.** The earlier two-file export required a separate feature extractor at run
+time. The trigger threshold was tuned at T = 1.0, and the live path cannot tell
+clean from degraded audio, so the two settings must change together. A merge in
+#49 reverted the temperature by mistake; #51 restored it.
+
+**Latency.** SER costs 32–46 ms per 0.5 s chunk (p50) on the demo laptop
+(`delay-buffer-intercept.md`).
+
+## D3. Only measured numbers
+
+**Decision.** Training metrics that were not produced by a committed script were
+removed. `shield_models/exported/model_card.md` lists only measured results, and
+`live_eval.py` records the size and SHA-256 of every model file it ran with.
+
+## D4. Tiered decision engine
+
+**Decision.** A fusion score `0.4 × emotion + 0.6 × P(toxic)` maps to four actions
+(`backend/pipeline/decision_engine.py`):
+
+| Toxicity label | Fusion ≥ 0.70 | Fusion ≥ 0.55 | Otherwise |
+|----------------|---------------|---------------|-----------|
+| toxic (P ≥ 0.70) | mute | mask | warn |
+| offensive (P ≥ 0.50) | mask | mask | warn |
+| safe, emotion triggered | warn | warn | warn |
+
+Text-only requests (`/analyze-text`) have no emotion, so fusion is P(toxic) and a
+safe label gives `allow`. `PIPELINE_THRESHOLDS_FILE` can replace the mute
+threshold with a calibrated `fusion_theta`.
+
+## D5. Test-only CI
+
+**Decision.** `.github/workflows/ci.yml` runs backend and ML pytest, the frontend
+type check, vitest and build, and `cargo test` on every pull request. It does not
+deploy and does not fetch Git LFS weights (tests needing them are skipped).
+
+**Why.** Two merges in a row broke `main` on 2026-10-09. Branch protection is
+configured but not enforced on a private repository without GitHub Pro, so the
+team rule is: never merge on a red check.
+
+## D6. Selectable output device for intercepted audio
+
+**Decision.** The shell can play the censored stream to a chosen output device.
+On Linux `scripts/setup_virtual_sink.sh` creates a PipeWire/PulseAudio null sink;
+on Windows and macOS the user installs VB-Cable or BlackHole.
+
+**Why.** Without a second virtual device, a remote caller would hear the raw
+microphone rather than the moderated audio.
+
+## D7. Bounded Whisper decoding
+
+**Decision.** Whisper runs with `language="en"`, `temperature=0.0` and
+`condition_on_previous_text=False`.
+
+**Why.** With default settings, Whisper detects the language and retries a failed
+decode at up to six temperatures, sometimes until the 5 s ASR timeout. On the
+synthetic benchmark, decision latency p95 fell from 4.8 s to 331 ms.
+
+## D8. Keep the 2.0 s delay buffer
+
+**Decision.** The shell holds audio for 2.0 s before playback (Issue #4 had assumed
+3–5 s).
+
+**Evidence.** `backend/evaluation/decision_latency.py` on the team's first speech
+recordings (52 clips, one speaker, since discarded under D9) gave a decision
+latency of p50 334 ms and p95 421 ms. 98.9% of decisions arrived within 2.0 s and
+97% of each flagged range could still be muted. To be re-measured on the public
+test set before the paper.
+
+**Trade-off.** A decision covers the audio of its ASR window. At 2.0 s, the start
+of a long flagged phrase may already have played; only the part still in the
+buffer can be masked or muted.
+
+## D9. Public corpora as the live test set
+
+**Decision.** The frozen live test set is 584 clips built by
+`backend/evaluation/public_test_set.py`:
+
+- **CREMA-D:** 300 acted clips from 50 actors, clean sentences, six emotions (ODbL).
+- **MuTox English devtest:** 284 natural web-audio clips, 134 toxic and 150 clean,
+  from 281 sources (MIT).
+
+Every clip is traced to its source in `sources.csv`. Nothing is trained or tuned on
+this set.
+
+**Why.** The team recordings were a single speaker on one microphone, and their
+scripted insults were easy for the classifier. Public corpora give many speakers,
+natural toxicity and a licence that allows reporting.
+
+## D10. Transcript privacy, offline models
+
+**Decision.**
+- Transcript text is never logged at INFO; `LOG_TRANSCRIPTS=true` adds it at DEBUG
+  for local debugging only.
+- `TRANSCRIPT_RETENTION_DAYS` blanks stored transcripts after N days. The default is
+  to keep them until their session is deleted.
+- `scripts/fetch_models.sh` fills a local cache with the Whisper weights and the
+  tokenizer, so a demo runs without internet.
+- Runtime and dev requirements are pinned separately.
+
+## D11. Utterance-aware ASR windows
+
+**Decision.** `PIPELINE_ASR_SEGMENTATION="utterance"` (default) transcribes whole
+utterances instead of fixed 1 s windows:
+- an utterance ends after 0.5 s of silence, or is cut at 4 s with 0.5 s overlap;
+- it reaches Whisper only if at least one of its chunks triggered SER.
+
+A hallucination guard drops Whisper output that is repetitive, low-confidence or
+likely non-speech, and the toxicity stage is skipped for it. Set `debounce` to
+restore the legacy windows.
+
+**Why.** Fixed windows split sentences:
+- On CREMA-D, five clean sentences were muted because a fragment such as "what this
+  is about" was transcribed as an expletive.
+- On MuTox, toxicity F1 fell from 0.63 on whole-clip transcripts to 0.49 through
+  the pipeline.
+- One Whisper hallucination ("H-H-H…") was classified as toxic and muted.
+
+**Result.** On the same 584 clips:
+- live-pipeline toxicity F1 rose from 0.49 to 0.60;
+- false mutes on CREMA-D fell from 5 to 0;
+- compute savings rose from about 80% to 88% (`results-and-limitations.md`).
+
+**Cost.** A decision now waits for the end of the utterance (up to 4 s), which
+interacts with D8.
+
+## D12. Scope
+
+Deployment (Issue #30) and multilingual moderation are out of scope for this
+release. The system is English-only and runs locally.
+
+---
+
+# Related Documents
+
+- `architecture.md`
+- `delay-buffer-intercept.md`
+- `results-and-limitations.md`
+- `roadmap.md`

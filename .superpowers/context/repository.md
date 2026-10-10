@@ -11,12 +11,14 @@ The repository is organized into independent modules to improve maintainability,
 ```text
 root/
 
-├── frontend/
-├── backend/
-├── ml/
-├── docs/
-├── datasets/
-├── .superpowers/
+├── frontend/           React dashboard + src-tauri/ (Rust native shell)
+├── backend/            FastAPI app, pipeline services, evaluation scripts
+├── shield_models/      ML package: training, preprocessing, exported ONNX models
+├── shield_analytics/   Offline aggregation and reporting of moderation data
+├── scripts/            fetch_models.sh, setup_virtual_sink.sh
+├── docs/               User manual, demo script
+├── datasets/           Dataset notes; raw data lives in datasets/raw (git-ignored)
+├── .superpowers/       Knowledge base for contributors and AI assistants
 └── README.md
 ```
 
@@ -85,32 +87,23 @@ tests/
 
 ---
 
-# ml/
+# shield_models/
 
 Contains all machine learning code.
 
 Responsibilities
 
-- Training
-- Evaluation
-- Inference
-- Feature Extraction
-- Experiments
+- Training (`training/`)
+- Preprocessing and feature extraction (`preprocessing/`)
+- Inference wrappers (`inference/`) and model notes (`ser/docs/`)
+- Exported models and the model card (`exported/`, weights via Git LFS)
+- Fetchers for the live test set corpora (`live_eval/`)
 
-Example structure
+End-to-end evaluation of the running pipeline lives in `backend/evaluation/`
+(`live_eval.py`, `decision_latency.py`, `public_test_set.py`), because it drives
+the backend's own services.
 
-```text
-ml/
-
-models/
-datasets/
-training/
-evaluation/
-inference/
-utils/
-```
-
-The ML directory should remain independent of backend implementation.
+The ML package should remain independent of backend implementation.
 
 ---
 
@@ -141,10 +134,11 @@ Contains user-facing documentation.
 
 Examples
 
-- Installation
-- API Documentation
-- Deployment Guide
-- User Guide
+- `user-manual.md`: install, audio routing, using the app
+- `demo-script.md`: live demo plan and viva preparation
+
+Installation for developers is in the root `README.md`; API documentation is
+served by FastAPI at `/docs`.
 
 The `.superpowers` directory is intended for contributors and AI assistants.
 
@@ -199,7 +193,11 @@ Backend APIs
 
 ML Models
 
-→ ml/
+→ shield_models/
+
+Pipeline evaluation
+
+→ backend/evaluation/
 
 Documentation
 
@@ -242,7 +240,7 @@ backend/
 
 ↓
 
-ml/ (optional)
+shield_models/ (optional)
 
 ↓
 
@@ -250,7 +248,7 @@ tests/
 
 ↓
 
-documentation/
+.superpowers/context/ and docs/
 ```
 
 Update documentation whenever the architecture or workflow changes.

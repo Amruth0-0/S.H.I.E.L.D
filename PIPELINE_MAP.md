@@ -51,7 +51,7 @@ All of these except `/health` require `Authorization: Bearer <access token>`.
 **`POST /sessions/:id/analyze`** → `backend/sessions/routes.py` — body is the file itself
 (`audio/wav`, `audio/flac`, `audio/mpeg`, … any rate/channels; or raw 16 kHz mono s16le as
 `application/octet-stream`), ≤ 25 MB and ≤ 120 s. Runs the live chunk path (500 ms / 250 ms → VAD →
-SER → ASR debounce → ASR → toxicity → decision engine) and persists triggered decisions. The session
+SER → utterance segmenter → ASR → hallucination guard → toxicity → decision engine) and persists triggered decisions. The session
 is created (owned by the caller) if missing; another user's session → 404; undecodable → 415;
 too large → 413; models not loaded → 503.
 ```json
@@ -257,7 +257,7 @@ with triggered emotion warns. See `.superpowers/context/inference-pipeline.md` S
 ```
 
 **Emitted stages:** `emotion_detection` → `transcription` → `toxicity_analysis` → `decision` → `idle`
-(only on change; `transcription`…`decision` only for SER-triggered chunks that pass the ASR debounce;
+(only on change; `transcription`…`decision` only when the ASR segmenter closes a window that contains a SER-triggered chunk;
 `idle` once the worker queue is empty). `capturing` is used by the frontend demo mode only.
 **Defined in:** `frontend/src/types/index.ts -> ProcessingStage`, consumed by `useProcessingStatus`
 
@@ -277,7 +277,7 @@ backend/
 │   ├── audio_buffer.py         <- RollingAudioBuffer (PCM accumulation)
 │   ├── chunk_processor.py      <- AudioChunker (500ms/250ms extractor)
 │   ├── vad.py                  <- VoiceActivityDetector (WebRTC + RMS fallback)
-│   ├── inference_worker.py     <- Per-session queue + run_inference_job (SER → ASR debounce → pipeline)
+│   ├── inference_worker.py     <- Per-session queue + run_inference_job (SER → ASR segmenter → pipeline)
 │   ├── moderation_events.py    <- ModerationEvent / processing_status serialisation
 │   └── session_manager.py      <- SessionManager (auth, lifecycle, metrics)
 ├── pipeline/                   <- SER / ASR / toxicity services, decision engine, factory
@@ -419,23 +419,11 @@ The frontend `useWebSocket.ts` hook already listens for `moderation_event` messa
 
 ## 7. Git Branch Strategy
 
-```
-main                          <- Stable, reviewed code only
-feat/issue-6-dashboard        <- Current active branch
-feat/ml-ser-model             <- Future: SER model training + integration
-feat/ml-asr-whisper           <- Future: Whisper ASR integration
-feat/ml-toxicity-bert         <- Future: DistilBERT toxicity classifier
-feat/ml-decision-engine       <- Future: Score fusion + action logic
-feat/tauri-native-shell       <- Future: Desktop app audio capture
-```
-
-### Commands to Push Current Branch
-```powershell
-git add .
-git commit -m "feat: add demo service, contexts, fix lint warnings, add pipeline docs"
-git push origin feat/issue-6-dashboard
-```
+`main` holds reviewed code only. Work happens on short-lived branches named
+`feat/…`, `fix/…`, `docs/…`, `perf/…` or `ci/…`, each with at most two commits,
+merged by pull request once CI is green (merge commit or rebase-merge, never
+squash). See `.superpowers/context/development-workflow.md`.
 
 ---
 
-*Last updated: 2026-08-18 | Branch: feat/issue-6-dashboard*
+*Last updated: 2026-10-10*
