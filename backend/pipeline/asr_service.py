@@ -14,6 +14,8 @@ Implementations
 ───────────────
 - MockASRService     : Deterministic mock for testing.  No ML libraries needed.
 - WhisperASRService  : Real OpenAI Whisper integration, lazy-loaded on first call.
+- FasterWhisperASRService : Whisper on CTranslate2 (faster-whisper, int8 on CPU),
+                       selected with ``ASR_ENGINE=faster``.
 """
 
 from __future__ import annotations
@@ -23,7 +25,10 @@ import time
 from abc import ABC, abstractmethod
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from app.logger import logger
 
@@ -222,6 +227,14 @@ class WhisperASRService(ASRService):
         self._model = whisper.load_model(self._model_size, device="cpu")
         logger.info("[WhisperASRService] Whisper model loaded successfully.")
 
+    def _decode(self, audio: "np.ndarray") -> dict:
+        """Blocking decode of 16 kHz float32 audio (runs in the executor).
+
+        Returns Whisper's result dict: ``text``, ``language`` and ``segments``
+        (each with ``avg_logprob``, ``no_speech_prob`` and ``tokens``).
+        """
+        return self._model.transcribe(audio, fp16=False, **self.DECODE_OPTIONS)
+
     async def _ensure_model_loaded(self) -> None:
         """Load the Whisper model once, without blocking the event loop."""
         if self._model is not None:
@@ -246,7 +259,6 @@ class WhisperASRService(ASRService):
             await self._ensure_model_loaded()
 
             import numpy as np  # noqa: PLC0415
-            import whisper       # type: ignore[import]  # noqa: PLC0415
 
             # Convert raw PCM bytes to float32 numpy array normalised to [-1, 1]
             audio_np = (
@@ -259,10 +271,7 @@ class WhisperASRService(ASRService):
                 audio_np = librosa.resample(audio_np, orig_sr=sample_rate, target_sr=16000)
 
             loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                self._executor,
-                lambda: self._model.transcribe(audio_np, fp16=False, **self.DECODE_OPTIONS),
-            )
+            result = await loop.run_in_executor(self._executor, self._decode, audio_np)
 
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             transcript = result.get("text", "").strip()
@@ -270,7 +279,7 @@ class WhisperASRService(ASRService):
             avg_logprob, no_speech_prob = decode_confidence(result.get("segments") or [])
 
             logger.debug(
-                f"[WhisperASRService] transcribe — "
+                f"[{type(self).__name__}] transcribe — "
                 f"language={language}, "
                 f"transcript='{transcript[:60]}', "
                 f"avg_logprob={avg_logprob}, no_speech_prob={no_speech_prob}, "
@@ -288,7 +297,7 @@ class WhisperASRService(ASRService):
 
         except asyncio.TimeoutError:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
-            logger.error(f"[WhisperASRService] Transcription timed out after {elapsed_ms:.0f}ms.")
+            logger.error(f"[{type(self).__name__}] Transcription timed out after {elapsed_ms:.0f}ms.")
             return ASRResult(
                 transcript="",
                 success=False,
@@ -298,7 +307,7 @@ class WhisperASRService(ASRService):
             )
         except Exception as exc:  # noqa: BLE001
             elapsed_ms = (time.perf_counter() - start) * 1000.0
-            logger.error(f"[WhisperASRService] Transcription error: {exc}")
+            logger.error(f"[{type(self).__name__}] Transcription error: {exc}")
             return ASRResult(
                 transcript="",
                 success=False,
@@ -306,3 +315,82 @@ class WhisperASRService(ASRService):
                 latency_ms=round(elapsed_ms, 2),
                 error=str(exc),
             )
+
+
+# ── faster-whisper (CTranslate2) implementation ───────────────────────────────
+
+class FasterWhisperASRService(WhisperASRService):
+    """Whisper on CTranslate2 via ``faster-whisper`` — int8 weights on CPU.
+
+    Same contract and bounded decoding as :class:`WhisperASRService` (D7),
+    plus ``beam_size=1`` (a single greedy hypothesis). Segment
+    ``avg_logprob`` / ``no_speech_prob`` are passed through, so the
+    hallucination guard (``pipeline/asr_guard.py``) works unchanged.
+
+    Args:
+        model: A faster-whisper model name (``tiny.en``, ``base.en`` …, downloaded
+            from the Hugging Face Hub on first use) or a local CTranslate2 model
+            directory (``shield_models.model_cache.resolve_faster_whisper``).
+        executor: Executor for the blocking model calls.
+        cpu_threads: CTranslate2 intra-op threads per call; 0 = library default.
+        compute_type: CTranslate2 quantisation (``int8`` on CPU).
+    """
+
+    #: Single greedy decode in English, no conditioning on earlier text.
+    DECODE_OPTIONS = {
+        "language": "en",
+        "temperature": 0.0,
+        "condition_on_previous_text": False,
+        "beam_size": 1,
+    }
+
+    def __init__(
+        self,
+        model: str = "tiny.en",
+        executor: Optional[Executor] = None,
+        cpu_threads: int = 0,
+        compute_type: str = "int8",
+    ) -> None:
+        super().__init__(model_size=model, executor=executor)
+        self._cpu_threads = cpu_threads
+        self._compute_type = compute_type
+
+    def load(self) -> None:
+        """Load the CTranslate2 model synchronously (startup / readiness checks).
+
+        Raises:
+            ImportError: faster-whisper is not installed.
+            Exception: the model could not be loaded.
+        """
+        if self._model is not None:
+            return
+        from faster_whisper import WhisperModel  # type: ignore[import]  # noqa: PLC0415
+        logger.info(
+            f"[FasterWhisperASRService] Loading faster-whisper '{self._model_size}' "
+            f"({self._compute_type}, cpu_threads={self._cpu_threads})…"
+        )
+        self._model = WhisperModel(
+            self._model_size,
+            device="cpu",
+            compute_type=self._compute_type,
+            cpu_threads=self._cpu_threads,
+        )
+        logger.info("[FasterWhisperASRService] Model loaded successfully.")
+
+    def _decode(self, audio: "np.ndarray") -> dict:
+        segments, info = self._model.transcribe(audio, **self.DECODE_OPTIONS)
+        # ``segments`` is a lazy generator: decoding happens while it is consumed.
+        segments = [
+            {
+                "avg_logprob": seg.avg_logprob,
+                "no_speech_prob": seg.no_speech_prob,
+                "tokens": seg.tokens,
+                "text": seg.text,
+            }
+            for seg in segments
+        ]
+        return {
+            "text": "".join(seg["text"] for seg in segments),
+            "language": getattr(info, "language", None) or "en",
+            "segments": segments,
+        }

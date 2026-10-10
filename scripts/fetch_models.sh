@@ -2,12 +2,15 @@
 # One-time model setup for offline demos.
 #
 #   1. git lfs pull   — ONNX weights in shield_models/exported/ (SER + toxicity)
-#   2. Cache the DistilBERT tokenizer and Whisper weights into models_cache/
+#   2. Cache the DistilBERT tokenizer, the Whisper weights and the
+#      faster-whisper (CTranslate2) model into models_cache/
 #      (or $SHIELD_MODELS_CACHE_DIR), which the backend then loads from disk.
 #
 # Usage (from anywhere; needs internet once):
-#   scripts/fetch_models.sh [--skip-lfs] [python-interpreter]
+#   scripts/fetch_models.sh [--skip-lfs] [python-interpreter] [-- model_cache args]
 # The interpreter defaults to backend/venv/bin/python, then python3.
+# Extra models, e.g. both faster-whisper candidates of D13:
+#   scripts/fetch_models.sh --skip-lfs -- --faster-whisper tiny.en base.en
 # After this, the backend runs with HF_HUB_OFFLINE=1 and no network access.
 
 set -euo pipefail
@@ -21,7 +24,12 @@ if [[ "${1:-}" == "--skip-lfs" ]]; then
   shift
 fi
 
-PYTHON="${1:-}"
+PYTHON=""
+if [[ -n "${1:-}" && "${1}" != "--" ]]; then
+  PYTHON="$1"
+  shift
+fi
+if [[ "${1:-}" == "--" ]]; then shift; fi
 if [[ -z "$PYTHON" ]]; then
   if [[ -x backend/venv/bin/python ]]; then PYTHON=backend/venv/bin/python; else PYTHON=python3; fi
 fi
@@ -35,7 +43,7 @@ if [[ "$SKIP_LFS" -eq 0 ]]; then
   git lfs pull
 fi
 
-echo "==> Caching tokenizer + Whisper weights with $PYTHON"
-"$PYTHON" -m shield_models.model_cache
+echo "==> Caching tokenizer + Whisper + faster-whisper weights with $PYTHON"
+"$PYTHON" -m shield_models.model_cache "$@"
 
 echo "==> Done. Models load from ${SHIELD_MODELS_CACHE_DIR:-$REPO_ROOT/models_cache} without network."

@@ -17,7 +17,8 @@ websockets==17.0.1
 # Inference runtime
 onnxruntime==1.29.0        # SER + toxicity ONNX models (shield_models/inference)
 torch==2.14.0              # required by openai-whisper
-openai-whisper==20250625   # ASR (WhisperASRService)
+openai-whisper==20250625   # ASR (WhisperASRService, ASR_ENGINE=openai)
+faster-whisper==1.2.1      # ASR on CTranslate2 (FasterWhisperASRService, ASR_ENGINE=faster)
 transformers==5.16.1       # DistilBERT tokenizer for the toxicity model
 
 # Audio & scientific computing

@@ -29,7 +29,12 @@ from typing import Callable, Dict, Optional
 
 from app.config import Settings, settings as global_settings
 from app.logger import logger
-from pipeline.asr_service import ASRService, MockASRService, WhisperASRService
+from pipeline.asr_service import (
+    ASRService,
+    FasterWhisperASRService,
+    MockASRService,
+    WhisperASRService,
+)
 from pipeline.moderation_pipeline import ModerationPipeline
 from pipeline.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference, RealSERInference, SERInference
@@ -122,7 +127,24 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         return RealSERInference(engine, executor), ModelStatus(True, "RealSERInference", detail=detail)
 
     def load_asr() -> tuple:
-        from shield_models.model_cache import resolve_whisper
+        from shield_models.model_cache import resolve_faster_whisper, resolve_whisper
+
+        if cfg.ASR_ENGINE == "faster":
+            name = cfg.FASTER_WHISPER_MODEL
+            model = resolve_faster_whisper(name, cfg.SHIELD_MODELS_CACHE_DIR)
+            asr = FasterWhisperASRService(
+                model=model,
+                executor=executor,
+                cpu_threads=cfg.ASR_CPU_THREADS,
+                compute_type=cfg.FASTER_WHISPER_COMPUTE_TYPE,
+            )
+            asr.load()
+            source = "local cache" if model != name else "download cache"
+            return asr, ModelStatus(
+                True,
+                "FasterWhisperASRService",
+                detail=f"faster-whisper-{name} {cfg.FASTER_WHISPER_COMPUTE_TYPE} ({source})",
+            )
 
         # A cached checkpoint path loads offline; a bare size downloads on first use.
         model = resolve_whisper(cfg.WHISPER_MODEL_SIZE, cfg.SHIELD_MODELS_CACHE_DIR)
