@@ -12,6 +12,8 @@ LIFETIME_COUNTERS = (
     "ser_invocations",
     "asr_invocations",
     "asr_debounced",
+    "asr_fallback_invocations",
+    "asr_fallback_skipped",
     "inference_dropped_overflow",
     "inference_dropped_stale",
     "decisions_emitted",
@@ -31,6 +33,10 @@ class SessionStats(BaseModel):
     ser_invocations: int = 0
     asr_invocations: int = 0
     asr_debounced: int = 0
+    # Calm-speech ASR fallback (D16): untriggered utterances transcribed
+    # (included in asr_invocations) and refused in idle mode.
+    asr_fallback_invocations: int = 0
+    asr_fallback_skipped: int = 0
     inference_dropped_overflow: int = 0
     inference_dropped_stale: int = 0
     decisions_emitted: int = 0

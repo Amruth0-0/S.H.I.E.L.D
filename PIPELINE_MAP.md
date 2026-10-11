@@ -241,7 +241,9 @@ and closes with code 1011.
 Decision engine actions (`backend/pipeline/decision_engine.py`): a toxic or offensive label never
 yields `allow`. Toxic-tier labels mute at fusion ≥ `PIPELINE_FUSION_MUTE_THRESHOLD` (0.70), mask at
 ≥ `PIPELINE_FUSION_MASK_THRESHOLD` (0.55), else warn; `offensive` masks or warns; a safe transcript
-with triggered emotion warns. See `.superpowers/context/inference-pipeline.md` Step 8.
+with triggered emotion warns. Two opt-in recall options (D16): `PIPELINE_TOXIC_MASK_IGNORES_EMOTION`
+masks every `toxic` label, and `PIPELINE_ASR_FALLBACK` transcribes untriggered utterances, whose
+non-`allow` decisions are emitted with the same contract. See `.superpowers/context/inference-pipeline.md` Step 8.
 
 ### `processing_status` (Backend -> Frontend)
 ```json

@@ -29,7 +29,8 @@ Metrics (written to ``summary.json`` / ``summary.md``)
   SER gate is meant to skip calm speech, so calm insults are a known
   limitation, reported separately as ``calm_toxic_caught``.
 - **Trigger rate** (triggered ÷ speech chunks, and share of clips with any
-  trigger), **compute savings** = 1 − ASR calls ÷ speech chunks.
+  trigger), **compute savings** = 1 − ASR calls ÷ speech chunks, also without
+  the calm-speech fallback calls (``PIPELINE_ASR_FALLBACK``, D16).
 - **Latency** p50/p95 per stage (SER per speech chunk; ASR, toxicity and
   pipeline total per decision), model time only — delivery latency through the
   WebSocket and delay buffer is ``decision_latency.py``'s job.
@@ -407,6 +408,8 @@ class ClipRun:
 
     chunks: list[ChunkResult] = field(default_factory=list)
     asr_calls: int = 0
+    asr_fallback_calls: int = 0
+    """Of ``asr_calls``: untriggered utterances (calm-speech fallback, D16)."""
     asr_debounced: int = 0
     wall_ms: float = 0.0
 
@@ -444,6 +447,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     from app.config import settings  # noqa: PLC0415
     from app.inference_worker import (  # noqa: PLC0415
         InferenceJob,
+        admit_request,
         asr_context_seconds,
         build_segmenter,
         run_asr_request,
@@ -477,6 +481,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
         result.total_ms = decision.total_latency_ms
 
     async def run_request(request) -> None:
+        request = admit_request(request, pipeline, count)
         if request is not None:
             apply(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE, count), request)
 
@@ -521,6 +526,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     # The clip ended mid-utterance: transcribe what is left.
     await run_request(segmenter.flush())
     run.asr_calls = counters["asr_invocations"]
+    run.asr_fallback_calls = counters["asr_fallback_invocations"]
     run.asr_debounced = counters["asr_debounced"]
     run.wall_ms = round((time.perf_counter() - started) * 1000.0, 1)
     return run
@@ -567,6 +573,7 @@ async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None) 
         "speech_chunks": speech,
         "triggered_chunks": sum(1 for c in run.speech_chunks if c.triggered),
         "asr_calls": run.asr_calls,
+        "asr_fallback_calls": run.asr_fallback_calls,
         "asr_debounced": run.asr_debounced,
         "any_trigger": int(any(c.triggered for c in run.speech_chunks)),
         "transcript_gt": ann.transcript,
@@ -590,6 +597,7 @@ def summarise(records: Sequence[dict]) -> dict:
         return {"clips": 0}
     speech = sum(r["speech_chunks"] for r in records)
     asr_calls = sum(r["asr_calls"] for r in records)
+    fallback_calls = sum(r.get("asr_fallback_calls", 0) for r in records)
     triggered = sum(r["triggered_chunks"] for r in records)
     y_tox = [r["toxic_true"] for r in records]
     scored = [r for r in records if r["category"] not in KNOWN_LIMITATION_CATEGORIES]
@@ -640,6 +648,9 @@ def summarise(records: Sequence[dict]) -> dict:
             "asr_calls": asr_calls,
             "asr_debounced": sum(r["asr_debounced"] for r in records),
             "savings": _ratio(speech - asr_calls, speech),
+            # Calm-speech fallback (D16): its calls, and savings of the SER gate alone.
+            "asr_fallback_calls": fallback_calls,
+            "savings_without_fallback": _ratio(speech - (asr_calls - fallback_calls), speech),
         },
         "latency_ms": _latency(records),
     }
@@ -702,7 +713,7 @@ CSV_FIELDS = (
     "file", "speaker", "mic", "noise", "category", "emotion_true", "emotion_pred", "ser_correct",
     "toxic_true", "toxic_pred_gt_text", "p_toxic_gt_text", "toxic_pred_asr_text", "p_toxic_asr_text",
     "toxic_pred_pipeline", "action", "expected_actions", "action_correct", "chunks", "speech_chunks",
-    "triggered_chunks", "asr_calls", "asr_debounced", "any_trigger", "wer", "asr_failed",
+    "triggered_chunks", "asr_calls", "asr_fallback_calls", "asr_debounced", "any_trigger", "wer", "asr_failed",
     "transcript_gt", "transcript_asr", "transcript_pipeline", "audio_s", "wall_ms", "full_asr_ms",
 )
 
@@ -767,6 +778,8 @@ def format_summary(report: dict) -> str:
         f"{_fmt(m['trigger_rate']['per_clip'])} |",
         f"| Compute savings (1 − ASR calls ÷ speech chunks) | {_fmt(m['compute']['savings'])} "
         f"({m['compute']['asr_calls']} / {m['compute']['speech_chunks']}) |",
+        f"| … SER-gated calls only (excluding {m['compute']['asr_fallback_calls']} calm-speech "
+        f"fallback calls) | {_fmt(m['compute']['savings_without_fallback'])} |",
         "", "## Toxicity (toxic = label toxic or offensive)", "",
         "| Input | n | TP | FP | FN | TN | Precision | Recall | F1 |", "|---|---|---|---|---|---|---|---|---|",
     ]

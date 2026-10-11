@@ -120,6 +120,10 @@ class Settings(BaseSettings):
     # offensive label  → mask at/above MASK, warn below.
     PIPELINE_FUSION_MUTE_THRESHOLD: float = 0.70
     PIPELINE_FUSION_MASK_THRESHOLD: float = 0.55
+    # Toxicity-first rule (D16): a "toxic" label (P >= PIPELINE_TOXICITY_THRESHOLD)
+    # is masked at least, whatever the emotion; mute still needs the fusion band.
+    # "offensive" stays on the fusion bands.
+    PIPELINE_TOXIC_MASK_IGNORES_EMOTION: bool = False
     # Optional calibrated thresholds.json (shield_models/pipeline/thresholds.py).
     # When set and present, its fusion_theta replaces PIPELINE_FUSION_MUTE_THRESHOLD.
     PIPELINE_THRESHOLDS_FILE: Optional[str] = None
@@ -184,6 +188,13 @@ class Settings(BaseSettings):
     # After a max-length cut, the next window starts this far before the cut,
     # so a word straddling the cut is transcribed whole at least once.
     PIPELINE_UTTERANCE_OVERLAP_SECONDS: float = 0.5
+    # Calm-speech ASR fallback (D16, "utterance" segmentation only): utterances
+    # in which no chunk triggered SER are transcribed too.
+    #   "off"    — untriggered utterances never reach Whisper (default);
+    #   "always" — every untriggered utterance is transcribed (evaluation);
+    #   "idle"   — only when the session's queue is empty and no ASR call is in
+    #              flight, so the fallback never delays a triggered decision.
+    PIPELINE_ASR_FALLBACK: Literal["off", "always", "idle"] = "off"
     # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
     # check is treated as an empty transcript (no toxicity call).  The first
     # two mirror Whisper's own decode-failure thresholds.

@@ -190,13 +190,19 @@ class TestDecisionAllow:
         # Let's test a case where both are very low
         assert d.action in ("allow", "warn")  # depends on fusion threshold
 
-    def test_allow_when_not_triggered_regardless_of_toxicity(self):
-        """When SER does not trigger, action is always allow regardless of text."""
+    def test_allow_when_not_triggered_without_transcript(self):
+        """When SER does not trigger and nothing was transcribed, action is allow."""
         ser = _make_ser(confidence=0.30)  # below default 0.60 threshold
+        d = _decide(ser, None, None)
+        assert d.action == "allow"
+
+    def test_untriggered_transcript_follows_label_rules(self):
+        """A calm-speech fallback transcript (D16) is judged by its label tier."""
+        ser = _make_ser(confidence=0.30)
         tox = _make_tox(label="hate_speech", confidence=0.95)
         d = _decide(ser, _make_asr("Die."), tox)
-        # Fast-path: SER not triggered → allow
-        assert d.action == "allow"
+        # fusion = 0.4 × 0.30 + 0.6 × 0.95 = 0.69 → mask
+        assert d.action == "mask"
 
 
 class TestDecisionWarn:
@@ -610,3 +616,74 @@ class TestRealToxicityBands:
         tox = RealToxicityInference(self._Engine(score), toxic_threshold=0.70, offensive_threshold=0.40)
         result = await tox.classify("some text")
         assert result.label == label
+
+
+class TestToxicityFirstRule:
+    """D16 C: PIPELINE_TOXIC_MASK_IGNORES_EMOTION masks a toxic label whatever the emotion."""
+
+    @staticmethod
+    def _config(on: bool) -> PipelineConfig:
+        return PipelineConfig(toxic_mask_ignores_emotion=on)
+
+    def test_off_calm_toxic_is_warned(self):
+        # Triggered at 0.60 with low fusion: 0.4 × 0.10 + 0.6 × 0.75 = 0.49 < 0.55.
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("You idiot."), _make_tox("toxic", 0.75), config=self._config(False))
+        assert d.action == "warn"
+
+    def test_on_calm_toxic_is_masked(self):
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("You idiot."), _make_tox("toxic", 0.75), config=self._config(True))
+        assert d.action == "mask"
+        assert "toxicity-first" in d.reason
+
+    def test_on_mute_still_needs_fusion_band(self):
+        # fusion = 0.4 × 0.95 + 0.6 × 0.95 = 0.95 → mute either way.
+        ser = _make_ser(emotion="angry", confidence=0.95)
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.95), config=self._config(True))
+        assert d.action == "mute"
+        # fusion = 0.4 × 0.10 + 0.6 × 0.99 = 0.63 < 0.70 → mask, not mute.
+        calm = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(calm, _make_asr("x"), _make_tox("toxic", 0.99), config=self._config(True))
+        assert d.action == "mask"
+
+    def test_on_offensive_stays_on_fusion_bands(self):
+        # fusion = 0.4 × 0.10 + 0.6 × 0.65 = 0.43 → warn even with the rule on.
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("x"), _make_tox("offensive", 0.65), config=self._config(True))
+        assert d.action == "warn"
+
+    def test_on_below_toxicity_threshold_not_forced(self):
+        # A toxic-tier label reported under the toxicity threshold (other classifiers).
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("x"), _make_tox("threat", 0.60), config=self._config(True))
+        assert d.action == "warn"
+
+    def test_on_untriggered_fallback_toxic_is_masked(self):
+        # Calm-speech fallback utterance: emotion term ~0, fusion 0.6 × 0.80 = 0.48.
+        ser = _make_ser(emotion="angry", confidence=0.0)
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.80), config=self._config(True))
+        assert d.action == "mask"
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.80), config=self._config(False))
+        assert d.action == "warn"
+
+
+class TestUntriggeredFallbackTranscripts:
+    """D16 B: untriggered utterances transcribed by the fallback fail open."""
+
+    def test_safe_transcript_allowed(self):
+        d = _decide(_make_ser(confidence=0.2), _make_asr("Nice day."), _make_tox("safe", 0.99))
+        assert d.action == "allow"
+
+    def test_empty_transcript_allowed(self):
+        # Hallucination guard rejected the output: no toxicity result.
+        d = _decide(_make_ser(confidence=0.2), _make_asr(""), None)
+        assert d.action == "allow"
+
+    def test_asr_failure_allowed_not_flagged(self):
+        d = _decide(_make_ser(confidence=0.2), _make_asr("", success=False, fallback=True), None)
+        assert d.action == "allow"
+
+    def test_triggered_asr_failure_still_flagged(self):
+        d = _decide(_make_ser(confidence=0.9), _make_asr("", success=False, fallback=True), None)
+        assert d.action == "flag_for_review"
