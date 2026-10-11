@@ -247,7 +247,66 @@ Commands (validation only; the script refuses other splits):
 ```bash
 python -m shield_models.ser.live_trigger --manifest ser_manifest.csv --data-root datasets/raw \
     --model shield_models/exported/ser_w2v_full_int8.onnx --out runs/ser/live_trigger.json
+# out-of-domain check (CREMA-D held-out actors, see below)
+python -m shield_models.ser.live_trigger --manifest datasets/metadata/ser_cremad_val.csv \
+    --model shield_models/exported/ser_w2v_full_int8.onnx --windows 1.5 \
+    --out runs/ser/live_trigger_cremad.json
 ```
+
+### Out-of-domain check: CREMA-D held-out actors
+
+The table above uses validation clips from the training corpora. That
+validation can mislead. The crop-trained head (`train_ser --crop-copies`,
+`ser_w2v_short_full_int8.onnx`, branch `feat/ser-crop-head`) beat the shipped
+head there: at 1.5 s and 0.60, false triggers were 17.1% / 16.1% against
+18.6% / 27.9%. On the frozen live test set, though, it fired on 78% of calm
+CREMA-D sentences, against 32% for the shipped head. Gate choices are
+therefore also checked on a second validation split: 738 CREMA-D clips from
+the 41 actors who are not in the live test set (`datasets.md` → *CREMA-D
+held-out actors*). Of these, 369 are calm (neutral, happy, sad; CREMA-D has
+no surprised) and 369 are angry, disgust or fearful. `live_trigger` refuses
+the run if any of the live test set's speakers is in the manifest.
+
+The table uses a 1.5 s window, the `single` rule, int8 models, T = 1.0, and
+the same chunking, VAD and "degraded" condition as the table above.
+
+| Head | Threshold | False trigger, calm (clean / degraded) | Neutral only (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) | Angry / disgust / fearful recall, clean |
+|---|---|---|---|---|---|
+| **shipped (whole clips), live default** | 0.50 | 74.5% / 39.0% | 80.5% / 30.9% | 85.1% / 57.7% | 82.1% / 85.4% / 87.8% |
+| shipped (whole clips) | 0.55 | 64.5% / 28.5% | 69.1% / 23.6% | 78.3% / 46.1% | 77.2% / 78.9% / 78.9% |
+| shipped (whole clips) | 0.60 | 56.9% / 21.1% | 62.6% / 15.4% | 72.1% / 36.0% | 74.8% / 70.7% / 70.7% |
+| shipped (whole clips) | 0.65 | 46.1% / 14.4% | 52.8% / 10.6% | 62.1% / 28.7% | 64.2% / 61.0% / 61.0% |
+| shipped (whole clips) | 0.70 | 37.7% / 9.5% | 39.8% / 7.3% | 54.2% / 19.5% | 57.7% / 51.2% / 53.7% |
+| crop-trained | 0.50 | 89.4% / 62.9% | 93.5% / 58.5% | 93.2% / 77.0% | 92.7% / 94.3% / 92.7% |
+| crop-trained | 0.55 | 88.3% / 60.2% | 93.5% / 56.1% | 92.7% / 76.1% | 91.9% / 94.3% / 91.9% |
+| crop-trained | 0.60 | 86.7% / 57.5% | 91.9% / 53.7% | 92.4% / 74.2% | 91.1% / 94.3% / 91.9% |
+| crop-trained | 0.65 | 84.8% / 55.6% | 89.4% / 52.0% | 91.1% / 71.8% | 89.4% / 93.5% / 90.2% |
+| crop-trained | 0.70 | 84.3% / 51.2% | 87.8% / 46.3% | 90.5% / 69.4% | 88.6% / 93.5% / 89.4% |
+
+What the table shows:
+
+- **This split reproduces the live ranking; the in-domain split did not.**
+  At 0.60 the crop-trained head fires on 92% of calm neutral clips, against
+  63% for the shipped head. The crop head's probabilities are near
+  saturated, so 0.50–0.70 barely moves it. It stays not recommended.
+- **The shipped head separates CREMA-D poorly.** At the live default (0.50)
+  it sends 74.5% of calm clips to Whisper, against 31.4% in-domain, and
+  catches 85.1% of aggressive ones, against 99.5%. Raising the threshold
+  trades the two almost one-for-one: 0.70 means 37.7% false triggers but
+  54.2% recall. No threshold in this range gives a low false-trigger rate
+  together with high recall.
+- **Degraded audio lowers both rates here.** Noise flattens the model's
+  output on unfamiliar speakers. In-domain, degraded audio raised false
+  triggers instead.
+
+The recommended setting (shipped head, 1.5 s, 0.50; D14, D15) is unchanged.
+The thresholds trade calm false triggers against recall as in D15, and this
+split does not favour another threshold or head. Before a new SER head or
+gate setting replaces the shipped one, check it on this split as well as on
+the RAVDESS + TESS validation split. A real improvement needs a head that
+separates CREMA-D better (for example one trained on more corpora); it will
+not come from tuning the threshold. Each rate is over 369 clips (123 for
+neutral alone), so the 95% intervals are about ±5 points (±9 for neutral).
 
 ---
 

@@ -138,6 +138,43 @@ python -m shield_models.preprocessing.ser_datasets fetch --corpus tess --out dat
 Both corpora: `ser_datasets manifest --out datasets/metadata/ser_manifest.csv` writes
 the split manifest.
 
+### CREMA-D held-out actors (out-of-domain SER validation)
+
+RAVDESS and TESS validation clips come from the training corpora, so they
+flatter SER gate choices. One example: a crop-trained head looked better there
+but fired on far more calm live-test sentences (see `inference-pipeline.md` →
+*Short-window trigger*). This split checks gate choices (head, window,
+threshold) on unseen speakers from another corpus. **Validation only:** it is
+never used for training, and it is kept apart from the frozen live test set.
+
+- Source: CREMA-D (https://github.com/CheyneyComputerScience/CREMA-D), licence ODbL-1.0 / DbCL-1.0.
+- Actors: the 41 of the 91 CREMA-D actors that are **not** in
+  `datasets/raw/live_eval` (the live test set uses the other 50; the builder
+  reads `live_eval/annotations.csv` and refuses any overlap, and
+  `live_trigger` checks again).
+- Clips: 3 per actor and emotion, each a different sentence where possible
+  (seed 42). That gives 738 clips, 123 per label: neutral, happy, sad, angry,
+  fearful, disgust. CREMA-D has no surprised class. About 60 MB, 16 kHz.
+- The 12 CREMA-D sentences also appear in the live test set. The split is
+  speaker-disjoint, not lexically disjoint.
+
+```bash
+python -m shield_models.preprocessing.ser_datasets cremad-val \
+    --file-list datasets/raw/sources/cremad/all_files.txt \
+    --live-annotations datasets/raw/live_eval/annotations.csv \
+    --out-dir datasets/raw/cremad_val --out datasets/metadata/ser_cremad_val.csv
+```
+
+- `--file-list`: the CREMA-D WAV names (written by `fetch_cremad.py`, or
+  `gh api repos/CheyneyComputerScience/CREMA-D/git/trees/master?recursive=1`).
+- Downloads the selected WAVs into `datasets/raw/cremad_val/` (git-ignored).
+  Ask before downloading. `--no-fetch` only indexes WAVs that are already there.
+- Writes a separate manifest (`split = val`, `corpus = cremad`). The training
+  manifest is untouched.
+
+Trigger rates of both SER heads on this split: `inference-pipeline.md` →
+*Short-window trigger*.
+
 
 ---
 
@@ -316,6 +353,7 @@ datasets/
 │   ├── tess/
 │   ├── jigsaw/
 │   ├── live_eval/ # team recordings + annotations.csv (kit: shield_models/live_eval/)
+│   ├── cremad_val/ # CREMA-D held-out actors, SER validation only (ser_datasets cremad-val)
 │   ├── davidson/  # mock CSV only
 │   ├── olid/      # mock CSV only
 │   └── waseem/    # mock CSV only
