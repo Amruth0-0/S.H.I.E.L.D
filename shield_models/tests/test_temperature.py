@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from shield_models.inference import EXPORTED_DIR, ModelUnavailableError
-from shield_models.inference.ser_inference import DEFAULT_META_PATH, SERInference
+from shield_models.inference.ser_inference import WHOLE_META_PATH, SERInference
 from shield_models.inference.toxicity_inference import ToxicityInference
 
 
@@ -29,7 +29,7 @@ def _write_thresholds(path: Path, **overrides):
 
 
 def _ser_with_temperature(tmp_path: Path, temperature: float) -> SERInference:
-    meta = json.loads(DEFAULT_META_PATH.read_text())
+    meta = json.loads(WHOLE_META_PATH.read_text())
     meta["temperature"] = {"degraded": temperature}
     meta_path = tmp_path / "ser_meta.json"
     meta_path.write_text(json.dumps(meta))
@@ -47,7 +47,7 @@ def _toxicity(thresholds_path: Path) -> ToxicityInference:
 
 
 def test_ser_uses_calibrated_temperature_from_metadata():
-    meta = json.loads(DEFAULT_META_PATH.read_text())
+    meta = json.loads(WHOLE_META_PATH.read_text())
     try:
         ser = SERInference()
     except ModelUnavailableError as exc:

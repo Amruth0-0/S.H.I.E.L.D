@@ -18,9 +18,9 @@ from pipeline import factory
 
 factory._ensure_shield_models_importable()
 from shield_models.inference import ModelUnavailableError  # noqa: E402
-from shield_models.inference.ser_inference import DEFAULT_META_PATH, SERInference  # noqa: E402
+from shield_models.inference.ser_inference import WHOLE_META_PATH, SERInference  # noqa: E402
 
-META = json.loads(DEFAULT_META_PATH.read_text())
+META = json.loads(WHOLE_META_PATH.read_text())
 DEFAULT_CONDITION = Settings.model_fields["PIPELINE_SER_TEMPERATURE"].default
 
 
@@ -49,3 +49,52 @@ def test_live_engine_runs_at_threshold_temperature():
         pytest.skip(f"SER weights unavailable: {exc}")
     assert engine.temperature == pytest.approx(1.0)
     assert engine.trigger_threshold == pytest.approx(0.50)
+
+
+def test_default_ser_model_is_the_whole_clip_head():
+    """D17: the crop-trained head is selectable but not the default."""
+    from pydantic import ValidationError
+
+    assert Settings.model_fields["PIPELINE_SER_MODEL"].default == "whole"
+    assert Settings(PIPELINE_SER_MODEL="short").PIPELINE_SER_MODEL == "short"
+    with pytest.raises(ValidationError):
+        Settings(PIPELINE_SER_MODEL="nope")
+
+
+@pytest.mark.parametrize("variant", ["short", "whole"])
+def test_factory_passes_ser_variant(monkeypatch, variant):
+    import shield_models.inference.ser_inference as ser_mod
+    import shield_models.inference.toxicity_inference as tox_mod
+    from pathlib import Path
+
+    seen = {}
+
+    class FakeEngine:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            self.model_path = Path(f"ser_{kwargs['variant']}.onnx")
+            self.temperature_condition, self.temperature, self.trigger_threshold = "degraded", 1.0, 0.6
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("not loaded in this test")
+
+    monkeypatch.setattr(ser_mod, "SERInference", FakeEngine)
+    monkeypatch.setattr(factory, "WhisperASRService", fail)
+    monkeypatch.setattr(tox_mod, "ToxicityInference", fail)
+
+    runtime = factory.build_real_runtime(Settings(PIPELINE_SER_MODEL=variant))
+    try:
+        assert seen["variant"] == variant
+        assert runtime.models["ser"].detail.startswith(f"ser_{variant}.onnx")
+    finally:
+        runtime.executor.shutdown(wait=False)
+
+
+def test_short_head_is_calibrated_like_the_live_default():
+    """Switching PIPELINE_SER_MODEL alone keeps T = 1.0 at the "degraded" condition."""
+    from shield_models.inference.ser_inference import SHORT_META_PATH
+
+    short = json.loads(SHORT_META_PATH.read_text())
+    assert short["labels"] == META["labels"]
+    assert short["anger_threshold_condition"] == DEFAULT_CONDITION
+    assert short["temperature"][DEFAULT_CONDITION] == pytest.approx(1.0)

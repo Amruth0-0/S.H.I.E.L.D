@@ -5,13 +5,20 @@ S.H.I.E.L.D. Speech Emotion Recognition (SER) Production Inference Wrapper.
 
 Follows S.H.I.E.L.D. ML Inference Template (.superpowers/templates/ml-inference-model.md).
 
-Model (SER v2, see ``exported/ser_w2v_meta.json``)
-──────────────────────────────────────────────────
-One self-contained ONNX graph per precision:
+Model (SER v2)
+─────────────
+One self-contained ONNX graph per head variant and precision:
 
-    raw 16 kHz float32 audio ──► ser_w2v_full_int8.onnx (fp32: ser_w2v_full.onnx)
+    raw 16 kHz float32 audio ──► ser_w2v_full_int8.onnx          (variant "whole", default; fp32: ser_w2v_full.onnx)
+                                 ser_w2v_short_full_int8.onnx    (variant "short")
         [wav2vec2-base layer 3 ─► mean+std pool ─► z-normalise ─► MLP head]
     ──► 7 logits ──► logits / T ──► softmax
+
+Both variants share the frozen backbone and recipe (``train_ser.py``); "whole"
+was trained on whole clips only, "short" also on 0.5–1 s crops.  "short" is
+better on short validation windows but fires on far more calm speech on the
+live test set, so it is not the default (decisions.md D17).  Each variant has its own
+metadata (``ser_w2v_short_meta.json`` / ``ser_w2v_meta.json``).
 
 No Hugging Face download is needed; the backbone is inside the ONNX file.
 
@@ -35,7 +42,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -55,9 +62,16 @@ except ImportError:  # pragma: no cover
     _ORT_AVAILABLE = False
 
 
-DEFAULT_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full_int8.onnx"
-FALLBACK_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full.onnx"
-DEFAULT_META_PATH = EXPORTED_DIR / "ser_w2v_meta.json"
+# Exported heads by variant (resolved at construction, INT8 first, then FP32):
+#   whole — trained on whole clips only (the first SER v2 release), default
+#   short — also trained on 0.5–1 s crops (train_ser --crop-copies 4); see D17
+SHORT_MODEL_PATH = EXPORTED_DIR / "ser_w2v_short_full_int8.onnx"
+SHORT_META_PATH = EXPORTED_DIR / "ser_w2v_short_meta.json"
+WHOLE_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full_int8.onnx"
+WHOLE_FALLBACK_PATH = EXPORTED_DIR / "ser_w2v_full.onnx"
+WHOLE_META_PATH = EXPORTED_DIR / "ser_w2v_meta.json"
+MODEL_VARIANTS = ("whole", "short")
+DEFAULT_VARIANT = "whole"
 
 SAMPLE_RATE = 16_000
 # 0.1 s. Shorter input yields too few wav2vec2 frames for mean+std pooling
@@ -70,13 +84,24 @@ TRIGGER_EMOTIONS = ("angry", "disgust", "fearful")
 PathLike = Union[str, Path]
 
 
+def variant_files(variant: str) -> Tuple[List[Path], Path]:
+    """Weight candidates and metadata path of a head variant."""
+    if variant == "short":
+        return [SHORT_MODEL_PATH], SHORT_META_PATH
+    if variant == "whole":
+        return [WHOLE_MODEL_PATH, WHOLE_FALLBACK_PATH], WHOLE_META_PATH
+    raise ValueError(f"Unknown SER model variant '{variant}'; use one of {list(MODEL_VARIANTS)}.")
+
+
 class SERInference:
     """Production runtime wrapper for Speech Emotion Recognition (SER v2).
 
     Args:
-        model_path: Single-file SER ONNX (raw audio → logits). Defaults to
-            ``ser_w2v_full_int8.onnx``, falling back to ``ser_w2v_full.onnx``.
+        model_path: Single-file SER ONNX (raw audio → logits). Overrides
+            ``variant``'s weights.
         meta_path: JSON metadata (labels, temperatures, anger_threshold).
+            Defaults to ``variant``'s metadata.
+        variant: ``"whole"`` (default) or ``"short"``; see ``MODEL_VARIANTS``.
         trigger_threshold: Aggression probability needed to trigger. Defaults
             to the calibrated ``anger_threshold`` from the metadata.
         temperature_condition: Key into ``meta["temperature"]``. Defaults to
@@ -85,7 +110,7 @@ class SERInference:
 
     Raises:
         ModelUnavailableError: weights, metadata or onnxruntime are missing.
-        ValueError: unknown temperature condition.
+        ValueError: unknown variant or temperature condition.
     """
 
     def __init__(
@@ -94,16 +119,19 @@ class SERInference:
         meta_path: Optional[PathLike] = None,
         trigger_threshold: Optional[float] = None,
         temperature_condition: Optional[str] = None,
+        variant: str = DEFAULT_VARIANT,
     ) -> None:
         if not _ORT_AVAILABLE:
             raise ModelUnavailableError("onnxruntime is not installed; SER cannot run.")
 
+        candidates, default_meta = variant_files(variant)
+        self.variant = variant
         if model_path is None:
-            self.model_path = first_real_weights([DEFAULT_MODEL_PATH, FALLBACK_MODEL_PATH])
+            self.model_path = first_real_weights(candidates)
         else:
             self.model_path = require_weights(Path(model_path))
 
-        meta_file = Path(meta_path or DEFAULT_META_PATH)
+        meta_file = Path(meta_path or default_meta)
         if not meta_file.is_file():
             raise ModelUnavailableError(f"SER metadata not found: {meta_file}")
         self.meta: Dict[str, Any] = json.loads(meta_file.read_text())

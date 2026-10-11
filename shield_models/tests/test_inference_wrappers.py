@@ -18,9 +18,11 @@ import pytest
 from shield_models.inference import EXPORTED_DIR, ModelUnavailableError, SERInference, ToxicityInference
 from shield_models.inference.artifacts import PACKAGE_ROOT, require_weights
 from shield_models.inference.ser_inference import (
-    DEFAULT_META_PATH,
-    DEFAULT_MODEL_PATH,
-    FALLBACK_MODEL_PATH,
+    SHORT_META_PATH,
+    SHORT_MODEL_PATH,
+    WHOLE_FALLBACK_PATH,
+    WHOLE_META_PATH,
+    WHOLE_MODEL_PATH,
     MIN_SAMPLES,
     TRIGGER_EMOTIONS,
 )
@@ -44,21 +46,43 @@ def _logits(engine, **values):
 def test_artifact_paths_are_package_relative():
     assert EXPORTED_DIR.is_absolute()
     assert EXPORTED_DIR == PACKAGE_ROOT / "exported"
-    assert DEFAULT_MODEL_PATH.parent == FALLBACK_MODEL_PATH.parent == EXPORTED_DIR
-    assert DEFAULT_MODEL_PATH.name == "ser_w2v_full_int8.onnx"
+    assert SHORT_MODEL_PATH.parent == WHOLE_MODEL_PATH.parent == WHOLE_FALLBACK_PATH.parent == EXPORTED_DIR
+    assert SHORT_MODEL_PATH.name == "ser_w2v_short_full_int8.onnx"
+    assert WHOLE_MODEL_PATH.name == "ser_w2v_full_int8.onnx"
 
 
 def test_engine_loads_from_any_working_directory(tmp_path, monkeypatch, ser_engine):
     monkeypatch.chdir(tmp_path)
     engine = SERInference()
-    assert engine.model_path == DEFAULT_MODEL_PATH
+    assert engine.model_path == WHOLE_MODEL_PATH
+    assert engine.variant == "whole"
 
 
-def test_fp32_fallback_when_int8_is_an_lfs_pointer(tmp_path, monkeypatch, ser_engine):
+def test_short_variant_loads_its_own_weights_and_metadata():
+    try:
+        engine = SERInference(variant="short")
+    except ModelUnavailableError as exc:
+        pytest.skip(f"short SER model unavailable: {exc}")
+    meta = json.loads(SHORT_META_PATH.read_text())
+    assert engine.model_path == SHORT_MODEL_PATH
+    assert engine.trigger_threshold == pytest.approx(meta["anger_threshold"])
+    assert engine.temperature == pytest.approx(meta["temperature"]["degraded"]) == 1.0
+
+
+def test_whole_variant_falls_back_to_fp32_when_int8_is_an_lfs_pointer(tmp_path, monkeypatch):
     pointer = tmp_path / "ser_w2v_full_int8.onnx"
     pointer.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n")
-    monkeypatch.setattr("shield_models.inference.ser_inference.DEFAULT_MODEL_PATH", pointer)
-    assert SERInference().model_path == FALLBACK_MODEL_PATH
+    monkeypatch.setattr("shield_models.inference.ser_inference.WHOLE_MODEL_PATH", pointer)
+    try:
+        engine = SERInference(variant="whole")
+    except ModelUnavailableError as exc:
+        pytest.skip(f"whole SER fp32 model unavailable: {exc}")
+    assert engine.model_path == WHOLE_FALLBACK_PATH
+
+
+def test_unknown_variant_is_rejected():
+    with pytest.raises(ValueError, match="Unknown SER model variant"):
+        SERInference(variant="nope")
 
 
 def test_lfs_pointer_is_rejected(tmp_path):
@@ -75,14 +99,17 @@ def test_lfs_pointer_is_rejected(tmp_path):
 def test_missing_weights_raise_instead_of_mocking(tmp_path, monkeypatch):
     with pytest.raises(ModelUnavailableError, match="not found"):
         SERInference(model_path=tmp_path / "absent.onnx")
-    monkeypatch.setattr("shield_models.inference.ser_inference.DEFAULT_MODEL_PATH", tmp_path / "a.onnx")
-    monkeypatch.setattr("shield_models.inference.ser_inference.FALLBACK_MODEL_PATH", tmp_path / "b.onnx")
+    monkeypatch.setattr("shield_models.inference.ser_inference.SHORT_MODEL_PATH", tmp_path / "a.onnx")
+    monkeypatch.setattr("shield_models.inference.ser_inference.WHOLE_MODEL_PATH", tmp_path / "b.onnx")
+    monkeypatch.setattr("shield_models.inference.ser_inference.WHOLE_FALLBACK_PATH", tmp_path / "c.onnx")
     with pytest.raises(ModelUnavailableError, match="git lfs pull"):
         SERInference()
+    with pytest.raises(ModelUnavailableError, match="git lfs pull"):
+        SERInference(variant="short")
 
 
 def test_ser_uses_calibrated_metadata(ser_engine):
-    meta = json.loads(DEFAULT_META_PATH.read_text())
+    meta = json.loads(WHOLE_META_PATH.read_text())
     assert ser_engine.trigger_threshold == pytest.approx(meta["anger_threshold"])
     # Default temperature is the condition the threshold was tuned at (T = 1.0).
     assert ser_engine.temperature_condition == meta["anger_threshold_condition"] == "degraded"
