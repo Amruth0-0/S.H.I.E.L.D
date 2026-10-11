@@ -346,8 +346,10 @@ simulated from the written text, not real Whisper output on spoken templates; th
 - **Chunk length mismatch.** SER v2 was trained on whole utterances but the live pipeline scores
   0.5 s chunks. On validation, accuracy falls from 92.5 % (full clip) to 46.0 % (1 s) and 35.5 % (0.5 s), and
   the false-trigger rate rises from 2.8 % to 31–38 % (see *Accuracy on short windows*).
-- **Calm abuse is never transcribed.** ASR and toxicity run only when SER flags anger. Abuse spoken calmly is
-  never transcribed or scored, so it is never censored.
+- **Calm abuse is not transcribed by default.** ASR and toxicity run only when SER flags anger, so abuse spoken
+  calmly is not scored or censored. The opt-in calm-speech ASR fallback (`PIPELINE_ASR_FALLBACK`, D16 in
+  `.superpowers/context/decisions.md`) transcribes it too. On the live test set it raised the share of masked or
+  muted MuTox insults from 25.4 % to 29.1 %, with no new false positive.
 - **Toxicity domain.** Model 2 was trained on written Wikipedia talk-page comments, not speech transcripts;
   Model 3 adds MuTox web-speech transcripts (sermons, podcasts, talk shows), whose labels are themselves
   noisy (best text-only F1 on devtest stays below 0.5). Both are English-only and

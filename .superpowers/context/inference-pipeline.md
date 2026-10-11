@@ -397,11 +397,23 @@ Rules, highest priority first:
 
 | # | Condition | Action |
 |---|-----------|--------|
-| 1 | ASR fallback (transcription failed / timed out) | `flag_for_review` |
-| 2 | SER did not trigger | `allow` (fast path) |
-| 3 | toxic-tier label (`toxic`, `harassment`, `hate_speech`, `threat`, any unrecognised non-safe label) | fusion ≥ mute threshold → `mute`; ≥ mask threshold → `mask`; else `warn` |
+| 1 | ASR fallback (transcription failed / timed out) | `flag_for_review` (`allow` for an untriggered utterance) |
+| 2 | SER did not trigger and nothing was transcribed | `allow` (fast path) |
+| 3 | toxic-tier label (`toxic`, `harassment`, `hate_speech`, `threat`, any unrecognised non-safe label) | fusion ≥ mute threshold → `mute`; ≥ mask threshold → `mask`; P(toxic) ≥ toxicity threshold with `PIPELINE_TOXIC_MASK_IGNORES_EMOTION` → `mask`; else `warn` |
 | 4 | `offensive` | fusion ≥ mask threshold → `mask`; else `warn` |
-| 5 | safe / unknown label (emotion triggered) | `warn` |
+| 5 | safe / unknown label | `warn` if SER triggered, `allow` for an untriggered utterance |
+
+Untriggered utterances reach rules 3–5 only through the calm-speech ASR
+fallback (`PIPELINE_ASR_FALLBACK`, *Utterance Windows* below, D16).  Their
+emotion term is the strongest P(angry | disgust | fearful) in the utterance
+(`aggression_result`), not the top-1 emotion, so a confident `neutral` never
+counts as anger.  They fail open: a failed, empty (guard-rejected) or safe
+transcript is `allow`, exactly as without the fallback.
+
+**Toxicity-first rule** (`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`, default off,
+D16): a `toxic` label is masked at least, whatever the emotion; `mute` still
+needs the fusion band, and `offensive` stays on the fusion bands (identity-term
+audit, `model_card.md`).
 
 A toxic or offensive label therefore never yields `allow`. The tiers cover
 everything the binary classifier produces (safe / offensive / toxic) while
@@ -418,6 +430,7 @@ Thresholds (`PipelineConfig`, from Settings / `.env`):
 | `PIPELINE_TOXICITY_THRESHOLD` / `PIPELINE_OFFENSIVE_THRESHOLD` | 0.70 / 0.50 | P(toxic) label bands (Step 7) |
 | `PIPELINE_TOXICITY_MODEL` | `spoken` | toxicity weights: `spoken` (MuTox fine-tune) or `jigsaw` (original) (Step 7) |
 | `PIPELINE_SER_MODEL` | `whole` | SER head: `whole` (whole clips) or `short` (also 0.5–1 s crops) (Step 4, D17) |
+| `PIPELINE_TOXIC_MASK_IGNORES_EMOTION` | `false` | toxicity-first rule above (D16) |
 
 `PipelineConfig` rejects `mask > mute` or `offensive > toxicity` thresholds.
 
@@ -593,7 +606,8 @@ dropped from 0.97 (whole-clip Whisper text) to 0.73 through the live path.
   first speech chunk.  SER runs on every chunk as before.
 - The utterance is sent to Whisper **once**, and only if at least one of its
   chunks triggered SER (the strongest triggered SER result goes to the
-  decision engine).  Untriggered utterances never reach Whisper.
+  decision engine).  Untriggered utterances never reach Whisper, unless the
+  calm-speech fallback below is on.
 - It closes when
   - `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` (0.5 s) of non-speech follow its
     last speech chunk — the receive loop enqueues one non-speech marker per
@@ -628,6 +642,27 @@ models (2026-10-09):
 
 (`warn` is the SER-only outcome: SER still triggers on calm speech.)  The
 fragments are kept as regression tests in `tests/test_asr_segmentation.py`.
+
+### Calm-speech ASR fallback (D16)
+
+`PIPELINE_ASR_FALLBACK` (default `off`) also sends utterances in which no chunk
+triggered SER to Whisper (`AsrRequest.untriggered`), cut and closed exactly like
+triggered ones, with the same seq-range semantics:
+
+| Mode | Untriggered utterance is transcribed… |
+|------|----------------------------------------|
+| `off` | never (the D11 behaviour) |
+| `always` | every time (evaluation) |
+| `idle` | only when the session queue is empty and no ASR call is in flight in any session (`ModerationPipeline.asr_busy`); otherwise it is dropped and counted as `asr_fallback_skipped`, so a triggered decision is never delayed |
+
+- Fallback calls go through the same hallucination guard and toxicity model,
+  and count in `asr_invocations` and in `asr_fallback_invocations`.
+- Their `allow` decisions are neither persisted nor emitted (`should_emit`); any
+  other action is emitted as a normal `chunk_decision` / `moderation_event`.
+- Untriggered utterances have low emotion, so most need the toxicity-first rule
+  (Step 8) to reach `mask`.
+- Only the `utterance` segmentation supports it; `debounce` ignores it.
+- `live_eval.py` reports compute savings with and without the fallback calls.
 
 `PIPELINE_ASR_SEGMENTATION=debounce` restores the legacy `AsrDebouncer`
 (windows start where the previous one ended, ASR skipped until
@@ -710,13 +745,16 @@ receive loop ──submit()──► per-session asyncio.Queue ──► Session
 | `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` | 0.5 | Non-speech that closes an utterance |
 | `PIPELINE_UTTERANCE_MAX_SECONDS` | 4.0 | Longest window sent to Whisper |
 | `PIPELINE_UTTERANCE_OVERLAP_SECONDS` | 0.5 | Overlap after a max-length cut |
+| `PIPELINE_ASR_FALLBACK` | `off` | Calm-speech ASR fallback: `off`, `always` or `idle` (above) |
 | `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | Legacy `debounce` window length |
 | `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
 
 Measuring SER-gating savings: `GET /status` → `metrics.pipeline_counters`
 (also `GET /health` → `counters`) reports cumulative `speech_chunks`,
-`ser_invocations`, `asr_invocations`, `asr_debounced` and
-`asr_per_speech_chunk` (ASR calls per speech chunk; 1.0 = no savings).
+`ser_invocations`, `asr_invocations`, `asr_debounced`,
+`asr_fallback_invocations`, `asr_fallback_skipped` and
+`asr_per_speech_chunk` (ASR calls per speech chunk, fallback included; 1.0 =
+no savings).
 
 ---
 

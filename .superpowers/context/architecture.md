@@ -281,23 +281,27 @@ flowchart TD
     F["250 ms frames"] --> C["AudioChunker<br/>500 ms chunks, 250 ms hop"]
     C --> V{"VAD: speech?"}
     V -- no --> S["Segmenter.on_silence<br/>(closes an utterance after 0.5 s)"]
-    V -- yes --> SER["SER: wav2vec2 ONNX int8<br/>trigger = P(angry|disgust|fearful) ≥ 0.40"]
+    V -- yes --> SER["SER: wav2vec2 ONNX int8<br/>1.5 s window, trigger = P(angry|disgust|fearful) ≥ 0.50"]
     SER -- "not triggered" --> AL["allow (fast path, latency log only)"]
     SER --> SEG["Utterance segmenter<br/>end on 0.5 s silence, 4 s max, 0.5 s overlap"]
     S --> SEG
     SEG -- "utterance with ≥ 1 triggered chunk" --> ASR["Whisper tiny.en (faster-whisper, int8)<br/>en, greedy, no previous-text conditioning"]
+    SEG -. "untriggered utterance<br/>(PIPELINE_ASR_FALLBACK: always / idle)" .-> ASR
     ASR --> G{"Hallucination guard"}
     G -- rejected --> E["empty transcript: no toxicity call"]
     G -- ok --> TOX["Toxicity: DistilBERT ONNX int8<br/>toxic ≥ 0.70, offensive ≥ 0.50"]
-    TOX --> DE["Decision engine<br/>fusion = 0.4·emotion + 0.6·toxicity"]
+    TOX --> DE["Decision engine<br/>fusion = 0.4·emotion + 0.6·toxicity<br/>(optional: toxic ⇒ at least mask)"]
     E --> DE
     DE --> CD["chunk_decision → shell (allow / warn / mask / mute)"]
     DE --> ME["moderation_event → dashboard, persisted"]
 ```
 
-Utterances in which no chunk triggered SER never reach Whisper, which is where the
-compute savings come from, and also why calm-voiced abuse is not transcribed (see
-`decisions.md`).
+By default, utterances in which no chunk triggered SER never reach Whisper, which is
+where the compute savings come from, and also why calm-voiced abuse is not
+transcribed. The calm-speech fallback (dotted edge, `PIPELINE_ASR_FALLBACK`, off by
+default) transcribes them too, and the toxicity-first rule
+(`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`) masks a confident `toxic` label whatever
+the emotion (`decisions.md` D16).
 
 No module should directly bypass another layer.
 
@@ -424,7 +428,8 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
                                                             │
                                          SER ─► not triggered → allow (latency log only)
                                           │
-                                          └─► segmenter: open utterance (any chunk triggered?)
+                                          └─► segmenter: open utterance (any chunk triggered?
+                                                 or PIPELINE_ASR_FALLBACK admits it: always / idle)
                                                  │ closed by silence marker / max length / idle flush
                                                  ▼
                                    ASR (whole utterance) ─► hallucination guard ─► toxicity ─► decision
@@ -450,8 +455,9 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
 - Hallucination guard (`pipeline/asr_guard.py`): degenerate Whisper output
   (word repeats, compression ratio, low avg log-prob, high no-speech prob) is
   logged and treated as an empty transcript, so it never reaches toxicity.
-- Only triggered (ASR-path) decisions are persisted and emitted; fast-path
-  allows are recorded in the latency log only.
+- Only ASR-path decisions are persisted and emitted (calm-speech fallback
+  decisions only when not `allow`); fast-path allows are recorded in the
+  latency log only.
 - Pending jobs are discarded when the client disconnects, but an in-flight
   decision write always completes: the worker persists in a shielded task and
   the endpoint's cleanup (worker stop, final session stats) uses shielded,
@@ -464,7 +470,8 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   through the same chunker/VAD/segmenter path (flushing the last utterance
   when the upload ends).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
-  `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
+  `asr_debounced`, `asr_fallback_invocations`, `asr_fallback_skipped`,
+  `inference_dropped_overflow`, `inference_dropped_stale`,
   `decisions_emitted`) are kept per session and cumulatively, exposed via
   `GET /status` (`metrics.pipeline_counters`) and `GET /health` (`counters`).
   `asr_per_speech_chunk` measures the compute saved by SER gating.

@@ -21,8 +21,9 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
 | D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
 | D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
-| D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | — |
-| D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | — |
+| D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | #69 |
+| D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (off by default) | — |
+| D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
 
 ---
 
@@ -334,6 +335,94 @@ fall from 92.1% to 90.6%.
 Both are design limits. They are addressed by a separate change: an ASR fallback
 for calm speech, and masking confident toxicity regardless of emotion. That change
 is measured against the same rule.
+
+## D16. Calm-speech ASR fallback and toxicity-first mask (opt-in)
+
+**Decision.** Two settings, both **off by default** because neither met the D15 rule:
+- **B, calm-speech ASR fallback** (`PIPELINE_ASR_FALLBACK` = `off` | `always` | `idle`).
+  Utterances in which no chunk triggered SER are transcribed too, then go through the
+  same hallucination guard, toxicity model and decision engine. `idle` transcribes them
+  only when the session queue is empty and no ASR call is in flight, so they never delay
+  a triggered decision.
+- **C, toxicity-first rule** (`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`). A `toxic` label
+  (P ≥ `PIPELINE_TOXICITY_THRESHOLD`, 0.70) is masked at least, whatever the emotion.
+  Mute still needs the fusion band, and `offensive` stays on the fusion bands
+  (identity-term audit, PR #68).
+
+Untriggered utterances use their strongest P(angry | disgust | fearful) as the emotion
+term, not the top-1 emotion. A failed, guard-rejected or safe transcript is `allow`,
+and such `allow` decisions are not emitted. The `chunk_decision` / `moderation_event`
+contracts and seq-range semantics are unchanged (`inference-pipeline.md`, *Calm-speech
+ASR fallback*).
+
+**Measurement.** `live_eval.py` on the frozen 584 clips, at the D15 default (SER 0.50,
+offensive 0.50; faster-whisper `tiny.en`, spoken toxicity model). Nothing was tuned:
+both settings are switches, and the toxicity threshold is unchanged. Rule fixed in D15:
+mask or mute ≥ 60% of the 134 MuTox toxic clips and ≤ 15% of the 150 MuTox clean clips.
+Results are in `datasets/raw/live_eval/recall_d16/` (gitignored).
+
+| B (fallback) / C (toxicity-first) | Toxic masked or muted | Clean masked or muted | Pipeline P / R / F1 | Calm CREMA-D allowed | CREMA-D clean muted | ASR calls (fallback) | Compute savings, all calls / SER-gated only | Rule |
+|---|---|---|---|---|---|---|---|---|
+| off / off (D15 baseline) | 34 / 134 (25.4%) | 0 / 150 (0%) | 1.000 / 0.254 / 0.405 | 29 / 50 | 0 / 300 | 500 (0) | 90.6% / 90.6% | fail |
+| off / on | 34 / 134 (25.4%) | 0 / 150 (0%) | 1.000 / 0.254 / 0.405 | 29 / 50 | 0 / 300 | 500 (0) | 90.6% / 90.6% | fail |
+| always / off | **39 / 134 (29.1%)** | 0 / 150 (0%) | 1.000 / 0.306 / 0.469 | 29 / 50 | 0 / 300 | 724 (224) | 86.5% / 90.6% | fail |
+| always / on | **39 / 134 (29.1%)** | 0 / 150 (0%) | 1.000 / 0.306 / 0.469 | 29 / 50 | 0 / 300 | 724 (224) | 86.5% / 90.6% | fail |
+
+The baseline reproduces D15 exactly (34 / 134, 0 / 150, 500 ASR calls). The first
+C-only run was frozen by a laptop suspend and hit 11 stage timeouts on resume, so it
+was discarded and re-run; the row above is the re-run. Load was 7–12, from another
+session's training and evaluation jobs (all runs at `nice 10`). That load caused
+0–2 stage timeouts per cell. The only per-clip difference between the two
+B cells is one MuTox toxic clip that went from `warn` to `flag_for_review` after such
+a timeout.
+
+**No cell met the rule.** B is the only setting that changes anything: 5 more
+insults are masked or muted, with no new false positive anywhere. In 3 of these
+clips SER never triggered. The other 2 did trigger, but the insult was in a separate
+untriggered utterance. Its cost is 224
+extra Whisper calls (+45%), so compute savings fall from 90.6% to 86.5%.
+
+**Why C does nothing here.** D15 attributed lost recall partly to the fusion bands.
+That was wrong for this set: every decision labelled `toxic` already had a fusion
+score ≥ 0.55, with or without B. Even untriggered utterances carry an aggression
+probability of about 0.3–0.5, and 0.4 × 0.3 + 0.6 × 0.70 = 0.54 is the worst case.
+Of the 95 toxic clips still not masked or muted with B, 93 have every transcript
+labelled `safe`. The other 2 are `offensive` below the mask band, which C does not
+cover by design.
+
+**Why 60% is out of reach.** The toxicity model, not routing, is now the limit. On
+the same clips it flags 52 / 134 (38.8%) of the ground-truth transcripts and 45 / 134
+(33.6%) of whole-clip Whisper transcripts. With B, the pipeline reaches 39 / 134
+(29.1%), close to that ceiling. Neither B nor C can pass it. Raising toxicity recall
+(threshold or model) is the remaining lever, and the threshold is bounded by the
+identity-term audit (D15).
+
+**Recommendation.** Keep both off by default, as the rule requires. If the user
+accepts the compute cost, `PIPELINE_ASR_FALLBACK=idle` is the one worth enabling:
+it is the only measured recall gain (+3.7 points, 0 false positives), and `idle`
+keeps it off the critical path. C is harmless but has no measured effect on this
+set; it is kept as a guard for classifiers or weights whose toxic labels fall under
+the mask band.
+
+**Latency** (`decision_latency.py`, 1 480 s `natural_clean+natural_toxic`
+concatenation, streamed in real time through `/ws/audio`, C on):
+
+| Fallback | Decisions sent | Decision latency p50 / p95 / max ms | In time at 2 / 3 / 4 s | Mean share of range still mutable at 2 / 3 / 4 s | Load average (1 min), min / median / max |
+|---|---|---|---|---|---|
+| `off` (baseline) | 338 | 988 / 1 262 / 2 259 | 99.7% / 100% / 100% | 45.9% / 73.4% / 92.5% | 3.5 / 6.5 / 13.4 |
+| `always` | 340 | 1 017 / 1 362 / 6 995 | 99.1% / 99.7% / 99.7% | 44.2% / 72.5% / 91.9% | 3.8 / 7.4 / 12.6 |
+| `idle` | 343 | 1 053 / 1 571 / 4 970 | 98.3% / 99.4% / 99.7% | 40.3% / 70.5% / 90.5% | 3.7 / 8.3 / 12.0 |
+
+All three runs were at `nice 10` on the i5-1155G7, while other sessions' jobs kept
+the load high. At the end of the `always` run, another session started two
+`shield_models.ser.live_trigger` jobs. That caused one 10 s stall (an ASR call over
+5 s, then 8 SER timeouts) and the 7.0 s maximum. The first `idle` attempt then
+failed to start the backend within its 30 s limit, and the retry above ran at a
+1-min load of up to about 16, with the highest median load of the three. The
+fallback adds 30–65 ms at p50 and 100–300 ms at p95. That is within the
+load-to-load noise of these runs, so `idle` showed no measurable advantage over
+`always` here. The 2.0 s buffer (D8) still holds: 98–99% of decisions arrive in
+time. An unloaded re-run would separate the two modes.
 
 ---
 

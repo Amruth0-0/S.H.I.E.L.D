@@ -52,7 +52,9 @@ Scripted lines (no real names):
 **Why gate Whisper on emotion instead of transcribing everything?**
 Transcription is the most expensive stage. On the public test set, gating plus
 utterance windows cut ASR calls by about 80% of speech chunks. The cost is that
-calm abuse is never transcribed; we state that as a limitation.
+calm abuse is not transcribed by default; we state that as a limitation. An
+opt-in fallback (`PIPELINE_ASR_FALLBACK=idle`) transcribes calm speech while the
+CPU is idle.
 
 **Why a 2-second buffer?**
 Decision latency measured at the shell was p50 334 ms and p95 421 ms, with 98.9%
