@@ -9,7 +9,9 @@ try:
     WEBRTCVAD_AVAILABLE = True
 except ImportError:
     WEBRTCVAD_AVAILABLE = False
-    logger.warning("webrtcvad library not installed; falling back to RMS energy Voice Activity Detection.")
+    # webrtcvad is deliberately not in requirements.txt: every measured result
+    # (live_eval, decision_latency) uses the RMS energy VAD below.
+    logger.info("[VAD] Using RMS energy voice activity detection (webrtcvad not installed).")
 
 
 class VoiceActivityDetector:

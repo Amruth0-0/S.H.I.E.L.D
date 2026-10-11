@@ -69,6 +69,9 @@ def toxic_runtime(monkeypatch):
 def calm_runtime(monkeypatch):
     previous = factory._runtime
     monkeypatch.setattr(vad_detector, "vad_engine", None)
+    # Test the SER gate itself: with the calm-speech fallback (default "idle",
+    # D19) the untriggered upload would be transcribed too.
+    monkeypatch.setattr(settings, "PIPELINE_ASR_FALLBACK", "off")
     _install(ser_conf=0.20)
     yield
     factory.set_pipeline_runtime(previous)

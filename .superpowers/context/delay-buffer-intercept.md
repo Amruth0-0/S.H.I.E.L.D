@@ -24,7 +24,7 @@ Native Shell (Rust / cpal)
   ┌─────────────────────────────────────────────┐
   │              DelayBuffer                    │
   │  Ring buffer holding configurable           │
-  │  delay window (default 2.0 s)               │
+  │  delay window (default 3.0 s)               │
   │                                             │
   │  write_cursor ──► chunks[] ──► read_cursor  │
   └──────────────────┬──────────────────────────┘
@@ -84,9 +84,9 @@ Configurable parameters for the delay buffer.
 | `sample_rate` | `16 000` | Hz |
 | `fade_samples` | `128` | Samples for linear fade at splice boundaries |
 
-The default 2.0 s was chosen to cover the p99 pipeline latency (~800–1 000 ms) with a 2× safety margin.  It should be validated against real measurements.  At runtime it is set from the Settings page via `set_playback_config` (see Configuration).
+The default is 3.0 s (`decisions.md` D19; 2.0 s before that, D8). With utterance windows a decision covers up to 4 s of speech, so a longer hold leaves more of each flagged range still muteable: 73% at 3.0 s against 46% at 2.0 s (D16).  At runtime it is set from the Settings page via `set_playback_config` (see Configuration).
 
-Note: a chunk is released on the push that brings `buffered_bytes` to `delay_bytes`, so the effective hold is `delay_seconds − 250 ms` (7 slots at the 2.0 s default).
+Note: a chunk is released on the push that brings `buffered_bytes` to `delay_bytes`, so the effective hold is `delay_seconds − 250 ms` (11 slots at the 3.0 s default).
 
 ## `delay_buffer.rs`
 
@@ -275,12 +275,19 @@ utterance (up to 4 s), and the start of that utterance has often already played.
 At 2.0 s only about half of each flagged range can still be muted; on the team's
 recordings with fixed 1 s windows it was 97%. Choosing between 2 s and 3 s is
 therefore a real trade-off between delay and how much of an insult is heard (D8).
-faster-whisper `tiny.en` (D13) cut ASR time by about 20% after this run; re-measure
-with it before fixing the buffer length.
+faster-whisper `tiny.en` (D13) cut ASR time by about 20% after this run.
+
+### faster-whisper and the 1.5 s SER gate (2026-10-11)
+
+Re-measured in `decisions.md` D16 on the 1 480 s concatenation (heavy background
+load). The share still muteable rises from 45.9% at 2.0 s to 73.4% at 3.0 s
+(fallback `off`) and from 40.3% to 70.5% (fallback `idle`); decisions in time go
+from 99.7% to 100% and from 98.3% to 99.4%. The default buffer is now **3.0 s**
+(D19). A delay already saved in Settings is kept.
 
 ## Perceived Delay Acceptability
 
-A 2 s delay falls within the range used by broadcast television (7 s) and is below the threshold that makes conversation feel artificial.  Per [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114), one-way delay up to 150 ms is preferred; up to 400 ms is acceptable for most applications.  For moderation (not conversation quality), a 2 s delay is an acceptable trade-off and is documented as such.
+A 2–3 s delay falls within the range used by broadcast television (7 s) and is below the threshold that makes conversation feel artificial.  Per [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114), one-way delay up to 150 ms is preferred; up to 400 ms is acceptable for most applications.  For moderation (not conversation quality), a 3 s delay is an acceptable trade-off and is documented as such.
 
 ---
 
@@ -290,7 +297,7 @@ Runtime settings come from the Settings page (`src/services/playbackConfig.ts`),
 
 | Setting | IPC field | Default | Effect |
 |---------|-----------|---------|--------|
-| Delay window | `delaySeconds` (0.25–10) | `2.0` | Hold time; changing it flushes held audio |
+| Delay window | `delaySeconds` (0.25–10) | `3.0` (D19; a saved value is kept) | Hold time; changing it flushes held audio |
 | Enable intercept buffer | `interceptEnabled` | `true` | `false` = zero delay, decisions ignored (post-hoc) |
 | Flagged segment action | `substitutionMode` | `silence` | What `mask` plays (`silence` / `beep`); `mute` is always silence |
 

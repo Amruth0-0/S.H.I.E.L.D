@@ -27,7 +27,7 @@ Each component should be independently replaceable without requiring major chang
 ```mermaid
 flowchart LR
     subgraph Shell["Native Shell (Tauri, Rust)"]
-        CAP["cpal capture<br/>250 ms frames, seq"] --> DB["DelayBuffer<br/>(2.0 s hold)"]
+        CAP["cpal capture<br/>250 ms frames, seq"] --> DB["DelayBuffer<br/>(3.0 s hold)"]
         DB --> OUT["Playback / virtual sink<br/>(allow · beep · silence)"]
     end
     subgraph Web["React dashboard (webview)"]
@@ -296,12 +296,12 @@ flowchart TD
     DE --> ME["moderation_event → dashboard, persisted"]
 ```
 
-By default, utterances in which no chunk triggered SER never reach Whisper, which is
-where the compute savings come from, and also why calm-voiced abuse is not
-transcribed. The calm-speech fallback (dotted edge, `PIPELINE_ASR_FALLBACK`, off by
-default) transcribes them too, and the toxicity-first rule
-(`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`) masks a confident `toxic` label whatever
-the emotion (`decisions.md` D16).
+Utterances in which no chunk triggered SER reach Whisper only through the
+calm-speech fallback (dotted edge, `PIPELINE_ASR_FALLBACK`, `idle` by default since
+D19), which transcribes them when no ASR call is waiting; skipping them is where
+the compute savings come from. The toxicity-first rule
+(`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`, off by default) masks a confident `toxic`
+label whatever the emotion (`decisions.md` D16).
 
 No module should directly bypass another layer.
 

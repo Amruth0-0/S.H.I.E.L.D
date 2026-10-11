@@ -7,6 +7,7 @@ import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import AudioSessionControls from '../components/AudioSessionControls';
 import ProcessingPipeline from '../components/ProcessingPipeline';
 import { moderationApi } from '../services/api.service';
+import { loadPlaybackPrefs } from '../services/playbackConfig';
 import type { ModerationEvent } from '../types';
 import {
   formatTimestamp,
@@ -22,9 +23,8 @@ function RiskBanner({ event }: { event: ModerationEvent | null }) {
   const toxPct = event ? Math.round(event.toxicity.confidence * 100) : 0;
 
   // Intercept buffer preferences
-  const delaySec = parseFloat(localStorage.getItem('shield_delay_seconds') ?? '2.0');
-  const interceptEnabled = localStorage.getItem('shield_enable_intercept') !== 'false';
-  const interceptMode = localStorage.getItem('shield_intercept_mode') === 'beep' ? 'BEEP' : 'SILENCE';
+  const { delaySeconds: delaySec, interceptEnabled, substitutionMode } = loadPlaybackPrefs();
+  const interceptMode = substitutionMode === 'beep' ? 'BEEP' : 'SILENCE';
 
   return (
     <div

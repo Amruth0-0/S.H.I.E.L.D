@@ -105,8 +105,8 @@ def test_build_segmenter_reads_fallback_mode(monkeypatch, mode, fallback):
     assert (seg.flush() is not None) is fallback
 
 
-def test_fallback_is_off_by_default():
-    assert type(settings).model_fields["PIPELINE_ASR_FALLBACK"].default == "off"
+def test_fallback_defaults_to_idle_and_toxic_mask_off():
+    assert type(settings).model_fields["PIPELINE_ASR_FALLBACK"].default == "idle"
     assert type(settings).model_fields["PIPELINE_TOXIC_MASK_IGNORES_EMOTION"].default is False
 
 
