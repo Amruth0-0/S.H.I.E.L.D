@@ -28,10 +28,10 @@ The project is currently under active development with a focus on building a mod
 - Python 3.12
 - PyTorch
 - Hugging Face Transformers
-- OpenAI Whisper
+- faster-whisper (Whisper `tiny.en`, int8)
 - Librosa
 - NumPy
-- WebRTC VAD
+- Energy (RMS) voice activity detection
 
 ### Backend
 
@@ -161,7 +161,7 @@ Tests that need the real model weights skip themselves when they are missing;
 
 ## Live Demo Audio Routing
 
-S.H.I.E.L.D. holds audio in a delay buffer (2 s by default) and plays a censored
+S.H.I.E.L.D. holds audio in a delay buffer (3 s by default) and plays a censored
 copy. Route audio so that copy is what a person hears:
 
 | Goal | Capture | Intercepted output | Call app setting |

@@ -704,7 +704,7 @@ fragments are kept as regression tests in `tests/test_asr_segmentation.py`.
 
 ### Calm-speech ASR fallback (D16)
 
-`PIPELINE_ASR_FALLBACK` (default `off`) also sends utterances in which no chunk
+`PIPELINE_ASR_FALLBACK` (default `idle` since D19) also sends utterances in which no chunk
 triggered SER to Whisper (`AsrRequest.untriggered`), cut and closed exactly like
 triggered ones, with the same seq-range semantics:
 
@@ -730,7 +730,8 @@ triggered ones, with the same seq-range semantics:
 ### Latency and the delay buffer
 
 A decision is late for slot *s* if it reaches the shell after *s* left the
-2.0 s delay buffer.  With `P` = queueing + Whisper + toxicity (live eval p95
+delay buffer (2.0 s when this was written; 3.0 s since D19, which adds 1 s of
+headroom to every figure below).  With `P` = queueing + Whisper + toxicity (live eval p95
 ≈ 0.42 s):
 
 | Window closed by | Decision arrives after the window's **last** slot | After its **first** slot |
@@ -804,7 +805,7 @@ receive loop ──submit()──► per-session asyncio.Queue ──► Session
 | `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` | 0.5 | Non-speech that closes an utterance |
 | `PIPELINE_UTTERANCE_MAX_SECONDS` | 4.0 | Longest window sent to Whisper |
 | `PIPELINE_UTTERANCE_OVERLAP_SECONDS` | 0.5 | Overlap after a max-length cut |
-| `PIPELINE_ASR_FALLBACK` | `off` | Calm-speech ASR fallback: `off`, `always` or `idle` (above) |
+| `PIPELINE_ASR_FALLBACK` | `idle` | Calm-speech ASR fallback: `off`, `always` or `idle` (above, D19) |
 | `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | Legacy `debounce` window length |
 | `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
 

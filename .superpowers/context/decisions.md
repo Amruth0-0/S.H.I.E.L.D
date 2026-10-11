@@ -14,7 +14,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D5 | 2026-10-09 | Test-only CI on every PR; no deployment pipeline | #52 |
 | D6 | 2026-10-09 | Intercepted audio routed to a selectable output device | #53 |
 | D7 | 2026-10-09 | Bounded Whisper decoding | #55 |
-| D8 | 2026-10-09 | Keep the 2.0 s delay buffer | #54 |
+| D8 | 2026-10-09 | Keep the 2.0 s delay buffer (raised to 3.0 s in D19) | #54 |
 | D9 | 2026-10-09 | Live test set built from public corpora, not team recordings | #56 |
 | D10 | 2026-10-10 | Transcripts not logged; optional retention; offline model cache | #57 |
 | D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
@@ -22,8 +22,9 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
 | D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
 | D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | #69 |
-| D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (off by default) | — |
+| D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (fallback on by default since D19) | #71 |
 | D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
+| D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
 
 ---
 
@@ -119,6 +120,10 @@ gives p50 769 ms and p95 990 ms. 99.3% of decisions still arrive within 2.0 s,
 but only 57% of each flagged range can still be muted at 2.0 s, against 81% at
 3.0 s and 96% at 4.0 s (`delay-buffer-intercept.md`). The buffer length is open
 again; re-measure with faster-whisper (D13) before deciding.
+
+**Update 2026-10-11.** Re-measured with faster-whisper and the D14/D15 SER gate
+(D16 latency table): 46% of a flagged range is still muteable at 2.0 s and 73% at
+3.0 s. The default is now **3.0 s** (D19).
 
 **Trade-off.** A decision covers the audio of its ASR window. At 2.0 s, the start
 of a long flagged phrase may already have played; only the part still in the
@@ -397,7 +402,8 @@ the same clips it flags 52 / 134 (38.8%) of the ground-truth transcripts and 45 
 (threshold or model) is the remaining lever, and the threshold is bounded by the
 identity-term audit (D15).
 
-**Recommendation.** Keep both off by default, as the rule requires. If the user
+**Recommendation.** Keep both off by default, as the rule requires. (The team
+later turned B on in `idle` mode by default; see D19.) If the user
 accepts the compute cost, `PIPELINE_ASR_FALLBACK=idle` is the one worth enabling:
 it is the only measured recall gain (+3.7 points, 0 false positives), and `idle`
 keeps it off the critical path. C is harmless but has no measured effect on this
@@ -467,6 +473,51 @@ recording setups. The live set was not used to tune anything here.
 
 **Next.** Validate SER gates on a held-out CREMA-D split (speakers disjoint
 from the live set) before changing heads again.
+
+---
+
+## D19. Defaults: calm-speech fallback `idle`, 3 s delay buffer
+
+**Decision.** Two defaults change, chosen by the team on 2026-10-11 after reading D16:
+- `PIPELINE_ASR_FALLBACK` defaults to `idle` (was `off`).
+  `PIPELINE_TOXIC_MASK_IGNORES_EMOTION` stays off.
+- The shell's delay buffer defaults to **3.0 s** (was 2.0 s, D8):
+  `DelayBufferConfig::default()` in `src-tauri/src/config.rs` and
+  `DEFAULT_PLAYBACK_PREFS` in `src/services/playbackConfig.ts`. A delay the user
+  already saved in Settings (`shield_delay_seconds` in the browser's storage) is
+  kept; only a fresh install or a cleared setting gets 3.0 s.
+
+**Evidence** (D16 tables, frozen 584-clip set and the 1 480 s latency stream; no
+new run, nothing tuned):
+
+| Measure | Before (fallback `off`, 2 s) | After (fallback `idle`, 3 s) |
+|---|---|---|
+| MuTox toxic masked or muted | 34 / 134 (25.4%) | 39 / 134 (29.1%)¹ |
+| MuTox clean masked or muted | 0 / 150 | 0 / 150¹ |
+| CREMA-D clean muted | 0 / 300 | 0 / 300¹ |
+| Compute savings, all ASR calls | 90.6% | 86.5%¹ |
+| Decisions in time | 99.7% | 99.4% |
+| Mean share of a flagged range still muteable | 45.9% | 70.5% |
+
+¹ Measured with `always`, which transcribes every calm utterance; `idle`
+transcribes a subset, so on a busy machine its recall gain and compute cost are
+at most these.
+
+At the same fallback setting, going from 2 s to 3 s raises the muteable share
+from 45.9% to 73.4% (`off`) or from 40.3% to 70.5% (`idle`). Decisions in time
+rise from 99.7% to 100% (`off`) or from 98.3% to 99.4% (`idle`).
+
+**Rule outcome.** The D15 rule (≥ 60% of toxic clips, ≤ 15% of clean clips) is still
+not met: 29.1% at best. This is the closest measured setting with 0 false
+positives. The remaining limit is toxicity recall (D16).
+
+**Trade-offs.**
+- About 4 points of compute savings (up to 224 extra Whisper calls on the
+  584 clips). `idle` runs them only when no ASR call is waiting, so a triggered
+  decision is never delayed.
+- Every listener hears the conversation 1 s later (3 s in total).
+- Set `PIPELINE_ASR_FALLBACK=off` and a 2.0 s delay in Settings to restore the
+  D15 behaviour.
 
 ---
 

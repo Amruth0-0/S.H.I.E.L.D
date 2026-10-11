@@ -10,11 +10,12 @@ running and using the desktop app. Developers should start from `README.md` and
 ## 1. What it does
 
 1. The desktop app captures your microphone or system audio in 250 ms frames and
-   keeps them in a **2-second delay buffer**.
+   keeps them in a **3-second delay buffer**.
 2. The backend checks each half-second of speech for an angry, disgusted or fearful
    tone (speech emotion recognition).
 3. When the tone is aggressive, it transcribes the whole utterance with Whisper and
-   scores the transcript for toxicity.
+   scores the transcript for toxicity. Calm utterances are transcribed too, but only
+   when no other transcription is waiting.
 4. The decision engine picks one action per utterance:
 
 | Action | What you hear | When |
@@ -24,7 +25,7 @@ running and using the desktop app. Developers should start from `README.md` and
 | mask | a beep over the flagged audio | offensive words, or toxic words with a moderate score |
 | mute | silence over the flagged audio | clearly toxic words in an aggressive tone |
 
-Audio that has already left the 2-second buffer when a decision arrives cannot be
+Audio that has already left the 3-second buffer when a decision arrives cannot be
 changed (see *Known limits*).
 
 ---
@@ -92,8 +93,10 @@ restart the app.
 | **Analytics** (`/analytics`) | Emotion and toxicity trends across sessions |
 | **Settings** (`/settings`) | Backend health, delay length, output device |
 
-**Delay** (Settings): 2 s is the tested value. A longer delay gives decisions more
-time to arrive but makes conversation feel slower.
+**Delay** (Settings): 3 s is the default. A longer delay gives decisions more
+time to arrive but makes conversation feel slower. If you saved a delay in Settings
+before the default changed (it was 2 s), your saved value is kept; set it to 3 s
+by hand to use the new default.
 
 ---
 
@@ -110,9 +113,10 @@ time to arrive but makes conversation feel slower.
 
 ## 7. Known limits
 
-- **Calm insults pass.** Speech is only transcribed when its tone sounds aggressive.
+- **Calm insults often pass.** Calm speech is transcribed only when the computer is
+  not busy with other speech, and the toxicity model misses most natural insults.
 - **Long phrases are only partly muted.** Only the part of a phrase still inside
-  the 2-second buffer can be muted.
+  the 3-second buffer can be muted.
 - **English only.** Recognition is less accurate with heavy background noise or
   strong accents.
 - **Measured accuracy is modest.** Emotion recognition is near chance on unseen

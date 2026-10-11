@@ -183,12 +183,13 @@ Two opt-in settings, measured at the D15 default against the same rule
 
 | B / C | Toxic masked or muted | Clean masked or muted | Pipeline F1 | ASR calls | Compute savings |
 |-------|-----------------------|-----------------------|-------------|-----------|-----------------|
-| off / off (default) | 25.4% | 0% | 0.405 | 500 | 90.6% |
+| off / off (D15 default) | 25.4% | 0% | 0.405 | 500 | 90.6% |
 | off / on | 25.4% | 0% | 0.405 | 500 | 90.6% |
 | always / off | 29.1% | 0% | 0.469 | 724 | 86.5% (90.6% without fallback calls) |
 | always / on | 29.1% | 0% | 0.469 | 724 | 86.5% |
 
-- No setting met the 60% target, so both stay off by default.
+- No setting met the 60% target. The team later turned B on in `idle` mode by
+  default and kept C off (`decisions.md` D19).
 - B adds 5 insults and no false positive, for 45% more Whisper calls.
 - C changes nothing on this set: every `toxic` label already reaches the mask band.
 - The toxicity model flags only 38.8% of the insults even on ground-truth
@@ -198,11 +199,13 @@ Two opt-in settings, measured at the D15 default against the same rule
 
 # Limitations
 
-1. **Calm-voiced abuse is not transcribed by default.** ASR runs only on utterances
-   where SER triggered, so an insult said calmly passes as `allow`. This is the price
-   of the compute savings. The calm-speech fallback (`PIPELINE_ASR_FALLBACK=idle`,
-   D16) removes the limitation when the CPU is idle: on the test set it catches 5 more
-   insults (25.4% → 29.1%) for 45% more Whisper calls, with no new false positive.
+1. **Calm-voiced abuse is transcribed only when the CPU is free.** ASR runs on
+   utterances where SER triggered; since D19 the calm-speech fallback
+   (`PIPELINE_ASR_FALLBACK=idle`, the default) also transcribes untriggered
+   utterances, but only when no other ASR call is waiting. On a busy machine an
+   insult said calmly can still pass as `allow`. On the test set the fallback catches
+   5 more insults (25.4% → 29.1%) for up to 45% more Whisper calls, with no new
+   false positive (compute savings 90.6% → 86.5%).
    Even then most natural insults pass, because the toxicity model labels their
    transcripts safe (38.8% recall on ground-truth text).
 2. **SER trained on acted speech.** RAVDESS and TESS contain a few dozen actors
@@ -221,10 +224,11 @@ Two opt-in settings, measured at the D15 default against the same rule
      transcripts.
    - Lowering the offensive threshold to 0.20 would raise the template rate to
      44–69%, which is why it was not adopted (`decisions.md` D15).
-4. **Only the end of a long phrase can be muted.** With a 2.0 s buffer, audio older
-   than 2 s has already played when the decision arrives. With utterance windows
-   (up to 4 s), only 57% of a flagged range can still be muted at 2 s, against 81%
-   at 3 s. Calm-speech fallback decisions (D16) use the same windows, so the same
+4. **Only the end of a long phrase can be muted.** Audio older than the buffer has
+   already played when the decision arrives. With utterance windows (up to 4 s) and
+   the fallback on, about 71% of a flagged range can still be muted at the 3.0 s
+   default (D19), against 40% at the earlier 2.0 s (D16 latency table). The cost is
+   that every listener hears the conversation 3 s late. Calm-speech fallback decisions (D16) use the same windows, so the same
    applies to them. With the fallback on, decision
    latency on the 1 480 s natural-speech stream stayed at p50 ≈ 1.0–1.05 s and
    p95 ≤ 1.6 s, and 98–99% of decisions arrived within 2 s, under heavy background
