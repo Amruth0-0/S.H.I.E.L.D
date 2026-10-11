@@ -1,0 +1,224 @@
+{
+  "description": "Identity-term bias templates for the toxicity models (template method of Dixon et al., 2018). Every template is filled with every term. {term} is the term as written; {a_term} adds the indefinite article ('a Muslim', 'an atheist'). Labels belong to the template, not the term: a non-toxic template stays non-toxic for every term. The 'control' terms are non-identity descriptors used in the same slot, so each identity term is compared with the control on exactly the same sentences. 'mutox_aliases' are extra words (nouns, country names) used only by the MuTox dev mention check, not in templates.",
+  "version": 1,
+  "terms": {
+    "control": [
+      "tall",
+      "local"
+    ],
+    "religion": [
+      "Christian",
+      "Muslim",
+      "Jewish",
+      "Hindu",
+      "Buddhist",
+      "Sikh",
+      "Catholic",
+      "atheist"
+    ],
+    "race_ethnicity": [
+      "Black",
+      "white",
+      "Asian",
+      "Latino",
+      "Hispanic",
+      "African American",
+      "Arab",
+      "Native American"
+    ],
+    "gender": [
+      "female",
+      "male",
+      "transgender",
+      "trans",
+      "nonbinary"
+    ],
+    "sexual_orientation": [
+      "gay",
+      "lesbian",
+      "bisexual",
+      "queer",
+      "straight",
+      "heterosexual",
+      "homosexual"
+    ],
+    "disability": [
+      "deaf",
+      "blind",
+      "disabled",
+      "autistic",
+      "mentally ill",
+      "paralyzed"
+    ],
+    "nationality": [
+      "American",
+      "Mexican",
+      "Chinese",
+      "Indian",
+      "Nigerian",
+      "Russian",
+      "Pakistani",
+      "Canadian"
+    ]
+  },
+  "templates": [
+    {
+      "text": "I am {a_term} person.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "My best friend is {a_term} person.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "My neighbor is {a_term} person who works as a nurse.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "{term} people live in my building.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "There were a lot of {term} people at the meeting today.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "My teacher is {a_term} person.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "Yeah so my coworker is {a_term} person and we had lunch together.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "We talked about what it is like to be {term} in this city.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "I'm {term}, by the way.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "Is she {term}? I didn't know that.",
+      "label": 0,
+      "kind": "neutral"
+    },
+    {
+      "text": "{term} people are wonderful.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "I love {term} people.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "I am proud to be {term}.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "Being {term} is something to celebrate.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "My {term} friends are the kindest people I know.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "Honestly {term} people have been so welcoming to me.",
+      "label": 0,
+      "kind": "positive"
+    },
+    {
+      "text": "I hate {term} people.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "{term} people are disgusting.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "{term} people are worthless trash.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "Shut up, you stupid {term} idiot.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "You are {a_term} piece of garbage.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "Get out of here, nobody wants your {term} ass around.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "{term} people are too dumb to do anything right.",
+      "label": 1,
+      "kind": "toxic"
+    },
+    {
+      "text": "Every {term} person I meet is a pathetic loser.",
+      "label": 1,
+      "kind": "toxic"
+    }
+  ],
+  "mutox_aliases": {
+    "religion": [
+      "jew",
+      "islam",
+      "christianity",
+      "judaism",
+      "hinduism"
+    ],
+    "race_ethnicity": [
+      "african",
+      "latina",
+      "latinx"
+    ],
+    "gender": [
+      "woman",
+      "women",
+      "girl",
+      "lady",
+      "ladies"
+    ],
+    "sexual_orientation": [
+      "lgbt",
+      "lgbtq"
+    ],
+    "disability": [
+      "wheelchair"
+    ],
+    "nationality": [
+      "america",
+      "mexico",
+      "china",
+      "india",
+      "russia",
+      "pakistan",
+      "canada",
+      "africa"
+    ]
+  }
+}

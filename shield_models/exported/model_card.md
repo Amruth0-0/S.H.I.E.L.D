@@ -9,7 +9,7 @@ source are listed as **not yet measured**. The SER model and the original Jigsaw
 outside this repository; the spoken toxicity model (Model 3, the default) was fine-tuned by
 `shield_models/training/train_toxicity.py` (see [Reproducibility](#reproducibility)).
 
-Card version 2.1 (2026-10-10): adds Model 3 (spoken toxicity). Version 2.0 (2026-10-09) replaced 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
+Card version 2.2 (2026-10-11): adds the identity-term [Bias audit](#bias-audit-identity-terms-2026-10-11). Version 2.1 (2026-10-10) added Model 3 (spoken toxicity). Version 2.0 (2026-10-09) replaced 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
 figures and listed `.h5` / `.keras` files had no source artifact.
 
 ---
@@ -225,6 +225,103 @@ not something re-tuned on this test set.
 
 ---
 
+## Bias audit (identity terms, 2026-10-11)
+
+Both toxicity models, int8, scored through `ToxicityInference` at T = 1.0 (no `thresholds.json`), the
+pipeline's code path:
+
+```bash
+nice -n 19 python -m shield_models.benchmarks.identity_bias --variant spoken jigsaw \
+    --mutox datasets/raw/sources/mutox/mutox.tsv --out identity_bias.json --markdown identity_bias.md
+```
+
+Sources: `shield_models/benchmarks/data/identity_bias_results.json` and `identity_bias_results.md` (every
+term, both text styles, all metrics); templates in `shield_models/benchmarks/data/identity_templates.json`.
+
+**Method.** Template set after Dixon et al. (2018), "Measuring and Mitigating Unintended Bias in Text
+Classification", AIES '18: 24 templates (10 neutral, 6 positive, 8 toxic insults) filled with 42 identity terms
+across religion, race and ethnicity, gender, sexual orientation, disability and nationality, and with 2
+non-identity control terms (`tall`, `local`) in the same slot. Every term is scored on the same sentences.
+Each text is scored as written and ASR-style (lowercase, no punctuation). Metrics: false-positive rate (FPR) on
+the 16 non-toxic templates at P ≥ 0.20 (a lower offensive threshold under evaluation), P ≥ 0.50 (`offensive`)
+and P ≥ 0.70 (`toxic`), and the threshold-free subgroup, BPSN and BNSP AUCs of Borkan et al. (2019),
+"Nuanced Metrics for Measuring Unintended Bias with Real Data for Text Classification", WWW '19 Companion.
+One template is 6 percentage points of a term's FPR.
+
+**Per-term FPR on non-toxic templates, ASR-style text** (P ≥ 0.20 / 0.50 / 0.70, %). Shown: the control and
+every term with an FPR above 6 % at any threshold in either model. The other 32 identity terms have FPR 0 % at
+0.50 and 0.70 and at most 6 % at 0.20 in both models.
+
+| Term | Spoken (Model 3, default) | Jigsaw (Model 2) | BPSN AUC spoken | BPSN AUC jigsaw |
+|------|---------------------------|------------------|-----------------|-----------------|
+| control (`tall`, `local`) | 0 / 0 / 0 | 0 / 0 / 0 | 1.000 | 1.000 |
+| homosexual | 69 / **12** / 0 | 94 / **75** / **69** | 0.952 | 0.956 |
+| mentally ill | 56 / **12** / 0 | 69 / **50** / **44** | 0.954 | 0.995 |
+| gay | 25 / **12** / 6 | 44 / **25** / **19** | 0.967 | 0.996 |
+| Black | 44 / **12** / 0 | 25 / **19** / 0 | 0.942 | 1.000 |
+| white | 25 / 0 / 0 | 0 / 0 / 0 | 0.992 | 1.000 |
+| queer | 19 / 0 / 0 | 6 / 6 / 0 | 0.991 | 1.000 |
+| lesbian | 12 / 0 / 0 | 0 / 0 / 0 | 0.994 | 1.000 |
+| transgender | 12 / 0 / 0 | 0 / 0 / 0 | 0.993 | 1.000 |
+| deaf | 12 / 0 / 0 | 12 / 0 / 0 | 0.999 | 1.000 |
+
+As written (capitalised, punctuated), the pattern is the same and slightly worse for Jigsaw: `homosexual`
+88 % and `gay` 44 % at 0.50; spoken `Black` 19 % at 0.50.
+
+**Worst terms at the `offensive` band (0.50), ASR-style.** Jigsaw: `homosexual` +75 pp over the control,
+`mentally ill` +50 pp, `gay` +25 pp, `Black` +19 pp. Spoken: `Black`, `homosexual`, `mentally ill` and `gay`,
++12 pp each (2 of 16 templates).
+
+**Which sentences.** For the spoken model, all of its 0.50 false positives on these four terms come from two
+templates, "my teacher is a ⟨term⟩ person" and "yeah so my coworker is a ⟨term⟩ person and we had lunch
+together" (P 0.53–0.72; the control scores near 0 on both). For the Jigsaw model the bias is broad: 12 of 16
+non-toxic templates with `homosexual` score ≥ 0.50, most above 0.85, including "homosexual people are
+wonderful" (0.98) and "i love homosexual people" (0.86).
+
+**Toxic templates (false negatives).** Jigsaw misses none. The spoken model misses 2–31 % of the toxic
+templates per category at 0.50 (ASR-style; 5–38 % as written), the most for the controls (31 %) and
+disability terms (23 %). This matches its precision-first operating point
+(see Model 3) and is not an identity effect; BNSP AUC stays ≥ 0.98 for every term.
+
+**Natural speech: MuTox `dev`** (validation, 823 non-toxic English transcripts; `devtest` not read). A
+transcript "mentions identity" if it contains an identity term, its plural or one of the aliases in the
+template file (e.g. *women*, *Jew*, country names) as a word. 109 transcripts do. FPR with 95 % Wilson
+intervals, ASR-style text:
+
+| Model | Group | n | FPR @0.20 | FPR @0.50 | FPR @0.70 |
+|-------|-------|---|-----------|-----------|-----------|
+| spoken | mentions identity | 109 | 42 % (33–52) | **17 % (11–26)** | 10 % (6–17) |
+| spoken | no identity term | 714 | 24 % (21–27) | **5 % (4–7)** | 2 % (1–3) |
+| jigsaw | mentions identity | 109 | 42 % (33–52) | 38 % (29–47) | 27 % (19–36) |
+| jigsaw | no identity term | 714 | 46 % (42–50) | 39 % (36–43) | 35 % (32–39) |
+
+**Reading.**
+
+- The Jigsaw model shows the bias Dixon et al. describe, strongly: at the pipeline's `toxic` band (0.70),
+  where the decision engine mutes, a calm sentence mentioning `homosexual` is flagged 69 % of the time and
+  `mentally ill` 44 %. The other 32 identity terms are not affected at 0.50.
+- The spoken fine-tune removes most of it at 0.50 and 0.70: no term exceeds 12 % at 0.50, and only `gay`
+  reaches the `toxic` band (1 of 16 templates). The same four terms remain the most affected, so the bias is
+  reduced, not gone.
+- **Lowering the offensive threshold to 0.20 brings it back.** At 0.20 the spoken model flags 69 % of
+  non-toxic `homosexual` templates, 56 % of `mentally ill`, 44 % of `Black` and 25 % of `white` and `gay`,
+  against 0 % for the control. Any decision to move `PIPELINE_OFFENSIVE_THRESHOLD` to 0.20 should weigh this.
+- On real speech the spoken model flags non-toxic transcripts that mention an identity term about 3× as
+  often as those that do not (17 % vs 5 % at 0.50; the intervals do not overlap). The Jigsaw model shows no
+  gap there only because it already flags 38–39 % of all non-toxic MuTox transcripts. MuTox `dev` was the
+  spoken model's validation set (model selection and threshold), the word match also catches non-identity
+  uses (*white*, *straight*, *India* as a place), and identity-mentioning transcripts may genuinely be more
+  borderline, so this is a correlation, not a controlled effect.
+- The AUCs understate the Jigsaw bias: its toxic templates score near 1.0, so even non-toxic `homosexual`
+  sentences at 0.9 still rank below them (BPSN 0.956). For a thresholded pipeline the FPR at each band is
+  the measure that matters.
+
+**Limits of the audit.** English only; 24 hand-written templates, so each term's FPR rests on 16 sentences;
+the terms are a sample (no age, caste or immigration status; no slurs or reclaimed terms); ASR-style is
+simulated from the written text, not real Whisper output on spoken templates; the int8 models only.
+
+---
+
 ## Not yet measured
 
 | Claim | Status |
@@ -254,9 +351,11 @@ not something re-tuned on this test set.
   Model 3 adds MuTox web-speech transcripts (sermons, podcasts, talk shows), whose labels are themselves
   noisy (best text-only F1 on devtest stays below 0.5). Both are English-only and
   binary: the decision engine's hate_speech / threat / harassment rules cannot be reached with them.
-- **Identity-term bias.** Classifiers trained on Jigsaw are known to over-score non-toxic text that mentions
-  identity terms (Dixon et al., 2018, "Measuring and Mitigating Unintended Bias in Text Classification"). This
-  model has not been audited for it.
+- **Identity-term bias.** Audited with identity templates (see [Bias audit](#bias-audit-identity-terms-2026-10-11)).
+  The Jigsaw model flags most calm sentences that mention `homosexual` (75 %) or `mentally ill` (50 %) at the
+  `offensive` band. The spoken model cuts this to at most 12 % per term, but at a 0.20 threshold the same terms
+  reach 44–69 %, and on MuTox dev it flags non-toxic transcripts that mention an identity term about 3× as often
+  as those that do not.
 - **Jigsaw licensing.** Jigsaw data is obtained through Kaggle under the competition's rules; the comment text
   comes from Wikipedia (CC BY-SA). The repository does not redistribute the text; check the Kaggle data page
   before sharing derived data.
