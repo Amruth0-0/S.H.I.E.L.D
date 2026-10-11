@@ -33,13 +33,19 @@ Reported per (condition, window, rule):
   first triggering chunk (aggressive clips that trigger)
 
 Never run on the test split or the frozen live test set
-(``evaluation.assert_tuning_split``).
+(``evaluation.assert_tuning_split``). ``--manifest`` takes one or more
+manifests; the out-of-domain CREMA-D one (``ser_datasets cremad-val``) is
+additionally checked against the live test set's speakers
+(``--live-annotations``), and the run is refused if one appears.
 
 Usage::
 
     python -m shield_models.ser.live_trigger --manifest ser_manifest.csv --data-root datasets/raw \\
         --model shield_models/exported/ser_w2v_full_int8.onnx --windows 0.5 0.75 1.0 1.5 \\
         --out runs/ser/live_trigger_shipped.json
+    python -m shield_models.ser.live_trigger --manifest datasets/metadata/ser_cremad_val.csv \\
+        --model shield_models/exported/ser_w2v_full_int8.onnx --windows 1.5 \\
+        --out runs/ser/live_trigger_cremad.json
 """
 
 from __future__ import annotations
@@ -55,7 +61,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from shield_models.preprocessing.ser_augment import apply_condition
-from shield_models.preprocessing.ser_datasets import LABELS, SAMPLE_RATE, Clip, load_audio, read_manifest
+from shield_models.preprocessing.ser_datasets import (
+    LABELS, SAMPLE_RATE, Clip, check_speakers_disjoint, live_eval_speakers, load_audio, read_manifest,
+)
 from shield_models.ser.evaluation import TRIGGER_INDICES, OnnxSER, assert_tuning_split, softmax
 
 logger = logging.getLogger(__name__)
@@ -232,6 +240,22 @@ def pick(rows: Sequence[Dict[str, Any]], min_recall: float) -> Optional[Dict[str
 
 # ─── Driver ───────────────────────────────────────────────────────────────────
 
+def load_val_clips(manifests: Sequence[Path], live_annotations: Optional[Path]) -> List[Clip]:
+    """Validation clips of every manifest, refused if any is not tuning-safe.
+
+    CREMA-D clips also need the live test set's speaker list (it is built from
+    CREMA-D): missing annotations or a shared speaker raise ``ValueError``.
+    """
+    clips = [c for m in manifests for c in read_manifest(m, split="val")]
+    assert_tuning_split(clips, "val")
+    if any(c.corpus == "cremad" for c in clips):
+        if live_annotations is None or not Path(live_annotations).exists():
+            raise ValueError("CREMA-D clips need --live-annotations (the live test set's "
+                             "annotations.csv) to prove its speakers are excluded.")
+        check_speakers_disjoint(clips, live_eval_speakers(live_annotations))
+    return clips
+
+
 def score_clips(runner: OnnxSER, clips: Sequence[Clip], data_root: Path, windows: Sequence[float],
                 condition: str, seed: int, cache: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Per-clip stream logits for every window (cached as ``.npz`` when ``cache`` is set)."""
@@ -258,7 +282,11 @@ def score_clips(runner: OnnxSER, clips: Sequence[Clip], data_root: Path, windows
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     p = argparse.ArgumentParser(description="Live SER trigger rates on the validation split.")
-    p.add_argument("--manifest", type=Path, required=True)
+    p.add_argument("--manifest", type=Path, nargs="+", required=True,
+                   help="One or more manifests; only their 'val' rows are used.")
+    p.add_argument("--live-annotations", type=Path,
+                   default=Path("datasets/raw/live_eval/annotations.csv"),
+                   help="Frozen live test set annotations; its speakers must not be in a manifest.")
     p.add_argument("--data-root", type=Path, default=Path("datasets/raw"))
     p.add_argument("--model", type=Path, required=True, help="Full SER ONNX (int8 = what the backend runs).")
     p.add_argument("--windows", nargs="+", type=float, default=[0.5, 0.75, 1.0, 1.5])
@@ -273,12 +301,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    clips = read_manifest(args.manifest, split="val")
-    assert_tuning_split(clips, "val")
+    clips = load_val_clips(args.manifest, args.live_annotations)
     runner = OnnxSER(args.model, args.threads)
     rules = default_rules()
     windows = [_wkey(w) for w in args.windows]
-    result: Dict[str, Any] = {"model": args.model.name, "split": "val", "n_clips": len(clips),
+    result: Dict[str, Any] = {"model": args.model.name, "split": "val",
+                              "manifests": [m.name for m in args.manifest], "n_clips": len(clips),
                               "temperature": args.temperature, "chunk_s": CHUNK_SECONDS,
                               "hop_s": HOP_SECONDS, "vad_rms": VAD_RMS, "conditions": {}}
     for cond in args.conditions:

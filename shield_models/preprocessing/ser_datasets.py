@@ -30,12 +30,28 @@ Labels (order = model output order, ``ser_w2v_meta.json``)::
 
 RAVDESS "calm" is merged into neutral; TESS "ps" (pleasant surprise) is surprised.
 
+Out-of-domain validation (CREMA-D)
+----------------------------------
+RAVDESS + TESS validation clips come from the training corpora (same studios,
+sentences, recording chain), so they flatter SER gate choices (see
+inference-pipeline.md, *Short-window trigger*). ``cremad-val`` writes a
+separate, validation-only manifest of CREMA-D clips whose actors are **not**
+in the frozen live test set (``datasets/raw/live_eval/annotations.csv`` uses
+50 of the 91 actors). It never touches the training manifest. CREMA-D has no surprised class; its
+six labels map 1:1 (NEU neutral, HAP happy, SAD sad, ANG angry, FEA fearful,
+DIS disgust). The 12 CREMA-D sentences are shared with the live test set, so
+the split is speaker-disjoint, not lexically disjoint.
+
 Usage::
 
     python -m shield_models.preprocessing.ser_datasets manifest \\
         --ravdess datasets/raw/ravdess --tess datasets/raw/tess \\
         --out datasets/metadata/ser_manifest.csv
     python -m shield_models.preprocessing.ser_datasets fetch --corpus ravdess --out datasets/raw
+    python -m shield_models.preprocessing.ser_datasets cremad-val \\
+        --file-list datasets/raw/sources/cremad/all_files.txt \\
+        --live-annotations datasets/raw/live_eval/annotations.csv \\
+        --out-dir datasets/raw/cremad_val --out datasets/metadata/ser_cremad_val.csv
 """
 
 from __future__ import annotations
@@ -92,6 +108,17 @@ TESS_DATASET_API = (
     "https://borealisdata.ca/api/datasets/:persistentId/?persistentId=doi:10.5683/SP2/E8H2MF"
 )
 TESS_FILE_API = "https://borealisdata.ca/api/access/datafile/{id}"
+
+# CREMA-D file name: <actor>_<sentence>_<emotion>_<intensity>.wav (ODbL / DbCL).
+_CREMAD_RE = re.compile(r"^(\d{4})_([A-Z]{3})_([A-Z]{3})_([A-Z]{2})\.wav$", re.IGNORECASE)
+CREMAD_EMOTIONS = {
+    "NEU": "neutral", "HAP": "happy", "SAD": "sad",
+    "ANG": "angry", "FEA": "fearful", "DIS": "disgust",
+}
+CREMAD_MEDIA_URL = ("https://media.githubusercontent.com/media/"
+                    "CheyneyComputerScience/CREMA-D/master/AudioWAV/")
+# Clips per (actor, emotion), each a different sentence where possible.
+CREMAD_VAL_PER_EMOTION = 3
 
 
 @dataclass(frozen=True)
@@ -190,6 +217,77 @@ def build_manifest(ravdess_dir: Optional[Path], tess_dir: Optional[Path],
     if skipped:
         logger.warning("Skipped %d .wav files that are not RAVDESS/TESS corpus files.", skipped)
     return sorted(clips, key=lambda c: c.path)
+
+
+# ─── CREMA-D out-of-domain validation ─────────────────────────────────────────
+
+def parse_cremad(name: str) -> Optional[Dict[str, str]]:
+    """Return ``{"speaker", "label", "sentence"}`` for ``1001_DFA_ANG_XX.wav``, else None.
+
+    ``speaker`` uses the live test set's id format (``crema1001``).
+    """
+    m = _CREMAD_RE.match(Path(name).name)
+    if not m or m.group(3).upper() not in CREMAD_EMOTIONS:
+        return None
+    return {"speaker": f"crema{m.group(1)}", "label": CREMAD_EMOTIONS[m.group(3).upper()],
+            "sentence": m.group(2).upper()}
+
+
+def live_eval_speakers(annotations: Path) -> set:
+    """Speaker ids in the frozen live test set's ``annotations.csv``."""
+    with open(annotations, newline="", encoding="utf-8") as fh:
+        return {r["speaker"] for r in csv.DictReader(fh)}
+
+
+def check_speakers_disjoint(clips: Sequence[Clip], excluded: Iterable[str]) -> None:
+    """Raise if a clip's speaker is in ``excluded`` (the live test set's speakers)."""
+    excluded = set(excluded)
+    leaked = sorted({c.speaker for c in clips} & excluded)
+    if leaked:
+        raise ValueError(f"Speakers of the frozen live test set in a tuning manifest: {leaked[:5]}"
+                         f"{' ...' if len(leaked) > 5 else ''}")
+
+
+def select_cremad_val(files: Iterable[str], excluded: Iterable[str],
+                      per_emotion: int = CREMAD_VAL_PER_EMOTION,
+                      seed: int = SPLIT_SEED) -> List[str]:
+    """Pick ``per_emotion`` clips per (held-out actor, emotion), distinct sentences first.
+
+    ``files`` are CREMA-D WAV names (an ``AudioWAV/`` prefix is ignored);
+    actors in ``excluded`` are dropped. Deterministic for a seed.
+    """
+    excluded = set(excluded)
+    by: Dict[tuple, List[str]] = {}
+    for f in sorted({Path(f.strip()).name for f in files if f.strip()}):
+        info = parse_cremad(f)
+        if info is None or info["speaker"] in excluded:
+            continue
+        by.setdefault((info["speaker"], info["label"]), []).append(f)
+    rng = random.Random(seed)
+    picked: List[str] = []
+    for key in sorted(by):
+        cands = list(by[key])
+        rng.shuffle(cands)
+        chosen: List[str] = []
+        sentences: set = set()
+        for f in cands:  # one clip per sentence, then fill from the rest
+            if len(chosen) < per_emotion and parse_cremad(f)["sentence"] not in sentences:
+                chosen.append(f)
+                sentences.add(parse_cremad(f)["sentence"])
+        chosen += [f for f in cands if f not in chosen][:per_emotion - len(chosen)]
+        picked.extend(sorted(chosen))
+    return picked
+
+
+def build_cremad_val(cremad_dir: Path, root: Path, excluded: Iterable[str]) -> List[Clip]:
+    """Validation-only manifest rows for the CREMA-D WAVs under ``cremad_dir``."""
+    clips = []
+    for f in sorted(Path(cremad_dir).rglob("*.wav")):
+        info = parse_cremad(f.name)
+        if info is not None:
+            clips.append(Clip(_rel(f, root), "cremad", info["speaker"], info["label"], "val"))
+    check_speakers_disjoint(clips, excluded)
+    return clips
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -332,6 +430,21 @@ def fetch_tess(out_root: Path, workers: int = 4) -> Path:
     return dest
 
 
+def fetch_cremad_files(names: Sequence[str], dest: Path) -> Path:
+    """Download the named CREMA-D WAVs from the CREMA-D GitHub LFS mirror into ``dest``."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(names):
+        target = _download(CREMAD_MEDIA_URL + name, dest / name)
+        with open(target, "rb") as fh:
+            if fh.read(4) != b"RIFF":
+                target.unlink()
+                raise RuntimeError(f"{name} is not a WAV (LFS pointer or error page).")
+        if i % 200 == 0:
+            logger.info("CREMA-D %d/%d", i, len(names))
+    return dest
+
+
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -350,8 +463,41 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     f.add_argument("--corpus", choices=("ravdess", "tess"), required=True)
     f.add_argument("--out", type=Path, default=Path("datasets/raw"))
 
+    c = sub.add_parser("cremad-val", help="Out-of-domain CREMA-D validation manifest "
+                                          "(actors not in the live test set).")
+    c.add_argument("--file-list", type=Path, default=Path("datasets/raw/sources/cremad/all_files.txt"),
+                   help="CREMA-D WAV names, one per line (gh api repos/CheyneyComputerScience/"
+                        "CREMA-D/git/trees/master?recursive=1).")
+    c.add_argument("--live-annotations", type=Path,
+                   default=Path("datasets/raw/live_eval/annotations.csv"))
+    c.add_argument("--out-dir", type=Path, default=Path("datasets/raw/cremad_val"))
+    c.add_argument("--root", type=Path, default=Path("datasets/raw"))
+    c.add_argument("--out", type=Path, default=Path("datasets/metadata/ser_cremad_val.csv"))
+    c.add_argument("--per-emotion", type=int, default=CREMAD_VAL_PER_EMOTION)
+    c.add_argument("--seed", type=int, default=SPLIT_SEED)
+    c.add_argument("--no-fetch", action="store_true", help="Only index WAVs already in --out-dir.")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    if args.cmd == "cremad-val":
+        if not args.live_annotations.exists():
+            parser.error(f"{args.live_annotations} not found: the live test set's speakers "
+                         "must be known to exclude them.")
+        excluded = live_eval_speakers(args.live_annotations)
+        if not args.no_fetch:
+            names = select_cremad_val(args.file_list.read_text().splitlines(), excluded,
+                                      args.per_emotion, args.seed)
+            fetch_cremad_files(names, args.out_dir)
+        clips = build_cremad_val(args.out_dir, args.root, excluded)
+        if not clips:
+            parser.error(f"No CREMA-D WAVs in {args.out_dir}.")
+        write_manifest(clips, args.out)
+        counts = {lab: sum(c.label == lab for c in clips) for lab in LABELS}
+        print(json.dumps({"manifest": str(args.out), "clips": len(clips),
+                          "speakers": len({c.speaker for c in clips}),
+                          "excluded_live_speakers": len(excluded), "labels": counts}, indent=2))
+        return
 
     if args.cmd == "fetch":
         path = fetch_ravdess(args.out) if args.corpus == "ravdess" else fetch_tess(args.out)
