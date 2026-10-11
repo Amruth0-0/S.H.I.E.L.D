@@ -119,6 +119,7 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         engine = SEREngine(
             trigger_threshold=cfg.PIPELINE_SER_AGGRESSION_THRESHOLD,
             temperature_condition=cfg.PIPELINE_SER_TEMPERATURE,
+            variant=cfg.PIPELINE_SER_MODEL,
         )
         detail = (
             f"{engine.model_path.name}, T({engine.temperature_condition})={engine.temperature:.3f}, "

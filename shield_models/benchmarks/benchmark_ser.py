@@ -25,9 +25,9 @@ from typing import Any, Dict
 import numpy as np
 
 from shield_models.inference.ser_inference import (
-    DEFAULT_MODEL_PATH,
-    FALLBACK_MODEL_PATH,
     SAMPLE_RATE,
+    WHOLE_FALLBACK_PATH,
+    WHOLE_MODEL_PATH,
     SERInference,
 )
 
@@ -40,7 +40,8 @@ try:
 except ImportError:  # pragma: no cover
     _PSUTIL_AVAILABLE = False
 
-MODELS = {"int8": DEFAULT_MODEL_PATH, "fp32": FALLBACK_MODEL_PATH}
+# Only the "whole" head ships both precisions; the "short" head has the same graph.
+MODELS = {"int8": WHOLE_MODEL_PATH, "fp32": WHOLE_FALLBACK_PATH}
 
 
 def cpu_name() -> str:
@@ -63,7 +64,7 @@ class SERBenchmark:
         self.window_s = window_s
         self.num_runs = num_runs
         self.warmup = warmup
-        self.inference_engine = SERInference(model_path=MODELS[precision])
+        self.inference_engine = SERInference(model_path=MODELS[precision], variant="whole")
 
     def run_benchmark(self) -> Dict[str, Any]:
         """Run the latency benchmark; a fresh noise chunk is used every call."""

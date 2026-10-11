@@ -87,13 +87,17 @@ class Settings(BaseSettings):
     PIPELINE_MODE: Literal["real", "mock"] = "real"
     # SER trigger for mock SER: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
+    # SER head: "whole" (trained on whole clips, ser_w2v_full_int8.onnx) or "short"
+    # (also trained on 0.5–1 s crops, ser_w2v_short_full_int8.onnx). "short" wins on
+    # validation windows but fires on most calm live-test speech (decisions.md D17).
+    PIPELINE_SER_MODEL: Literal["whole", "short"] = "whole"
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
-    # audio to ASR. None = anger_threshold from ser_w2v_meta.json (0.40, tuned on
+    # audio to ASR. None = anger_threshold from the model's metadata (tuned on
     # whole clips). With PIPELINE_SER_WINDOW_SECONDS = 1.5, 0.50 and 0.60 are the
     # two validation-backed values (decisions.md D14); 0.50 is the default since
     # the operating-point study (D15). Change the window and threshold together.
     PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.50
-    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded").
+    # Calibrated temperature condition from the model's metadata ("clean" | "degraded").
     # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
     # tell clean from degraded audio, so only change this together with
     # PIPELINE_SER_AGGRESSION_THRESHOLD.
