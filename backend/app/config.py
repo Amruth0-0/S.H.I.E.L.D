@@ -89,9 +89,10 @@ class Settings(BaseSettings):
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
     # audio to ASR. None = anger_threshold from ser_w2v_meta.json (0.40, tuned on
-    # whole clips). 0.60 is chosen with PIPELINE_SER_WINDOW_SECONDS = 1.5 on
-    # live-chunked validation clips (decisions.md D14); change them together.
-    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.60
+    # whole clips). With PIPELINE_SER_WINDOW_SECONDS = 1.5, 0.50 and 0.60 are the
+    # two validation-backed values (decisions.md D14); 0.50 is the default since
+    # the operating-point study (D15). Change the window and threshold together.
+    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.50
     # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded").
     # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
     # tell clean from degraded audio, so only change this together with

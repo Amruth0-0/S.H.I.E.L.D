@@ -165,13 +165,14 @@ Labels: neutral, happy, sad, angry, fearful, disgust, surprised.
 Trigger (emotion-aware): SER forwards audio to ASR only when
 
 ```text
-max(P(angry), P(disgust), P(fearful)) ≥ PIPELINE_SER_AGGRESSION_THRESHOLD   (default 0.60;
+max(P(angry), P(disgust), P(fearful)) ≥ PIPELINE_SER_AGGRESSION_THRESHOLD   (default 0.50;
                                                                             None = meta anger_threshold 0.40)
 ```
 
-The metadata's 0.40 was tuned on whole clips.  The live default 0.60 was
-chosen together with the 1.5 s window (decisions.md D14); change the two
-together.
+The metadata's 0.40 was tuned on whole clips.  With the 1.5 s window
+(decisions.md D14) validation supports 0.50 and 0.60; the live default is 0.50,
+chosen by the operating-point study on the frozen set under a rule fixed in
+advance (D15).  Change the window and threshold together.
 
 A confident "happy" or "surprised" prediction never triggers ASR.  When
 triggered, `SERResult.emotion/confidence` report the aggression emotion that

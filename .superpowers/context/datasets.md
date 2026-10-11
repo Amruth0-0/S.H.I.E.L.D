@@ -195,9 +195,13 @@ Label mapping: ANY of (toxic, severe_toxic, obscene, threat, insult, identity_ha
 
 Source: https://www.kaggle.com/c/jigsaw-toxic-comment-classification-challenge/data
 
-Licence: obtained under the Kaggle competition rules; the comment text comes from Wikipedia
-(CC BY-SA). The repository does not redistribute the text, so the full-text manifest
-(`datasets/metadata/jigsaw_manifest.json`, ~80 MB) is not tracked.
+Licence: **CC0**, confirmed 2026-10-11. The TensorFlow Datasets replica of this exact
+release (`wikipedia_toxicity_subtypes`, default config) states: "This dataset is released
+under CC0, as is the underlying comment text"
+(https://www.tensorflow.org/datasets/catalog/wikipedia_toxicity_subtypes). The copy used
+here was downloaded from Kaggle under the competition rules. Training on it and reporting
+results is therefore unrestricted. The repository still does not redistribute the text, so
+the full-text manifest (`datasets/metadata/jigsaw_manifest.json`, ~80 MB) is not tracked.
 
 Known limitations
 
