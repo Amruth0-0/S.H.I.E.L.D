@@ -152,6 +152,13 @@ PCM int16 ─► float waveform (16 kHz, ≥ 1 600 samples = 0.1 s)
                                    default "degraded" = 1.0
 ```
 
+`PIPELINE_SER_MODEL` selects the head: `whole` (default, the file above,
+trained on whole clips) or `short` (`ser_w2v_short_full_int8.onnx` +
+`ser_w2v_short_meta.json`, int8 only, the same recipe also trained on
+0.5–1 s crops).  Both have T("degraded") = 1.0, so switching the head alone
+keeps the trigger at the same temperature.  `short` is not the default: see
+*Short-window trigger* and decisions.md D17.
+
 Calibration: `anger_threshold` (0.40) was tuned at T = 1.0
 (`meta.anger_threshold_condition = "degraded"`), and the live path cannot
 tell clean from degraded audio, so the default `PIPELINE_SER_TEMPERATURE` is
@@ -225,11 +232,38 @@ mic band-limit + clipping + 10 dB white noise. Shipped int8 model, T = 1.0.
 | (b)+(c) 1.5 s + mean of 3 @0.50 | 1.5 s | 12.5% / 23.2% | 98.5% / 83.8% | 97.1% / 61.8% |
 | (d) reference: head re-trained, no crops | 0.5 s | 93.6% / 73.6% | 100.0% / 95.6% | 100.0% / 86.8% |
 | (d) reference + 1.5 s + mean of 3 | 1.5 s | 28.2% / 13.2% | 98.0% / 95.6% | 97.1% / 88.2% |
+| (d) crop head (`short`), T = 1.0 | 0.5 s @0.60 | 30.4% / 29.6% | 99.5% / 99.0% | 100.0% / 98.5% |
+| **(d) crop head (`short`), T = 1.0** | 1.5 s @0.60 | **17.1% / 16.1%** | **100.0% / 100.0%** | 100.0% / 100.0% |
+| (d) crop head (`short`), T = 2.19 (fitted, clean) | 1.5 s @0.60 | 15.0% / 10.4% | 100.0% / 98.5% | 100.0% / 98.5% |
 
-The (d) rows use a head re-trained by the same recipe on the same train split
-(no crops), at T = 1.0; its probabilities are near-saturated at that
-temperature, so a higher threshold barely moves it. It is a reference for a
-re-trained model, not a candidate.
+The "(d) reference" rows use a head re-trained by the same recipe on the same
+train split (no crops), at T = 1.0; its probabilities are near-saturated at
+that temperature, so a higher threshold barely moves it. It is a reference for
+a re-trained model, not a candidate.
+
+The "(d) crop head" rows are `train_ser --crop-copies 4 --variants crop`
+(4 random 0.5–1 s crops per training clip, half of them degraded, on top of
+the clean and augmented clips; seed 42).  Head validation accuracy: 95.9%
+clean, 93.4% degraded, 78.8% on 0.5 s windows, 88.0% on 1 s windows (the
+shipped head: 35.5% on 0.5 s).  Calibration fitted T = 2.19 on clean
+validation clips; the degraded condition stays at 1.0 as for the shipped
+head.  On validation it is better than the shipped head at every window.
+
+**It does not carry over to the live test set** (584 clips, report only,
+main after #67, faster-whisper + spoken toxicity; run before D15 moved the default to 0.50):
+
+| Head, 1.5 s window | Threshold | Trigger per clip / chunk | CREMA-D calm allowed | Pipeline toxicity F1 (recall) | Action accuracy | Compute savings |
+|---|---|---|---|---|---|---|
+| `whole` (D14) | 0.60 | 61.1% / 27.5% | **68%** | 0.366 (0.224) | 77.0% | 92.1% |
+| `whole` (default, D15) | 0.50 | 72.1% / 38.2% | 58% | 0.405 (0.254) | 77.4% | 90.6% |
+| `short` | 0.60 | 82.2% / 45.0% | 22% | 0.414 (0.261) | 75.5% | 89.2% |
+
+On the live set, the crop head fires on 78% of calm CREMA-D sentences (its
+most common prediction on calm live clips is disgust) and on the same share of MuTox toxic clips as the
+default whole head at 0.50 (87.3%).  Its extra triggers are calm speech, and
+its toxicity F1 is within one clip of the default's.  The
+validation split is RAVDESS + TESS, the corpora the head was trained on, so
+it cannot show this; a held-out CREMA-D validation split would.
 
 Result: a 1.5 s window at threshold 0.60 (`single` rule) keeps the recall of
 the shipped setting on clean speech (99.5%) and cuts calm-utterance false
@@ -239,8 +273,8 @@ more than compute, 0.50 with the same window keeps 95.1% degraded recall at
 43.6% degraded false triggers.  Temporal smoothing (`mean`/`k-of-n` over the last chunks) helps at
 0.5 s but adds little on top of the longer window, and needs per-utterance
 state, so it is not used live.  Re-training the head with short crops
-(`train_ser --crop-copies`) is implemented but was not evaluated in time
-(D14).
+(`train_ser --crop-copies`, option d) wins on validation but not on the live
+test set; it ships as `PIPELINE_SER_MODEL=short`, not as the default (D17).
 
 Commands (validation only; the script refuses other splits):
 
@@ -383,6 +417,7 @@ Thresholds (`PipelineConfig`, from Settings / `.env`):
 | `PIPELINE_THRESHOLDS_FILE` | unset | calibrated `thresholds.json`; its `fusion_theta` replaces the mute threshold |
 | `PIPELINE_TOXICITY_THRESHOLD` / `PIPELINE_OFFENSIVE_THRESHOLD` | 0.70 / 0.50 | P(toxic) label bands (Step 7) |
 | `PIPELINE_TOXICITY_MODEL` | `spoken` | toxicity weights: `spoken` (MuTox fine-tune) or `jigsaw` (original) (Step 7) |
+| `PIPELINE_SER_MODEL` | `whole` | SER head: `whole` (whole clips) or `short` (also 0.5–1 s crops) (Step 4, D17) |
 
 `PipelineConfig` rejects `mask > mute` or `offensive > toxicity` thresholds.
 

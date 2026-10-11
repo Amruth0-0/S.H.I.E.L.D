@@ -24,6 +24,7 @@ figures and listed `.h5` / `.keras` files had no source artifact.
 | Training data | RAVDESS + TESS; augmented with white noise (5/10/20 dB) and a cheap-microphone model (training audio only) |
 | Selected head | `aug` (chosen on validation, clean + degraded) |
 | Files | `ser_w2v_full_int8.onnx` (58 MB, deployed) and `ser_w2v_full.onnx` (126 MB, fallback): single file, raw audio → logits, normalisation + backbone + head inside; `ser_w2v_meta.json`. Git LFS (`git lfs pull`) |
+| Alternative head | `ser_w2v_short_full_int8.onnx` (58 MB, int8 only) + `ser_w2v_short_meta.json`: same backbone, head re-trained by `train_ser.py --crop-copies 4 --variants crop` (adds 0.5–1 s crops). `PIPELINE_SER_MODEL=short`; not the default (decisions.md D17). Results: `ser_w2v_short_evaluation.json` (validation only) |
 | Sources | `shield_models/ser/docs/decisions_log_entry.md`, `ser_w2v_evaluation.json`, `ser_w2v_latency.json`, `layer_sweep_results.csv` |
 
 ### Accuracy (offline test sets)

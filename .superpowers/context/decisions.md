@@ -22,6 +22,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
 | D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
 | D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | — |
+| D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | — |
 
 ---
 
@@ -254,8 +255,7 @@ in `inference-pipeline.md`):
 - Smoothing over the last chunks (option b) adds little at 1.5 s and needs
   per-utterance state.
 - Re-training the head with 0.5–1 s crops (option d, `train_ser --crop-copies`)
-  is implemented but was not finished in time; a head re-trained without crops
-  on the same split is in the table as its reference.
+  was evaluated afterwards (D17): better on validation, worse on the live set.
 
 **Latency.** The window only looks back, so decisions are not delayed
 (utterance windows wait for the end of the utterance anyway, D11). SER costs
@@ -334,6 +334,50 @@ fall from 92.1% to 90.6%.
 Both are design limits. They are addressed by a separate change: an ASR fallback
 for calm speech, and masking confident toxicity regardless of emotion. That change
 is measured against the same rule.
+
+---
+
+## D17. Crop-trained SER head: an option, not the default
+
+**Decision.** The SER head re-trained with 0.5–1 s crops (D14 option d) ships
+as `ser_w2v_short_full_int8.onnx` + `ser_w2v_short_meta.json`, selected with
+`PIPELINE_SER_MODEL=short`. The default stays `whole` (`ser_w2v_full_int8.onnx`)
+with the D14 window and the D15 threshold.
+
+**Validation** (484 clips, live chunking, `live_trigger.py`, 1.5 s, T = 1.0;
+full table in `inference-pipeline.md`):
+
+| Head, threshold | False trigger, calm (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) |
+|---|---|---|
+| `whole` @0.60 (D14) | 18.6% / 27.9% | 99.5% / 88.2% |
+| `whole` @0.50 (D15) | 31.4% / 43.6% | 99.5% / 95.1% |
+| `short` @0.60 | **17.1% / 16.1%** | **100.0% / 100.0%** |
+| `short` @0.50 | 18.6% / 17.1% | 100.0% / 100.0% |
+
+That met the bar set before the run (more degraded recall than D14 at no more
+false triggers). The calibration's fitted T = 2.19 was not used: at the
+"degraded" condition both heads run at T = 1.0, as D2 requires, and T = 1.0
+already keeps all recall.
+
+**Why not the default.** On the frozen 584-clip live set (report only; main
+after #67, faster-whisper + spoken toxicity; measured before D15, so the
+`short` row is at 0.60):
+
+| Head, threshold | Triggers per clip | Calm CREMA-D allowed | Pipeline toxicity F1 | Action accuracy |
+|---|---|---|---|---|
+| `whole` @0.60 (D14) | 61.1% | 68% | 0.366 | 77.0% |
+| `whole` @0.50 (D15 default) | 72.1% | 58% | 0.405 | 77.4% |
+| `short` @0.60 | 82.2% | **22%** | 0.414 | 75.5% |
+
+The crop head fires on 78% of calm CREMA-D sentences and on the same share of
+MuTox toxic clips as the default (87.3%): its extra triggers are calm speech,
+and its toxicity F1 is within one clip of the default's. At 0.50 it would fire
+on more. The validation split comes from the training corpora (RAVDESS, TESS),
+so it rewards fitting them; the gain does not carry over to other speakers and
+recording setups. The live set was not used to tune anything here.
+
+**Next.** Validate SER gates on a held-out CREMA-D split (speakers disjoint
+from the live set) before changing heads again.
 
 ---
 
