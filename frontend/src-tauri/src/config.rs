@@ -12,7 +12,7 @@ pub struct DelayBufferConfig {
 impl Default for DelayBufferConfig {
     fn default() -> Self {
         Self {
-            delay_seconds: 2.0,
+            delay_seconds: 3.0,
             sample_rate: 16_000,
             fade_samples: 128,
         }

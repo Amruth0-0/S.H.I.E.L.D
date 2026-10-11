@@ -188,13 +188,14 @@ class Settings(BaseSettings):
     # After a max-length cut, the next window starts this far before the cut,
     # so a word straddling the cut is transcribed whole at least once.
     PIPELINE_UTTERANCE_OVERLAP_SECONDS: float = 0.5
-    # Calm-speech ASR fallback (D16, "utterance" segmentation only): utterances
-    # in which no chunk triggered SER are transcribed too.
-    #   "off"    — untriggered utterances never reach Whisper (default);
+    # Calm-speech ASR fallback (D16, D19; "utterance" segmentation only):
+    # utterances in which no chunk triggered SER are transcribed too.
+    #   "off"    — untriggered utterances never reach Whisper;
     #   "always" — every untriggered utterance is transcribed (evaluation);
     #   "idle"   — only when the session's queue is empty and no ASR call is in
-    #              flight, so the fallback never delays a triggered decision.
-    PIPELINE_ASR_FALLBACK: Literal["off", "always", "idle"] = "off"
+    #              flight, so the fallback never delays a triggered decision
+    #              (default since D19).
+    PIPELINE_ASR_FALLBACK: Literal["off", "always", "idle"] = "idle"
     # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
     # check is treated as an empty transcript (no toxicity call).  The first
     # two mirror Whisper's own decode-failure thresholds.

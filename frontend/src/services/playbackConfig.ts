@@ -28,7 +28,7 @@ const KEYS = {
 } as const;
 
 export const DEFAULT_PLAYBACK_PREFS: PlaybackPrefs = {
-  delaySeconds: 2.0,
+  delaySeconds: 3.0,
   interceptEnabled: true,
   substitutionMode: 'silence',
 };

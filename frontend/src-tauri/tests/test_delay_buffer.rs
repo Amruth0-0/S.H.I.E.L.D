@@ -36,25 +36,25 @@ fn test_buffer_holds_chunks_until_delay_filled() {
 }
 
 #[test]
-fn test_buffer_default_delay_two_seconds() {
+fn test_buffer_default_delay_three_seconds() {
     let mut buffer = DelayBuffer::new(DelayBufferConfig::default());
-    // Default: delay_seconds=2.0, sample_rate=16_000
-    // delay_samples = 2.0 * 16000 = 32_000 samples
-    // delay_bytes  = 32_000 * 2   = 64_000 bytes
-    // 250ms chunk = 8_000 bytes → need 8 chunks to reach 64_000 bytes.
-    // On the 8th push, buffered_bytes reaches 64_000 >= 64_000 → first release.
+    // Default: delay_seconds=3.0, sample_rate=16_000 (decisions.md D19)
+    // delay_samples = 3.0 * 16000 = 48_000 samples
+    // delay_bytes  = 48_000 * 2   = 96_000 bytes
+    // 250ms chunk = 8_000 bytes → need 12 chunks to reach 96_000 bytes.
+    // On the 12th push, buffered_bytes reaches 96_000 >= 96_000 → first release.
     let chunk = vec![0u8; 8000]; // 250 ms of 16 kHz i16 mono
-    for i in 0..7 {
+    for i in 0..11 {
         assert!(
             buffer.push_chunk(chunk.clone()).is_none(),
             "Chunk {} released too early (expected None)",
             i
         );
     }
-    // 8th chunk (index 7) fills the buffer exactly → triggers first release.
+    // 12th chunk (index 11) fills the buffer exactly → triggers first release.
     assert!(
         buffer.push_chunk(chunk).is_some(),
-        "Expected first chunk to be released after 8 × 250 ms = 2 s of audio"
+        "Expected first chunk to be released after 12 × 250 ms = 3 s of audio"
     );
 }
 
@@ -182,7 +182,7 @@ fn test_decision_sync_overlap_never_downgrades() {
 fn test_delay_buffer_reset_rewinds_cursors() {
     let mut buffer = DelayBuffer::new(DelayBufferConfig::default());
     let chunk = vec![0u8; 8000];
-    for _ in 0..10 {
+    for _ in 0..14 { // past the 12-chunk (3 s) default hold, so chunks are released
         buffer.push_chunk(chunk.clone());
     }
     assert!(buffer.write_cursor() > 0);
