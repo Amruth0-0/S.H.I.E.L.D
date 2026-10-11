@@ -56,7 +56,9 @@ transcript and skips the toxicity stage.
 
 Callers that need to act on the SER result before deciding whether to run
 ASR (e.g. the WebSocket worker's utterance segmenter) call :meth:`analyze_emotion`
-first and pass the result to :meth:`process` via ``ser_result``.
+first and pass the result to :meth:`process` via ``ser_result``.  The
+calm-speech ASR fallback (D16) passes ``transcribe_untriggered=True`` to send an
+untriggered utterance through ASR, the guard and toxicity anyway.
 
 Usage
 ─────
@@ -123,6 +125,7 @@ class ModerationPipeline:
         self._toxicity = toxicity
         self._engine = engine or decision_engine
         self._config = config or default_pipeline_config
+        self._asr_in_flight = 0
         logger.info(
             f"[ModerationPipeline] Initialised — "
             f"ser={type(self._ser).__name__}, "
@@ -133,6 +136,11 @@ class ModerationPipeline:
     @property
     def config(self) -> PipelineConfig:
         return self._config
+
+    @property
+    def asr_busy(self) -> bool:
+        """True while any ASR call through this pipeline is running (all sessions)."""
+        return self._asr_in_flight > 0
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -154,6 +162,7 @@ class ModerationPipeline:
         end_chunk_idx: int = 0,
         ser_result: Optional[SERResult] = None,
         on_stage: Optional[StageCallback] = None,
+        transcribe_untriggered: bool = False,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -170,6 +179,8 @@ class ModerationPipeline:
                                via :meth:`analyze_emotion`; skips stage 1.
             on_stage:          Optional callback awaited before ASR and
                                toxicity (see :data:`StageCallback`).
+            transcribe_untriggered: Run ASR even when SER did not trigger
+                               (calm-speech fallback, D16).
 
         Returns:
             ModerationDecision with action, reason, and full audit trail.
@@ -198,7 +209,7 @@ class ModerationPipeline:
             pipeline_start -= ser_result.latency_ms / 1000.0
 
         # ── Fast path: SER did not trigger ────────────────────────────────────
-        if not ser_result.triggered:
+        if not ser_result.triggered and not transcribe_untriggered:
             total_ms = (time.perf_counter() - pipeline_start) * 1000.0
             logger.debug(
                 f"[ModerationPipeline] session={session_id} — "
@@ -343,6 +354,7 @@ class ModerationPipeline:
 
     async def _run_asr(self, pcm_bytes: bytes, sample_rate: int) -> ASRResult:
         """Run ASR with a hard timeout; returns fallback on timeout."""
+        self._asr_in_flight += 1
         try:
             return await asyncio.wait_for(
                 self._asr.transcribe(pcm_bytes, sample_rate),
@@ -371,6 +383,8 @@ class ModerationPipeline:
                 latency_ms=0.0,
                 error=str(exc),
             )
+        finally:
+            self._asr_in_flight -= 1
 
     async def _run_toxicity(self, text: str) -> ToxicityResult:
         """Run toxicity classification with a hard timeout."""

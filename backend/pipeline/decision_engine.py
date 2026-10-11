@@ -18,16 +18,24 @@ strict priority order against the fusion score and toxicity label.
 Decision rules (highest → lowest priority)
 ──────────────────────────────────────────
  1. ASR fallback                         → flag_for_review (transcription failed)
- 2. SER did not trigger                  → allow           (fast path)
+ 2. SER did not trigger, no transcript   → allow           (fast path)
  3. toxic-tier label   (toxic, harassment, hate_speech, threat, or any
     unrecognised non-safe label)
         fusion ≥ mute_fusion_threshold   → mute
         fusion ≥ mask_fusion_threshold   → mask
+        P(toxic) ≥ toxicity_threshold and
+        toxic_mask_ignores_emotion       → mask            (toxicity-first, D16)
         otherwise                        → warn
  4. offensive label
         fusion ≥ mask_fusion_threshold   → mask
         otherwise                        → warn
  5. safe / unknown label (emotion triggered) → warn
+
+Untriggered utterances transcribed by the calm-speech ASR fallback
+(``PIPELINE_ASR_FALLBACK``, D16) reach rules 3–4 with a transcript; their
+emotion term is the strongest aggression probability, which is below the SER
+trigger.  If their transcription fails, or the transcript is empty or safe, the
+action is ``allow``, as if they had never been transcribed.
 
 A toxic or offensive label therefore never yields ``allow``.  The real
 classifier is binary (P(toxic)); RealToxicityInference maps its score onto
@@ -252,7 +260,7 @@ class DecisionEngine:
             f"({toxicity_result.confidence:.2f}), fusion={fusion_score:.2f}"
         )
         action, reason = self._label_rules(
-            toxicity_result.label, fusion_score, config, context
+            toxicity_result.label, fusion_score, config, context, prob_toxic=fusion_score
         ) or ("allow", f"Text classified as safe: {context}.")
 
         decision = ModerationDecision(
@@ -310,20 +318,26 @@ class DecisionEngine:
     ) -> tuple[ModerationAction, str]:
         """Evaluate rules in priority order and return (action, reason)."""
 
+        not_triggered = (
+            "allow",
+            f"SER did not trigger (emotion='{ser_result.emotion}', "
+            f"confidence={ser_result.confidence:.2f}). No moderation needed.",
+        )
+
         # ── Rule 1: ASR failure fallback ───────────────────────────────────────
         if asr_result is not None and asr_result.fallback:
+            if not ser_result.triggered:
+                # Calm-speech fallback (D16): fail open, as without the fallback.
+                return not_triggered
             return (
                 "flag_for_review",
                 "Transcription failed. Audio flagged for human review.",
             )
 
         # ── Rule 2: SER did not trigger — fast-path allow ─────────────────────
-        if not ser_result.triggered:
-            return (
-                "allow",
-                f"SER did not trigger (emotion='{ser_result.emotion}', "
-                f"confidence={ser_result.confidence:.2f}). No moderation needed.",
-            )
+        # A calm-speech fallback transcript (D16) still goes through rules 3–4.
+        if not ser_result.triggered and toxicity_result is None:
+            return not_triggered
 
         # ── Rules 3–5: toxicity label tiers ────────────────────────────────────
         label = toxicity_result.label if toxicity_result else "unknown"
@@ -333,9 +347,17 @@ class DecisionEngine:
             f"({toxicity_result.confidence if toxicity_result else 0.0:.2f}), "
             f"fusion={fusion_score:.2f}"
         )
-        decided = self._label_rules(label, fusion_score, config, context)
+        decided = self._label_rules(
+            label, fusion_score, config, context,
+            prob_toxic=_prob_toxic(toxicity_result) if toxicity_result else 0.0,
+        )
         if decided is not None:
             return decided
+        if not ser_result.triggered:
+            return (
+                "allow",
+                f"Calm-speech transcript classified as safe: {context}. No moderation needed.",
+            )
 
         return (
             "warn",
@@ -350,10 +372,13 @@ class DecisionEngine:
         fusion_score: float,
         config: PipelineConfig,
         context: str,
+        prob_toxic: float = 0.0,
     ) -> Optional[tuple[ModerationAction, str]]:
         """Rules 3–4: action for a non-safe label, or None for safe/unknown labels.
 
         Never returns ``allow``: the weakest outcome for flagged text is ``warn``.
+        With ``config.toxic_mask_ignores_emotion`` a toxic-tier label at
+        ``prob_toxic >= config.toxicity_threshold`` is masked at least.
         """
         normalised = label.strip().lower()
         if normalised in _SAFE_LABELS or normalised == "unknown":
@@ -376,6 +401,12 @@ class DecisionEngine:
                 "mask",
                 f"{severity} detected below the mute threshold "
                 f"({config.mute_fusion_threshold:.2f}): {context}. Masking.",
+            )
+        if config.toxic_mask_ignores_emotion and prob_toxic >= config.toxicity_threshold:
+            return (
+                "mask",
+                f"{severity} detected (P(toxic) >= {config.toxicity_threshold:.2f}) "
+                f"below the mask threshold: {context}. Masking (toxicity-first).",
             )
         return (
             "warn",

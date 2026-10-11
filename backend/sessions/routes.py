@@ -22,8 +22,9 @@ Design
   the format; see sessions/audio_file.py), decodes it to 16 kHz mono PCM and
   replays it through the live path's stages: 500 ms / 250 ms-overlap chunks
   (AudioChunker) → VAD → SER → utterance segmenter → ASR → guard → toxicity → decision
-  engine (app.inference_worker.run_inference_job).  Triggered decisions are
-  persisted exactly like live ones and returned as events.
+  engine (app.inference_worker.run_inference_job).  Triggered decisions (and
+  non-allow calm-speech fallback decisions, D16) are persisted exactly like
+  live ones and returned as events.
 - Uploads may exceed MAX_REQUEST_BODY_BYTES: the body is capped at
   MAX_UPLOAD_BYTES (main.py exempts this route from the global cap) and the
   decoded audio at MAX_UPLOAD_AUDIO_SECONDS.
@@ -46,9 +47,11 @@ from app.inference_worker import (
     AsrRequest,
     InferenceJob,
     asr_context_seconds,
+    admit_request,
     build_segmenter,
     run_asr_request,
     run_inference_job,
+    should_emit,
 )
 from app.logger import logger
 from app.moderation_events import decision_row_event, moderation_event_payload
@@ -287,6 +290,8 @@ async def analyze_audio(
     decisions: List[tuple[ModerationDecision, dict]] = []
 
     async def record(decision: ModerationDecision, request: AsrRequest) -> None:
+        if not should_emit(decision, request):
+            return
         row, _ = await crud.persist_moderation_event(db, decision)
         job = request.event_job
         decisions.append((decision, moderation_event_payload(
@@ -309,7 +314,7 @@ async def analyze_audio(
             is_speech, _ = vad_detector.is_speech_chunk(chunk["pcm_data"])
             end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
             if not is_speech:
-                request = segmenter.on_silence(end_byte)
+                request = admit_request(segmenter.on_silence(end_byte), pipeline)
                 if request is not None:
                     await record(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE), request)
                 continue
@@ -337,7 +342,7 @@ async def analyze_audio(
                 await record(decision, request)
 
     # The upload ended mid-utterance: transcribe what is left.
-    request = segmenter.flush()
+    request = admit_request(segmenter.flush(), pipeline)
     if request is not None:
         await record(await run_asr_request(pipeline, session_id, request, settings.SAMPLE_RATE), request)
 

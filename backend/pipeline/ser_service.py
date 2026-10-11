@@ -22,7 +22,7 @@ import asyncio
 import time
 from abc import ABC, abstractmethod
 from concurrent.futures import Executor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
@@ -69,6 +69,29 @@ def ser_analysis_audio(
     if want <= len(chunk_pcm) or len(context_pcm) <= len(chunk_pcm):
         return chunk_pcm
     return context_pcm[-want:]
+
+
+# Emotions whose probability drives the SER trigger (shield_models TRIGGER_EMOTIONS;
+# "fear" is the short form some mocks use).
+AGGRESSION_EMOTIONS = ("angry", "disgust", "fearful", "fear")
+
+
+def aggression_result(ser_result: SERResult) -> SERResult:
+    """``ser_result`` re-expressed by its strongest aggression emotion.
+
+    An untriggered result reports its top-1 emotion (often a confident
+    ``neutral``), which must not feed the fusion score as if it were anger.
+    Used for untriggered utterances sent to the calm-speech ASR fallback (D16).
+    """
+    scores = {e: p for e, p in (ser_result.raw_scores or {}).items() if e.lower() in AGGRESSION_EMOTIONS}
+    if scores:
+        emotion = max(scores, key=scores.get)
+        confidence = scores[emotion]
+    elif ser_result.emotion.lower() in AGGRESSION_EMOTIONS:
+        emotion, confidence = ser_result.emotion, ser_result.confidence
+    else:
+        emotion, confidence = "neutral", 0.0
+    return replace(ser_result, emotion=emotion, confidence=float(confidence))
 
 
 # ── Abstract base ──────────────────────────────────────────────────────────────

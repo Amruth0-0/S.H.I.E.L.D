@@ -40,6 +40,18 @@ second.  A segmenter (``PIPELINE_ASR_SEGMENTATION``) decides when Whisper runs:
 Either way the decision's seq range ends at the window's last speech chunk
 and is extended back over the transcribed audio (``asr_window_range``).
 
+Calm-speech fallback (D16)
+──────────────────────────
+With ``PIPELINE_ASR_FALLBACK`` set, the utterance segmenter also returns
+utterances in which no chunk triggered SER (``AsrRequest.untriggered``), scored
+by their strongest aggression probability.  :func:`admit_request` decides
+whether one is transcribed: ``always`` sends every one, ``idle`` only when the
+session queue is empty and no ASR call is in flight (:attr:`ModerationPipeline.asr_busy`),
+so a calm utterance never delays a triggered decision.  They are counted in
+``asr_fallback_invocations`` (also part of ``asr_invocations``) and
+``asr_fallback_skipped``; their ``allow`` decisions are not emitted
+(:func:`should_emit`).
+
 Shutdown
 ────────
 :meth:`SessionInferenceWorker.stop` discards pending jobs but lets an in-flight
@@ -66,7 +78,7 @@ from app.moderation_events import moderation_event_payload, processing_status_me
 from pipeline.decision_engine import ModerationDecision
 from pipeline.latency_logger import latency_logger
 from pipeline.moderation_pipeline import ModerationPipeline, StageCallback
-from pipeline.ser_service import SERResult, ser_analysis_audio
+from pipeline.ser_service import SERResult, aggression_result, ser_analysis_audio
 
 
 @dataclass
@@ -105,9 +117,11 @@ class AsrRequest:
     start_byte: int
     """Absolute byte offset of ``audio[0]``."""
     ser_result: SERResult
-    """Strongest triggered SER result inside the window."""
+    """Strongest triggered SER result inside the window (untriggered: strongest aggression)."""
     reason: str
     """``utterance_end`` | ``max_length`` | ``flush`` | ``debounce``."""
+    untriggered: bool = False
+    """No chunk triggered SER: sent by the calm-speech ASR fallback (D16)."""
 
     @property
     def event_job(self) -> InferenceJob:
@@ -185,7 +199,7 @@ class UtteranceSegmenter:
     """Transcribes whole utterances instead of fixed windows.
 
     Speech chunks extend the open utterance; it is transcribed once — only if
-    at least one of its chunks triggered SER — when
+    at least one of its chunks triggered SER, or always with ``fallback`` — when
 
     - ``end_silence_bytes`` of non-speech follow its last speech chunk
       (``utterance_end``), or
@@ -195,20 +209,26 @@ class UtteranceSegmenter:
 
     The request ends at the last speech chunk, so the decision's seq range
     (extended back over the audio by ``asr_window_range``) covers exactly the
-    transcribed audio.  Untriggered utterances never reach Whisper.
+    transcribed audio.  Untriggered utterances never reach Whisper unless
+    ``fallback`` is set; they are then returned as ``untriggered`` requests
+    carrying the chunk with the strongest aggression probability.
     """
 
-    def __init__(self, end_silence_bytes: int, max_bytes: int, overlap_bytes: int) -> None:
+    def __init__(
+        self, end_silence_bytes: int, max_bytes: int, overlap_bytes: int, fallback: bool = False
+    ) -> None:
         self._end_silence_bytes = max(0, end_silence_bytes)
         self._max_bytes = max(1, max_bytes)
         self._overlap_bytes = max(0, min(overlap_bytes, self._max_bytes // 2))
+        self._fallback = fallback
         self._start_byte: Optional[int] = None
         self._last_job: Optional[InferenceJob] = None
         self._best: Optional[SERResult] = None
+        self._calm: Optional[SERResult] = None
 
     @property
     def pending(self) -> bool:
-        return self._best is not None
+        return self._best is not None or (self._fallback and self._last_job is not None)
 
     @property
     def end_silence_bytes(self) -> int:
@@ -220,12 +240,16 @@ class UtteranceSegmenter:
         self._last_job = job
         if ser_result.triggered and (self._best is None or ser_result.confidence > self._best.confidence):
             self._best = ser_result
+        if self._fallback and not ser_result.triggered:
+            calm = aggression_result(ser_result)
+            if self._calm is None or calm.confidence > self._calm.confidence:
+                self._calm = calm
         if job.end_byte - self._start_byte < self._max_bytes:
             return None
         request = self._request("max_length")
         # The utterance goes on: keep the tail as context for the next window.
         self._start_byte = job.end_byte - self._overlap_bytes
-        self._best = None
+        self._best, self._calm = None, None
         return request
 
     def on_silence(self, end_byte: int) -> Optional[AsrRequest]:
@@ -235,14 +259,21 @@ class UtteranceSegmenter:
 
     def flush(self, reason: str = "flush") -> Optional[AsrRequest]:
         request = self._request(reason)
-        self._start_byte, self._last_job, self._best = None, None, None
+        self._start_byte, self._last_job, self._best, self._calm = None, None, None, None
         return request
 
     def _request(self, reason: str) -> Optional[AsrRequest]:
-        if self._best is None or self._last_job is None or self._start_byte is None:
+        if self._last_job is None or self._start_byte is None:
+            return None
+        if self._best is None and not self._fallback:
             return None
         audio, start = _slice_window(self._last_job, self._start_byte)
-        return AsrRequest(self._last_job, audio, start, self._best, reason)
+        if self._best is not None:
+            return AsrRequest(self._last_job, audio, start, self._best, reason)
+        # Every chunk was scored, so _calm is set unless the window held no speech.
+        if self._calm is None:
+            return None
+        return AsrRequest(self._last_job, audio, start, self._calm, reason, untriggered=True)
 
 
 def build_segmenter() -> AsrSegmenter:
@@ -260,7 +291,33 @@ def build_segmenter() -> AsrSegmenter:
         end_silence_bytes=to_bytes(settings.PIPELINE_UTTERANCE_END_SILENCE_SECONDS),
         max_bytes=to_bytes(settings.PIPELINE_UTTERANCE_MAX_SECONDS),
         overlap_bytes=to_bytes(settings.PIPELINE_UTTERANCE_OVERLAP_SECONDS),
+        fallback=settings.PIPELINE_ASR_FALLBACK != "off",
     )
+
+
+def admit_request(
+    request: Optional[AsrRequest],
+    pipeline: ModerationPipeline,
+    count: Callable[[str], None] = lambda _name: None,
+    queue_empty: bool = True,
+) -> Optional[AsrRequest]:
+    """Apply ``PIPELINE_ASR_FALLBACK`` to an untriggered request; triggered ones always pass.
+
+    ``idle`` admits only when ``queue_empty`` (no chunk is waiting for this
+    session) and no ASR call is in flight; a refused utterance is dropped.
+    """
+    if request is None or not request.untriggered:
+        return request
+    mode = settings.PIPELINE_ASR_FALLBACK
+    if mode == "always" or (mode == "idle" and queue_empty and not pipeline.asr_busy):
+        return request
+    count("asr_fallback_skipped")
+    return None
+
+
+def should_emit(decision: ModerationDecision, request: AsrRequest) -> bool:
+    """Whether a window's decision is persisted and sent: not a fallback ``allow``."""
+    return not (request.untriggered and decision.action == "allow")
 
 
 def asr_context_seconds() -> float:
@@ -320,10 +377,12 @@ async def run_inference_job(
     sample_rate: int,
     count: Callable[[str], None] = lambda _name: None,
     on_stage: Optional[StageCallback] = None,
+    queue_empty: Callable[[], bool] = lambda: True,
 ) -> tuple[SERResult, Optional[ModerationDecision], Optional[AsrRequest]]:
     """Run SER on one speech job, feed the segmenter, and run ASR if it asks for it.
 
     Shared by the live worker and ``POST /sessions/{id}/analyze``.
+    ``queue_empty`` feeds :func:`admit_request` for ``PIPELINE_ASR_FALLBACK=idle``.
 
     Returns:
         (ser_result, decision, request) — ``decision`` and ``request`` are None
@@ -355,6 +414,9 @@ async def run_inference_job(
         if ser_result.triggered:
             count("asr_debounced")
         return ser_result, None, None
+    request = admit_request(request, pipeline, count, queue_empty())
+    if request is None:
+        return ser_result, None, None
     decision = await run_asr_request(pipeline, session_id, request, sample_rate, count, on_stage)
     return ser_result, decision, request
 
@@ -369,6 +431,8 @@ async def run_asr_request(
 ) -> ModerationDecision:
     """Transcribe one segmenter window and run toxicity + decision on it."""
     count("asr_invocations")
+    if request.untriggered:
+        count("asr_fallback_invocations")
     job = request.job
     logger.debug(
         f"[InferenceWorker] session={session_id} ASR on {len(request.audio)} B "
@@ -383,6 +447,7 @@ async def run_asr_request(
         end_chunk_idx=job.end_chunk_idx,
         ser_result=request.ser_result,
         on_stage=on_stage,
+        transcribe_untriggered=request.untriggered,
     )
     latency_logger.record(decision, chunk_index=job.chunk_index)
     if on_stage is not None:
@@ -546,12 +611,14 @@ class SessionInferenceWorker:
             self._sample_rate,
             count=self._count,
             on_stage=lambda stage: self._emit_stage(stage, job),
+            queue_empty=self._queue.empty,
         )
         if decision is not None and request is not None:
             await self._emit_decision(decision, request)
 
     async def _run_request(self, request: Optional[AsrRequest]) -> None:
         """Transcribe a window closed by silence or an idle flush."""
+        request = admit_request(request, self._pipeline, self._count, self._queue.empty())
         if request is None:
             return
         if time.monotonic() - request.job.enqueued_at > self._stale_after_s:
@@ -578,6 +645,8 @@ class SessionInferenceWorker:
             await self._emit_stage("idle", request.job)
 
     async def _emit_decision(self, decision: ModerationDecision, request: AsrRequest) -> None:
+        if not should_emit(decision, request):
+            return
         job = request.event_job
         decision_id = await self._persist_shielded(decision)
         await self._send(build_chunk_decision(decision, job))

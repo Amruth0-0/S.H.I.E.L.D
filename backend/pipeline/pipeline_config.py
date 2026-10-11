@@ -64,6 +64,9 @@ class PipelineConfig:
     mask_fusion_threshold: float = settings.PIPELINE_FUSION_MASK_THRESHOLD
     """Fusion score at/above which a non-safe label is masked (below: warn)."""
 
+    toxic_mask_ignores_emotion: bool = settings.PIPELINE_TOXIC_MASK_IGNORES_EMOTION
+    """Mask a ``toxic`` label (P(toxic) >= ``toxicity_threshold``) whatever the fusion score."""
+
     def __post_init__(self) -> None:
         if not 0.0 <= self.offensive_threshold <= self.toxicity_threshold <= 1.0:
             raise ValueError("Require 0 <= offensive_threshold <= toxicity_threshold <= 1.")
