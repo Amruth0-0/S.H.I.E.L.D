@@ -20,7 +20,8 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
 | D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
 | D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
-| D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | — |
+| D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
+| D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | — |
 
 ---
 
@@ -284,6 +285,57 @@ said in a voice the acted-speech SER does not call aggressive, so they are never
 transcribed (limitation 1 in `results-and-limitations.md`). To favour recall,
 set `PIPELINE_SER_AGGRESSION_THRESHOLD=0.50`; to restore the old behaviour, set
 `PIPELINE_SER_WINDOW_SECONDS=0.5` and leave the threshold unset (`None` = meta 0.40).
+
+---
+
+## D15. Operating point: SER 0.50, offensive 0.50
+
+**Decision.** `PIPELINE_SER_AGGRESSION_THRESHOLD` defaults to 0.50 (was 0.60 in D14),
+with the 1.5 s window. `PIPELINE_OFFENSIVE_THRESHOLD` stays at 0.50.
+
+**How it was chosen.**
+- The candidates came only from validation: SER 0.60 or 0.50 (D14 table), and
+  offensive 0.50 or 0.20 (`model_card.md`, spoken model).
+- The selection rule was fixed by the team on 2026-10-11 at 14:56, before any
+  result was seen: mask or mute at least 60% of the 134 MuTox toxic clips, and at
+  most 15% of the 150 MuTox clean clips. Among cells that pass, take the fewest
+  false positives; if none passes, take the closest and say so.
+- All four cells were then run on the frozen 584-clip set. Picking between
+  validation-backed values on the test set is a limited use of it, so the numbers
+  below are the selection run, not an independent estimate.
+
+**Result** (`main` after #67: faster-whisper `tiny.en`, spoken toxicity model, 1.5 s
+SER window; results in `datasets/raw/live_eval/grid/`, gitignored):
+
+| SER / offensive | Toxic masked or muted | Clean masked or muted | Pipeline P / R / F1 | Compute savings |
+|-----------------|-----------------------|-----------------------|---------------------|-----------------|
+| 0.60 / 0.50 (D14) | 30 / 134 (22%) | 0 / 150 (0%) | 1.000 / 0.224 / 0.366 | 92.1% |
+| **0.50 / 0.50** | **34 / 134 (25%)** | **0 / 150 (0%)** | 1.000 / 0.254 / 0.405 | 90.6% |
+| 0.60 / 0.20 | 38 / 134 (28%) | 3 / 150 (2%) | 0.770 / 0.425 / 0.548 | 92.1% |
+| 0.50 / 0.20 | 42 / 134 (31%) | 3 / 150 (2%) | 0.761 / 0.522 / 0.620 | 90.6% |
+
+**No cell met the rule.** All four stay far under the false-positive limit and
+reach only about half of the recall target. The closest cell, 0.50 / 0.20, was
+rejected because of the identity-term audit (`model_card.md`, PR #68). At P ≥ 0.20
+the spoken model flags 44–69% of neutral template sentences that mention
+"homosexual", "mentally ill" or "Black", against 0% for the control terms; at
+0.50 it flags 12%. Four more caught insults do not justify that. Among the
+bias-acceptable cells, 0.50 / 0.50 is closest to the rule.
+
+**Cost.** Calm CREMA-D sentences allowed fall from 68% to 58%, and compute savings
+fall from 92.1% to 90.6%.
+
+**Why thresholds cannot reach the target.**
+- About 30% of the toxic clips never reach ASR, because the SER gate does not fire
+  on them.
+- Many detected insults only get `warn`: the fusion score (0.4 × emotion + 0.6 ×
+  P(toxic)) stays under the 0.55 mask band when the emotion is low.
+
+Both are design limits. They are addressed by a separate change: an ASR fallback
+for calm speech, and masking confident toxicity regardless of emotion. That change
+is measured against the same rule.
+
+---
 
 # Related Documents
 

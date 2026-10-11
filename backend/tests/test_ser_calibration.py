@@ -30,12 +30,12 @@ def test_default_temperature_matches_anger_threshold_calibration():
 
 
 def test_live_threshold_is_paired_with_the_long_analysis_window():
-    """0.60 was chosen for 1.5 s windows on live-chunked validation clips (D14).
+    """0.50 with 1.5 s windows is the live operating point (D14 validation, D15).
 
     The metadata's 0.40 was tuned on whole clips; at 0.5 s it fires on most
     calm speech. Changing one default without the other changes the trigger rate.
     """
-    assert Settings.model_fields["PIPELINE_SER_AGGRESSION_THRESHOLD"].default == pytest.approx(0.60)
+    assert Settings.model_fields["PIPELINE_SER_AGGRESSION_THRESHOLD"].default == pytest.approx(0.50)
     assert Settings.model_fields["PIPELINE_SER_WINDOW_SECONDS"].default == pytest.approx(1.5)
 
 
@@ -48,4 +48,4 @@ def test_live_engine_runs_at_threshold_temperature():
     except ModelUnavailableError as exc:
         pytest.skip(f"SER weights unavailable: {exc}")
     assert engine.temperature == pytest.approx(1.0)
-    assert engine.trigger_threshold == pytest.approx(0.60)
+    assert engine.trigger_threshold == pytest.approx(0.50)

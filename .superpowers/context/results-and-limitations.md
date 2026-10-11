@@ -151,6 +151,27 @@ measurements are below; the full pipeline has not been re-run with all three yet
 
 ---
 
+# Operating Point (main after PR #67, 2026-10-11)
+
+The pipeline is now faster-whisper `tiny.en`, the spoken toxicity model and the
+1.5 s SER window. Four validation-backed settings were run on all 584 clips and
+chosen by a rule fixed in advance (`decisions.md` D15):
+
+| SER / offensive | Toxic masked or muted | Clean masked or muted | Pipeline F1 | Compute savings |
+|-----------------|-----------------------|-----------------------|-------------|-----------------|
+| 0.60 / 0.50 | 22% | 0% | 0.366 | 92.1% |
+| **0.50 / 0.50 (default)** | **25%** | **0%** | **0.405** | **90.6%** |
+| 0.60 / 0.20 | 28% | 2% | 0.548 | 92.1% |
+| 0.50 / 0.20 | 31% | 2% | 0.620 | 90.6% |
+
+- The current system almost never acts on clean speech, but it masks or mutes only
+  a quarter of natural insults.
+- The target of at least 60% was not met by any setting.
+- The losses come from the SER gate (insults spoken calmly are never transcribed)
+  and from the fusion bands (confident toxicity said calmly only gets `warn`).
+
+---
+
 # Limitations
 
 1. **Calm-voiced abuse is never transcribed.** ASR runs only on utterances where SER
@@ -159,10 +180,19 @@ measurements are below; the full pipeline has not been re-run with all three yet
 2. **SER trained on acted speech.** RAVDESS and TESS contain a few dozen actors
    reading fixed sentences. On CREMA-D accuracy is near chance, so the SER gate acts
    mostly as a loudness and arousal detector.
-3. **Toxicity trained on written comments.** The Jigsaw comments differ from
-   spoken insults. The model also inherits Jigsaw's identity-term bias: sentences
-   that mention identity groups are scored more toxic. This has not been audited
-   here.
+3. **Identity-term bias.** Audited on 2026-10-11 (`model_card.md`, *Bias audit*,
+   PR #68).
+   - The default spoken model is much less biased than the Jigsaw model it
+     replaced, but not unbiased.
+   - At the `offensive` band (P ≥ 0.50), neutral template sentences that mention
+     "Black", "homosexual", "mentally ill" or "gay" are flagged 12% of the time,
+     against 0% for control terms.
+   - The Jigsaw model flags "homosexual" 75% and "mentally ill" 50% of the time.
+   - On natural MuTox `dev` speech, non-toxic transcripts that mention an identity
+     term are flagged 17% of the time (95% CI 11–26%), against 5% for other
+     transcripts.
+   - Lowering the offensive threshold to 0.20 would raise the template rate to
+     44–69%, which is why it was not adopted (`decisions.md` D15).
 4. **Only the end of a long phrase can be muted.** With a 2.0 s buffer, audio older
    than 2 s has already played when the decision arrives. With utterance windows
    (up to 4 s), only 57% of a flagged range can still be muted at 2 s, against 81%
