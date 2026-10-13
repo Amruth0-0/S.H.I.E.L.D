@@ -3,3 +3,5 @@ shield_models/exported/toxicity_model.onnx filter=lfs diff=lfs merge=lfs -text
 shield_models/exported/toxicity_model.pth filter=lfs diff=lfs merge=lfs -text
 shield_models/exported/*.onnx filter=lfs diff=lfs merge=lfs -text
 shield_models/exported/ser_w2v_full.onnx filter=lfs diff=lfs merge=lfs -text
+shield_models/exported/phase2/*.onnx filter=lfs diff=lfs merge=lfs -text
+shield_models/live_eval/phase1_baseline/*.onnx filter=lfs diff=lfs merge=lfs -text

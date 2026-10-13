@@ -111,9 +111,11 @@ class Settings(BaseSettings):
     # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,
     # "safe" otherwise.
     PIPELINE_TOXICITY_THRESHOLD: float = 0.70
-    # Toxicity model: "spoken" (fine-tuned on MuTox natural speech, default) or
-    # "jigsaw" (the original Jigsaw-only release). See shield_models/exported/model_card.md.
-    PIPELINE_TOXICITY_MODEL: Literal["spoken", "jigsaw"] = "spoken"
+    # Toxicity model: "spoken" (fine-tuned on MuTox natural speech, default),
+    # "jigsaw" (the original Jigsaw-only release) or "phase2" (the multi-source
+    # written-text rebuild, Issue #27 §3; high recall but fails the D15 false-positive
+    # cap and the identity-bias gate, decisions.md D20). See shield_models/exported/model_card.md.
+    PIPELINE_TOXICITY_MODEL: Literal["spoken", "jigsaw", "phase2"] = "spoken"
     PIPELINE_OFFENSIVE_THRESHOLD: float = 0.50
     # Decision engine fusion bands for non-safe labels (see pipeline/decision_engine.py):
     # toxic-tier label → mute at/above MUTE, mask at/above MASK, warn below;

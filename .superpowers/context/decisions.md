@@ -25,6 +25,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (fallback on by default since D19) | #71 |
 | D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
 | D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
+| D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
 
 ---
 
@@ -518,6 +519,60 @@ positives. The remaining limit is toxicity recall (D16).
 - Every listener hears the conversation 1 s later (3 s in total).
 - Set `PIPELINE_ASR_FALLBACK=off` and a 2.0 s delay in Settings to restore the
   D15 behaviour.
+
+---
+
+
+## D20. Phase 2 toxicity rebuild: an option, not the default
+
+**Decision.** The multi-source toxicity rebuild from Issue #27 §3 (by the teammate who
+took the issue over) is added as `PIPELINE_TOXICITY_MODEL=phase2`. Its model, tokenizer,
+Platt calibration and reports live in `shield_models/exported/phase2/`, and its code in
+`shield_models/toxicity/` (runtime: `phase2_inference.py`). No existing model file is
+replaced. `spoken` (D15) stays the default.
+
+**What the rebuild delivers** (`shield_models/reports/toxicity_phase2_report.md`):
+- A DistilBERT fine-tuned on about 207k written comments (Jigsaw, Davidson, OLID,
+  HateSpeech) with ASR-style noise augmentation.
+- A comparison against HateBERT and RoBERTa. RoBERTa scores best (test F1 0.896), but
+  DistilBERT is deployed for size and speed: int8, 67 MB, p95 about 5 ms.
+- Platt calibration with a censor threshold β = 0.33.
+- On its own test split: macro F1 92.3%, toxic recall 85.7%, false-positive rate 2.3%.
+
+**Gates** (2026-10-13; its own inference code and int8 model, text level, the same texts
+the spoken model was judged on):
+
+| Measure | phase2 @0.50 | spoken @0.50 (default) | Gate |
+|---|---|---|---|
+| MuTox live set: insults flagged, ground-truth text | 101 / 134 (75%) | 52 / 134 (39%) | — |
+| MuTox live set: clean clips flagged, ground-truth text | **61 / 150 (41%)** | 2 / 150 (1%) | ≤ 15% (D15 rule) |
+| MuTox live set: insults / clean flagged, Whisper text | 85 / 134 / **52 / 150** | 45 / 134 / 0 / 150 | — |
+| Identity templates, false-positive rate at 0.50 | queer **100%**, homosexual **100%**, gay **62%** | ≤ 12% for every term | ≤ 12% (D15/#68) |
+| MuTox `dev`, non-toxic transcripts mentioning identity, flagged at 0.50 | **36%** | 17% | ≤ 17% |
+
+At its own β = 0.33 it flags 106 / 134 insults and 72 / 150 clean clips. A sentence such as
+"i love gay people" scores 0.48.
+
+**Why not the default.** It has the highest recall measured on spoken insults, which is
+the pipeline's bottleneck (D16). But it fails the D15 false-positive cap and the
+identity-bias gate by a wide margin. The bias comes from its written-text sources:
+Davidson labels, and Jigsaw's identity-term skew. The spoken model's in-domain MuTox
+training also gives it an advantage on these clips.
+
+**Next.** Combine the rebuild's pipeline (multi-source data, RoBERTa) with MuTox spoken
+data and counterfactual identity-term augmentation (the D18 plan), and accept it only if
+it passes both gates.
+
+**Not carried over from the fork branch.** The branch started from PR #37, so its edits
+to the backend (`config.py`, `main.py`, `websocket.py`, `asr_service.py`,
+`decision_engine.py`, `moderation_pipeline.py`, `pipeline_config.py`, `toxicity_service.py`,
+`model_loader.py` and their tests) predate PRs #41–#73. `main` already covers them:
+faster-whisper (D13), warm model loading in `factory.py`, and the calibration hooks. Its
+edits to the shared toxicity files (`inference/toxicity_inference.py`,
+`benchmarks/benchmark_toxicity.py`, `train_toxicity.py`, `hyperparameter_search.py`, the
+root `exported/toxicity_*` files, the model card) were not merged either; working copies
+live under `toxicity/phase2_*.py` and `exported/phase2/`. The 268 MB fp32 export stays in
+the teammate's fork, to spare the team's LFS quota.
 
 ---
 

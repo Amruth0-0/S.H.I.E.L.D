@@ -1,0 +1,52 @@
+{
+  "model_path": "/home/anushhm/major proj/SHIELD-toxicity/shield_models/exported/toxicity_model_int8.onnx",
+  "model_size_mb": 67.36,
+  "machine": {
+    "platform": "Linux-7.0.0-38-generic-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpu_count": 22,
+    "ort_threads": 4
+  },
+  "cold_start": {
+    "load_ms": 919.6223540020583,
+    "first_call_ms": 4.401603000587784
+  },
+  "by_batch_size": {
+    "1": {
+      "p50_ms": 3.6077240019949386,
+      "p95_ms": 5.7159991509251995,
+      "p99_ms": 5.918273571151075,
+      "mean_ms": 3.6709266499674413,
+      "max_ms": 6.913946999702603,
+      "batch_size": 1,
+      "runs": 500,
+      "throughput_snippets_per_s": 272.41078216827606,
+      "meets_target": true
+    },
+    "4": {
+      "p50_ms": 14.629317498474848,
+      "p95_ms": 18.963041898859956,
+      "p99_ms": 21.21485428007872,
+      "mean_ms": 14.062474734033458,
+      "max_ms": 27.26655000151368,
+      "batch_size": 4,
+      "runs": 500,
+      "throughput_snippets_per_s": 284.44495550412296,
+      "meets_target": true
+    },
+    "8": {
+      "p50_ms": 31.759319997945568,
+      "p95_ms": 34.84441195141698,
+      "p99_ms": 40.53156817866693,
+      "mean_ms": 32.133115442004055,
+      "max_ms": 48.04757999954745,
+      "batch_size": 8,
+      "runs": 500,
+      "throughput_snippets_per_s": 248.9643437916539,
+      "meets_target": true
+    }
+  },
+  "rss_mb": 617.127936,
+  "target_p95_ms": 80.0,
+  "meets_latency_target": true
+}

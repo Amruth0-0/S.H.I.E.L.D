@@ -157,9 +157,16 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         )
 
     def load_toxicity() -> tuple:
-        from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
+        if cfg.PIPELINE_TOXICITY_MODEL == "phase2":
+            # Multi-source rebuild: own tokenizer, text cleaning and Platt calibration
+            # (shield_models/exported/phase2/), same predict() contract.
+            from shield_models.toxicity.phase2_inference import ToxicityInference as Phase2Engine
 
-        engine = ToxicityEngine(models_cache_dir=cfg.SHIELD_MODELS_CACHE_DIR, variant=cfg.PIPELINE_TOXICITY_MODEL)
+            engine = Phase2Engine()
+        else:
+            from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine
+
+            engine = ToxicityEngine(models_cache_dir=cfg.SHIELD_MODELS_CACHE_DIR, variant=cfg.PIPELINE_TOXICITY_MODEL)
         tox = RealToxicityInference(
             engine,
             executor,

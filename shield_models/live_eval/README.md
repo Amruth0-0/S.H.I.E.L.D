@@ -100,6 +100,23 @@ latency run on real speech:
 See `.superpowers/context/datasets.md` (Live test set) and
 `.superpowers/context/inference-pipeline.md` (Live evaluation) for the metrics.
 
+## Phase 2 toxicity tools (`phase2` model, decisions.md D20)
+
+These come from the multi-source toxicity rebuild and use its runtime (`shield_models/toxicity/phase2_inference.py`):
+
+| Script | What it does |
+|---|---|
+| `compare_on_team_set.py` | Scores `rebuilt` (phase2) and `phase1` on both transcripts of every clip in a `live_eval` `per_clip.csv`. Writes F1, precision, recall and FPR per system and source, a paired bootstrap CI and an exact McNemar test to `results/team_set/` |
+| `freeze_live_set.py`, `transcribe_live_set.py`, `run_live_eval.py`, `failure_analysis.py` | Recording-kit pipeline for a team-recorded set (superseded by the public test set above; kept for reproducibility) |
+| `phase1_baseline/` | The Phase 1 toxicity runtime as of PR #37, with its model (the same file as the `jigsaw` option) |
+
+```bash
+python -m shield_models.live_eval.compare_on_team_set \
+    --per-clip datasets/raw/live_eval/grid/ser0.50_tox0.50/per_clip.csv
+```
+
+The spoken model was fine-tuned on MuTox `train`, so it has an in-domain advantage on the MuTox clips; `phase2` never saw MuTox.
+
 ## Rules
 
 - Consent first (`CONSENT.md`).

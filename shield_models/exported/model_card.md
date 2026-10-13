@@ -226,6 +226,38 @@ not something re-tuned on this test set.
 
 ---
 
+## Model 4: Toxicity Classification, Phase 2 rebuild (`phase2`, optional)
+
+| Field | Value |
+|-------|-------|
+| Selected by | `PIPELINE_TOXICITY_MODEL=phase2`; not the default (`decisions.md` D20) |
+| Architecture | `distilbert-base-uncased` fine-tuned, binary; max length 64; Platt-calibrated P(toxic) |
+| Training data | about 207k written comments: Jigsaw, Davidson, OLID, HateSpeech (Stormfront); ASR-style noise augmentation; no spoken data (`datasets.md`) |
+| Threshold | Censor β = 0.33, tuned on validation by its authors; the pipeline still applies its own 0.50 / 0.70 bands |
+| Files | `exported/phase2/`: `toxicity_model_int8.onnx` (67 MB, Git LFS), `toxicity_tokenizer/`, `toxicity_config.json` (calibration), result JSONs |
+| Runtime | `shield_models/toxicity/phase2_inference.py` (own tokenizer, text cleaning and calibration; same `predict()` contract) |
+| Reproduce | `bash shield_models/toxicity/run_rebuild.sh` (downloads corpora: ask first) |
+| Full report | `shield_models/reports/toxicity_phase2_report.md` |
+
+Results reported by the rebuild on its own written-text test split (28,130 rows): macro
+F1 92.3% (91.6% on ASR-noised text), accuracy 95.7%, toxic recall 85.7%, false-positive
+rate 2.3%. The model comparison favours RoBERTa (test F1 0.896) over HateBERT (0.875) and
+DistilBERT (0.874); DistilBERT is deployed for size (67 MB int8) and latency (p95 about 5 ms).
+
+On the team's frozen spoken test set and the identity-bias audit (2026-10-13, text level):
+
+| Measure at P ≥ 0.50 | phase2 | spoken (Model 3) |
+|---|---|---|
+| MuTox live insults flagged (ground-truth text) | 75% | 39% |
+| MuTox live clean clips flagged (ground-truth text) | **41%** | 1% |
+| Worst identity-term template FPR | queer / homosexual **100%**, gay 62% | 12% |
+| MuTox `dev` identity-mention FPR | 36% | 17% |
+
+It recalls far more spoken insults but fails the false-positive and bias gates, so it is
+shipped for comparison and further work, not for live use.
+
+---
+
 ## Bias audit (identity terms, 2026-10-11)
 
 Both toxicity models, int8, scored through `ToxicityInference` at T = 1.0 (no `thresholds.json`), the

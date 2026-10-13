@@ -197,6 +197,17 @@ Two opt-in settings, measured at the D15 default against the same rule
 
 ---
 
+# Alternative Toxicity Model: Phase 2 Rebuild (2026-10-13)
+
+A teammate's multi-source rebuild (`PIPELINE_TOXICITY_MODEL=phase2`, `decisions.md` D20)
+flags 75% of the 134 MuTox insults on ground-truth text, against 39% for the default
+spoken model. It also flags 41% of the 150 clean clips (1% for spoken), and up to 100% of
+harmless template sentences that mention "queer" or "homosexual". Recall on spoken insults
+is reachable with more and broader training data. Keeping false positives and identity
+bias down at the same time is the open problem.
+
+---
+
 # Limitations
 
 1. **Calm-voiced abuse is transcribed only when the CPU is free.** ASR runs on
