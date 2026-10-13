@@ -3,8 +3,9 @@ systems.py
 ==========
 Uniform scoring interface over the two toxicity systems being compared:
 
-  phase1   the Issue #2 runtime and INT8 model exactly as they shipped (frozen copies in
-           ``live_eval/phase1_baseline/``). Without the LFS model it silently runs its keyword
+  phase1   the Issue #2 runtime and INT8 model exactly as they shipped (runtime frozen in
+           ``live_eval/phase1_baseline/``; the model is ``exported/toxicity_model_int8.onnx``,
+           byte-identical to the shipped file and still served as the ``jigsaw`` option). Without the LFS model it silently runs its keyword
            "mock mode", which is what a checkout without ``git lfs pull`` actually served;
            ``mode`` records which one ran (it also needs network access for its tokenizer).
   rebuilt  the Phase 2 runtime (``shield_models.toxicity.phase2_inference``).
@@ -22,6 +23,8 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 import numpy as np
 
 PHASE1_DIR = Path(__file__).resolve().parents[1] / "live_eval" / "phase1_baseline"
+# The shipped Phase 1 INT8 model; the same file (same LFS object) as the `jigsaw` option.
+PHASE1_MODEL = Path(__file__).resolve().parents[1] / "exported" / "toxicity_model_int8.onnx"
 PHASE1_THRESHOLD = 0.60
 SYSTEMS = ("phase1", "rebuilt")
 
@@ -47,7 +50,7 @@ class ToxicitySystem:
 def load_phase1() -> ToxicitySystem:
     from shield_models.live_eval.phase1_baseline.toxicity_inference import ToxicityInference  # noqa: PLC0415
 
-    engine = ToxicityInference(model_path=PHASE1_DIR / "toxicity_model_int8.onnx")
+    engine = ToxicityInference(model_path=PHASE1_MODEL)
     if engine.is_mock_mode:
         mode = "keyword_mock"
     else:  # without its Hugging Face tokenizer Phase 1 feeds constant input ids
