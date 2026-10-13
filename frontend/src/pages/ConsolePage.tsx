@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Shield, FlaskConical, Mic, MonitorSpeaker, Clock } from 'lucide-react';
+import { Send, Shield, FlaskConical, Mic, MonitorSpeaker, Clock, Trash2 } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
 import { useDemoContext } from '../context/DemoContext';
@@ -209,7 +209,7 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 const ConsolePage: React.FC = () => {
-  const { events, latestEvent, addEvents } = useModerationContext();
+  const { events, latestEvent, addEvents, clearEvents } = useModerationContext();
   const { activeSession, startSession, endSession } = useSessionContext();
   const { isDemoMode, demoSessionId } = useDemoContext();
   const { currentStage, elapsedMs } = useProcessingStatus(
@@ -366,7 +366,20 @@ const ConsolePage: React.FC = () => {
         <div className="flex flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/6 px-5 py-3">
             <p className="text-xs font-medium tracking-widest text-white/40">TRANSCRIPT FEED</p>
-            <span className="text-xs text-white/25">{events.length} utterances</span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-white/25">{events.length} utterances</span>
+              {/* Clears the on-screen feed only; decisions stay in Sessions / History. */}
+              <button
+                type="button"
+                onClick={clearEvents}
+                disabled={events.length === 0}
+                title="Clear the feed (saved sessions are kept)"
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-white/40 transition-colors hover:bg-white/6 hover:text-white/70 disabled:pointer-events-none disabled:opacity-30"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto px-5 py-3">

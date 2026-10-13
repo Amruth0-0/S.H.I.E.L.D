@@ -86,7 +86,7 @@ restart the app.
 
 | Page | Use it to |
 |------|-----------|
-| **Live Console** (`/console`) | Start or stop capture; watch the waveform and the decision timeline |
+| **Live Console** (`/console`) | Start or stop capture; watch the waveform and the decision timeline. **Clear** empties the on-screen feed; saved sessions stay in Sessions / History |
 | **Live Dashboard** (`/dashboard`) | Emotion and toxicity charts, event details, export |
 | **Upload** (`/upload`) | Analyse a recorded file (≤ 25 MB, ≤ 120 s) through the same pipeline |
 | **Sessions** (`/sessions`) | Past sessions; open one for its event log and transcripts |
