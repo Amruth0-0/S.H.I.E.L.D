@@ -1,0 +1,106 @@
+{
+  "n_synthetic": 3000,
+  "asr_model": "tiny",
+  "systems": {
+    "phase1": {
+      "mode": "onnx_int8",
+      "threshold": 0.6,
+      "synthetic": {
+        "clean": {
+          "f1_macro": 0.9053360529665011,
+          "accuracy": 0.948
+        },
+        "normalize_only": {
+          "f1_macro": 0.9050262233150069,
+          "accuracy": 0.948,
+          "f1_drop_vs_clean": 0.00030982965149417563
+        },
+        "fillers": {
+          "f1_macro": 0.9023627393142816,
+          "accuracy": 0.9473333333333334,
+          "f1_drop_vs_clean": 0.0029733136522195336
+        },
+        "repeats": {
+          "f1_macro": 0.9035941203327276,
+          "accuracy": 0.947,
+          "f1_drop_vs_clean": 0.0017419326337735352
+        },
+        "deletions": {
+          "f1_macro": 0.8899744330419832,
+          "accuracy": 0.941,
+          "f1_drop_vs_clean": 0.0153616199245179
+        },
+        "insertions": {
+          "f1_macro": 0.9050899349406812,
+          "accuracy": 0.9483333333333334,
+          "f1_drop_vs_clean": 0.00024611802581986364
+        },
+        "homophones": {
+          "f1_macro": 0.9035941203327276,
+          "accuracy": 0.947,
+          "f1_drop_vs_clean": 0.0017419326337735352
+        },
+        "all_default": {
+          "f1_macro": 0.8989935487261691,
+          "accuracy": 0.9453333333333334,
+          "f1_drop_vs_clean": 0.006342504240332003
+        }
+      },
+      "live": {
+        "status": "not run yet (needs the frozen live-style set)"
+      }
+    },
+    "rebuilt": {
+      "mode": "toxicity_model_int8.onnx",
+      "threshold": 0.33,
+      "synthetic": {
+        "clean": {
+          "f1_macro": 0.9152197338835151,
+          "accuracy": 0.9516666666666667
+        },
+        "normalize_only": {
+          "f1_macro": 0.9141818818687333,
+          "accuracy": 0.951,
+          "f1_drop_vs_clean": 0.0010378520147817927
+        },
+        "fillers": {
+          "f1_macro": 0.9154786888743336,
+          "accuracy": 0.9516666666666667,
+          "f1_drop_vs_clean": -0.00025895499081851625
+        },
+        "repeats": {
+          "f1_macro": 0.9139182817074006,
+          "accuracy": 0.951,
+          "f1_drop_vs_clean": 0.001301452176114437
+        },
+        "deletions": {
+          "f1_macro": 0.899125836365492,
+          "accuracy": 0.9433333333333334,
+          "f1_drop_vs_clean": 0.016093897518023037
+        },
+        "insertions": {
+          "f1_macro": 0.9150894615481162,
+          "accuracy": 0.9516666666666667,
+          "f1_drop_vs_clean": 0.00013027233539886218
+        },
+        "homophones": {
+          "f1_macro": 0.9097871967273511,
+          "accuracy": 0.9483333333333334,
+          "f1_drop_vs_clean": 0.005432537156163986
+        },
+        "all_default": {
+          "f1_macro": 0.9144300282538277,
+          "accuracy": 0.9516666666666667,
+          "f1_drop_vs_clean": 0.0007897056296873872
+        }
+      },
+      "live": {
+        "status": "not run yet (needs the frozen live-style set)"
+      }
+    }
+  },
+  "improvement_over_phase1": {
+    "synthetic_all_noise_f1_drop_reduction": 0.005552798610644616,
+    "synthetic_all_noise_f1_gain": 0.015436479527658586
+  }
+}

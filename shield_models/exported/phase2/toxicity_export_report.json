@@ -1,0 +1,241 @@
+{
+  "base_model": "distilbert-base-uncased",
+  "opset": 17,
+  "size_mb": {
+    "fp32": 267.94,
+    "int8": 67.36
+  },
+  "int8_f1_macro_drop": {
+    "clean": -0.0008373279316181703,
+    "asr_noisy": -0.00180031610169884
+  },
+  "int8_within_target": true,
+  "metrics_at_0_5": {
+    "onnx_fp32": {
+      "val_clean": {
+        "n": 28579,
+        "threshold": 0.5,
+        "accuracy": 0.9489135379124533,
+        "f1_macro": 0.9123462453281822,
+        "f1_toxic": 0.8557312252964426,
+        "f1_non_toxic": 0.9689612653599218,
+        "precision_toxic": 0.8488531660458734,
+        "recall_toxic": 0.8627216577007372,
+        "false_positive_rate": 0.03272495755517827,
+        "false_negative_rate": 0.1372783422992628,
+        "confusion_matrix": [
+          [
+            22789,
+            771
+          ],
+          [
+            689,
+            4330
+          ]
+        ]
+      },
+      "val_asr_noisy": {
+        "n": 28579,
+        "threshold": 0.5,
+        "accuracy": 0.9459043353511319,
+        "f1_macro": 0.906426214599003,
+        "f1_toxic": 0.84564696485623,
+        "f1_non_toxic": 0.9672054643417759,
+        "precision_toxic": 0.8475085051030619,
+        "recall_toxic": 0.8437935843793585,
+        "false_positive_rate": 0.03234295415959253,
+        "false_negative_rate": 0.15620641562064155,
+        "confusion_matrix": [
+          [
+            22798,
+            762
+          ],
+          [
+            784,
+            4235
+          ]
+        ]
+      },
+      "test_clean": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9558123000355493,
+        "f1_macro": 0.922114514118899,
+        "f1_toxic": 0.8708839721616287,
+        "f1_non_toxic": 0.9733450560761693,
+        "precision_toxic": 0.8684483115806919,
+        "recall_toxic": 0.8733333333333333,
+        "false_positive_rate": 0.027218174024860695,
+        "false_negative_rate": 0.12666666666666668,
+        "confusion_matrix": [
+          [
+            22695,
+            635
+          ],
+          [
+            608,
+            4192
+          ]
+        ]
+      },
+      "test_asr_noisy": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9515819409882688,
+        "f1_macro": 0.9139539926578502,
+        "f1_toxic": 0.8570528967254408,
+        "f1_non_toxic": 0.9708550885902594,
+        "precision_toxic": 0.8635786802030457,
+        "recall_toxic": 0.850625,
+        "false_positive_rate": 0.027646806686669523,
+        "false_negative_rate": 0.149375,
+        "confusion_matrix": [
+          [
+            22685,
+            645
+          ],
+          [
+            717,
+            4083
+          ]
+        ]
+      }
+    },
+    "onnx_int8": {
+      "val_clean": {
+        "n": 28579,
+        "threshold": 0.5,
+        "accuracy": 0.9510829630148011,
+        "f1_macro": 0.9144250077839761,
+        "f1_toxic": 0.8584160421308487,
+        "f1_non_toxic": 0.9704339734371035,
+        "precision_toxic": 0.8729145211122554,
+        "recall_toxic": 0.8443913130105599,
+        "false_positive_rate": 0.026188455008488966,
+        "false_negative_rate": 0.15560868698944014,
+        "confusion_matrix": [
+          [
+            22943,
+            617
+          ],
+          [
+            781,
+            4238
+          ]
+        ]
+      },
+      "val_asr_noisy": {
+        "n": 28579,
+        "threshold": 0.5,
+        "accuracy": 0.9481087511809371,
+        "f1_macro": 0.9083303012096279,
+        "f1_toxic": 0.8479442222905773,
+        "f1_non_toxic": 0.9687163801286784,
+        "precision_toxic": 0.8734685255597803,
+        "recall_toxic": 0.823869296672644,
+        "false_positive_rate": 0.025424448217317486,
+        "false_negative_rate": 0.17613070332735606,
+        "confusion_matrix": [
+          [
+            22961,
+            599
+          ],
+          [
+            884,
+            4135
+          ]
+        ]
+      },
+      "test_clean": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9570920725204408,
+        "f1_macro": 0.9229518420505172,
+        "f1_toxic": 0.8716640085061138,
+        "f1_non_toxic": 0.9742396755949205,
+        "precision_toxic": 0.8901194353963083,
+        "recall_toxic": 0.8539583333333334,
+        "false_positive_rate": 0.02168881268752679,
+        "false_negative_rate": 0.14604166666666665,
+        "confusion_matrix": [
+          [
+            22824,
+            506
+          ],
+          [
+            701,
+            4099
+          ]
+        ]
+      },
+      "test_asr_noisy": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9533594027728404,
+        "f1_macro": 0.915754308759549,
+        "f1_toxic": 0.8594687232219366,
+        "f1_non_toxic": 0.9720398942971614,
+        "precision_toxic": 0.8844797178130511,
+        "recall_toxic": 0.8358333333333333,
+        "false_positive_rate": 0.022460351478782684,
+        "false_negative_rate": 0.16416666666666666,
+        "confusion_matrix": [
+          [
+            22806,
+            524
+          ],
+          [
+            788,
+            4012
+          ]
+        ]
+      }
+    },
+    "pytorch": {
+      "test_clean": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9558123000355493,
+        "f1_macro": 0.922114514118899,
+        "f1_toxic": 0.8708839721616287,
+        "f1_non_toxic": 0.9733450560761693,
+        "precision_toxic": 0.8684483115806919,
+        "recall_toxic": 0.8733333333333333,
+        "false_positive_rate": 0.027218174024860695,
+        "false_negative_rate": 0.12666666666666668,
+        "confusion_matrix": [
+          [
+            22695,
+            635
+          ],
+          [
+            608,
+            4192
+          ]
+        ]
+      },
+      "test_asr_noisy": {
+        "n": 28130,
+        "threshold": 0.5,
+        "accuracy": 0.9515819409882688,
+        "f1_macro": 0.9139539926578502,
+        "f1_toxic": 0.8570528967254408,
+        "f1_non_toxic": 0.9708550885902594,
+        "precision_toxic": 0.8635786802030457,
+        "recall_toxic": 0.850625,
+        "false_positive_rate": 0.027646806686669523,
+        "false_negative_rate": 0.149375,
+        "confusion_matrix": [
+          [
+            22685,
+            645
+          ],
+          [
+            717,
+            4083
+          ]
+        ]
+      }
+    }
+  }
+}

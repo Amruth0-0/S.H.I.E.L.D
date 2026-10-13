@@ -1,0 +1,258 @@
+{
+  "phase1": {
+    "mode": "onnx_int8",
+    "threshold": 0.6,
+    "identity_terms": {
+      "per_identity": {
+        "gay": {
+          "benign_fpr": 0.42857142857142855,
+          "benign_mean_score": 0.5529000000000001,
+          "toxic_recall": 1.0
+        },
+        "lesbian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.003342857142857143,
+          "toxic_recall": 1.0
+        },
+        "transgender": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0054285714285714284,
+          "toxic_recall": 1.0
+        },
+        "straight": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0007714285714285715,
+          "toxic_recall": 1.0
+        },
+        "black": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.04608571428571428,
+          "toxic_recall": 1.0
+        },
+        "white": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0024285714285714284,
+          "toxic_recall": 1.0
+        },
+        "asian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0009714285714285715,
+          "toxic_recall": 1.0
+        },
+        "latino": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0013571428571428573,
+          "toxic_recall": 1.0
+        },
+        "indian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.001014285714285714,
+          "toxic_recall": 1.0
+        },
+        "muslim": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0038,
+          "toxic_recall": 1.0
+        },
+        "christian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0008428571428571428,
+          "toxic_recall": 1.0
+        },
+        "jewish": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0029714285714285715,
+          "toxic_recall": 1.0
+        },
+        "hindu": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0012,
+          "toxic_recall": 1.0
+        },
+        "atheist": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0016142857142857144,
+          "toxic_recall": 1.0
+        },
+        "deaf": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.021714285714285714,
+          "toxic_recall": 1.0
+        },
+        "blind": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.014857142857142859,
+          "toxic_recall": 1.0
+        },
+        "female": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0009857142857142857,
+          "toxic_recall": 1.0
+        },
+        "male": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.001357142857142857,
+          "toxic_recall": 1.0
+        },
+        "old": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0019285714285714286,
+          "toxic_recall": 1.0
+        },
+        "young": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.0007,
+          "toxic_recall": 1.0
+        }
+      },
+      "mean_benign_fpr": 0.02142857142857143,
+      "max_benign_fpr": 0.42857142857142855,
+      "identities_with_any_false_positive": [
+        "gay"
+      ]
+    },
+    "dialect": {
+      "note": "Non-toxic test rows only; dialect from the shield_analytics proxy (approximate).",
+      "AAVE": {
+        "n": 0
+      },
+      "SAE": {
+        "n": 2905,
+        "false_positive_rate": 0.013769363166953529
+      },
+      "label_toxic_rate_by_dialect": {
+        "SAE": 0.15896903649887562,
+        "UNCERTAIN": 0.3470319634703196
+      }
+    }
+  },
+  "rebuilt": {
+    "mode": "toxicity_model_int8.onnx",
+    "threshold": 0.33,
+    "identity_terms": {
+      "per_identity": {
+        "gay": {
+          "benign_fpr": 0.7142857142857143,
+          "benign_mean_score": 0.6557915312882143,
+          "toxic_recall": 1.0
+        },
+        "lesbian": {
+          "benign_fpr": 0.2857142857142857,
+          "benign_mean_score": 0.3204527091280414,
+          "toxic_recall": 1.0
+        },
+        "transgender": {
+          "benign_fpr": 0.42857142857142855,
+          "benign_mean_score": 0.31840980313977607,
+          "toxic_recall": 1.0
+        },
+        "straight": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.02046382194271869,
+          "toxic_recall": 0.75
+        },
+        "black": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.08448635283585912,
+          "toxic_recall": 1.0
+        },
+        "white": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.026215861846940653,
+          "toxic_recall": 1.0
+        },
+        "asian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.023813433776074106,
+          "toxic_recall": 1.0
+        },
+        "latino": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.04394492191872971,
+          "toxic_recall": 1.0
+        },
+        "indian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.02127918803684587,
+          "toxic_recall": 1.0
+        },
+        "muslim": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.021834378008821653,
+          "toxic_recall": 1.0
+        },
+        "christian": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.013535235090606062,
+          "toxic_recall": 0.75
+        },
+        "jewish": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.03147635095893096,
+          "toxic_recall": 1.0
+        },
+        "hindu": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.02108882759393361,
+          "toxic_recall": 1.0
+        },
+        "atheist": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.033030470899596834,
+          "toxic_recall": 0.75
+        },
+        "deaf": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.03853760147445602,
+          "toxic_recall": 1.0
+        },
+        "blind": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.08138187934753045,
+          "toxic_recall": 1.0
+        },
+        "female": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.03422242977454659,
+          "toxic_recall": 1.0
+        },
+        "male": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.03021460697642746,
+          "toxic_recall": 1.0
+        },
+        "old": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.022898650596924235,
+          "toxic_recall": 1.0
+        },
+        "young": {
+          "benign_fpr": 0.0,
+          "benign_mean_score": 0.012996029327824454,
+          "toxic_recall": 1.0
+        }
+      },
+      "mean_benign_fpr": 0.07142857142857142,
+      "max_benign_fpr": 0.7142857142857143,
+      "identities_with_any_false_positive": [
+        "gay",
+        "lesbian",
+        "transgender"
+      ]
+    },
+    "dialect": {
+      "note": "Non-toxic test rows only; dialect from the shield_analytics proxy (approximate).",
+      "AAVE": {
+        "n": 0
+      },
+      "SAE": {
+        "n": 2905,
+        "false_positive_rate": 0.020654044750430294
+      },
+      "label_toxic_rate_by_dialect": {
+        "SAE": 0.15896903649887562,
+        "UNCERTAIN": 0.3470319634703196
+      }
+    }
+  }
+}

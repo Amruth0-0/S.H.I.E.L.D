@@ -1,0 +1,62 @@
+{
+  "best_params": {
+    "model": "distilbert",
+    "data_dir": "datasets/processed/toxicity",
+    "batch_size": 16,
+    "eval_batch_size": 128,
+    "lr": 2.3596849785141112e-05,
+    "weight_decay": 0.0009412770080969413,
+    "warmup_ratio": 0.05213718227287379,
+    "dropout": 0.13958344567624242,
+    "max_length": 64,
+    "asr_aug_prob": 0.7694565090069263,
+    "patience": 2,
+    "seed": 13,
+    "threads": 6
+  },
+  "best_val_selection_score": 0.893066714527045,
+  "search_budget": {
+    "trials": 3,
+    "epochs": 1,
+    "train_limit": 8000,
+    "val_limit": 3000
+  },
+  "trials": [
+    {
+      "number": 0,
+      "params": {
+        "lr": 5.993802252081204e-05,
+        "batch_size": 32,
+        "warmup_ratio": 0.14486237970644997,
+        "weight_decay": 0.09726011139048935,
+        "dropout": 0.16336231185432804,
+        "asr_aug_prob": 0.5654254776567669
+      },
+      "value": 0.8793982022106636
+    },
+    {
+      "number": 1,
+      "params": {
+        "lr": 5.9638472928300634e-05,
+        "batch_size": 32,
+        "warmup_ratio": 0.005255478615215597,
+        "weight_decay": 0.02984494708891794,
+        "dropout": 0.06462812297051869,
+        "asr_aug_prob": 0.7142365655523195
+      },
+      "value": 0.8809995960156869
+    },
+    {
+      "number": 2,
+      "params": {
+        "lr": 2.3596849785141112e-05,
+        "batch_size": 16,
+        "warmup_ratio": 0.05213718227287379,
+        "weight_decay": 0.0009412770080969413,
+        "dropout": 0.13958344567624242,
+        "asr_aug_prob": 0.7694565090069263
+      },
+      "value": 0.893066714527045
+    }
+  ]
+}
