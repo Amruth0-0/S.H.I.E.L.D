@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ModerationEvent } from '../../types';
-import { formatTimestamp, truncate } from '../../utils/formatters';
+import { formatTimestamp, truncate, toxicityScore } from '../../utils/formatters';
 import StatusBadge from '../StatusBadge';
 import EmotionBadge from '../EmotionBadge';
 import ToxicityMeter from '../ToxicityMeter';
@@ -48,7 +48,7 @@ const ModerationCard: React.FC<ModerationCardProps> = ({ event }) => {
             Toxicity
           </p>
           <ToxicityMeter
-            confidence={event.toxicity.confidence}
+            confidence={toxicityScore(event.toxicity)}
             label={event.toxicity.label}
           />
         </div>

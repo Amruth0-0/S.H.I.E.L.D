@@ -8,7 +8,7 @@ import {
   Clock,
 } from 'lucide-react';
 import type { ModerationEvent } from '../../types';
-import { EMOTION_EMOJI } from '../../utils/formatters';
+import { EMOTION_EMOJI, toxicityScore } from '../../utils/formatters';
 
 interface DecisionCardProps {
   /** The moderation event whose decision to display */
@@ -88,7 +88,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
   className = '',
 }) => {
   const cfg = DECISION_CONFIG[event.action] ?? DECISION_CONFIG.allow;
-  const toxPct = Math.round(event.toxicity.confidence * 100);
+  const toxPct = Math.round(toxicityScore(event.toxicity) * 100);
   const emotionPct = Math.round(event.emotion.confidence * 100);
 
   return (

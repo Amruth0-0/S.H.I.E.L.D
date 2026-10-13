@@ -84,6 +84,7 @@ class ToxicityOut(BaseModel):
     confidence: float
     timestamp: str
     isToxic: bool
+    score: float = 0.0  # P(toxic); `confidence` is the label's confidence
 
 
 class ModerationEventOut(BaseModel):
@@ -206,7 +207,7 @@ def _summarise(
             confidence=round(best_ser.confidence, 4) if best_ser else 0.0,
             timestamp=now,
         ),
-        toxicity=ToxicityOut(label="unknown", confidence=0.0, timestamp=now, isToxic=False),
+        toxicity=ToxicityOut(label="unknown", confidence=0.0, timestamp=now, isToxic=False, score=0.0),
         severity="safe",
         action="allow",
         reason=reason,

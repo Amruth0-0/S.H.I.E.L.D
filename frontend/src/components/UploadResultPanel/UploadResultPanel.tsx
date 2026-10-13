@@ -3,7 +3,7 @@ import { CheckCircle, ShieldCheck } from 'lucide-react';
 
 import StatusCard from '../StatusCard';
 import type { AudioUploadResult, ModerationEvent } from '../../types';
-import { EMOTION_EMOJI, SEVERITY_COLORS } from '../../utils/formatters';
+import { EMOTION_EMOJI, SEVERITY_COLORS, toxicityScore } from '../../utils/formatters';
 
 interface UploadResultPanelProps {
   result: AudioUploadResult;
@@ -87,7 +87,7 @@ const UploadResultPanel: React.FC<UploadResultPanelProps> = ({ result }) => {
     );
   }
 
-  const toxPct = Math.round(result.toxicity.confidence * 100);
+  const toxPct = Math.round(toxicityScore(result.toxicity) * 100);
   const emotionPct = Math.round(result.emotion.confidence * 100);
   const variant = severityVariant(result.severity);
 

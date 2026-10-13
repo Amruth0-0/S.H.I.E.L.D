@@ -58,7 +58,7 @@ too large → 413; models not loaded → 503.
 {
   "sessionId": "upload-…", "eventId": "42", "transcript": "…",
   "emotion": {"emotion": "angry", "confidence": 0.9, "timestamp": "…"},
-  "toxicity": {"label": "toxic", "confidence": 0.9, "timestamp": "…", "isToxic": true},
+  "toxicity": {"label": "toxic", "confidence": 0.9, "timestamp": "…", "isToxic": true, "score": 0.9},
   "severity": "mute", "action": "mute", "reason": "Toxic language detected: …",
   "events": [ /* ModerationEvent[] */ ],
   "chunksAnalyzed": 11, "speechChunks": 11, "durationSec": 3.0
@@ -224,7 +224,7 @@ and closes with code 1011.
     "sessionId": "session-abc",
     "timestamp": "2026-10-08T12:00:00+00:00",
     "emotion": { "emotion": "angry", "confidence": 0.91, "timestamp": "..." },
-    "toxicity": { "label": "toxic", "confidence": 0.78, "timestamp": "...", "isToxic": true },
+    "toxicity": { "label": "toxic", "confidence": 0.78, "timestamp": "...", "isToxic": true, "score": 0.78 },
     "transcript": "You're the worst player I've ever seen.",
     "severity": "mute",
     "action": "mute",

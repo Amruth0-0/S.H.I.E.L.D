@@ -26,6 +26,20 @@ _SEVERITY = {"allow": "safe", "warn": "warn", "mask": "flag", "flag_for_review":
 SLOT_SECONDS = settings.step_bytes / settings.bytes_per_sample / settings.SAMPLE_RATE
 
 
+def toxicity_score(label: str, confidence: float) -> float:
+    """P(toxic) from a label and that label's confidence.
+
+    ``toxicity_confidence`` is the confidence of the predicted label, so for
+    ``safe`` it is 1 - P(toxic) (pipeline/toxicity_service.py); ``unknown``
+    means no transcript was scored.
+    """
+    if label == "unknown":
+        return 0.0
+    if label == "safe":
+        return round(1.0 - confidence, 4)
+    return confidence
+
+
 def moderation_event_payload(
     record: Any,
     *,
@@ -36,6 +50,7 @@ def moderation_event_payload(
 ) -> dict:
     """Return the ``ModerationEvent`` dict for a decision or persisted Decision row."""
     timestamp = datetime.fromtimestamp(record.timestamp, tz=timezone.utc).isoformat()
+    is_toxic = record.toxicity_label not in ("safe", "unknown")
     return {
         "id": event_id,
         "sessionId": record.session_id,
@@ -49,7 +64,8 @@ def moderation_event_payload(
             "label": record.toxicity_label,
             "confidence": record.toxicity_confidence,
             "timestamp": timestamp,
-            "isToxic": record.toxicity_label not in ("safe", "unknown"),
+            "isToxic": is_toxic,
+            "score": toxicity_score(record.toxicity_label, record.toxicity_confidence),
         },
         "transcript": record.transcript,
         "severity": _SEVERITY.get(record.action, "flag"),

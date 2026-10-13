@@ -26,7 +26,7 @@ import ExportButton from '../components/ExportButton';
 import AudioPlayer from '../components/AudioPlayer';
 import { NativeErrorBanner, NativeWarningBanner } from '../components/AudioSessionControls';
 import type { ModerationEvent, EmotionChartPoint, ChartDataPoint } from '../types';
-import { formatTimestamp } from '../utils/formatters';
+import { formatTimestamp, toxicityScore } from '../utils/formatters';
 
 const MAX_CHART_POINTS = 30;
 
@@ -108,7 +108,7 @@ const DashboardPage: React.FC = () => {
         .reverse()
         .map((e) => ({
           time: formatTimestamp(e.timestamp),
-          value: Math.round(e.toxicity.confidence * 100),
+          value: Math.round(toxicityScore(e.toxicity) * 100),
           label: e.toxicity.label,
         })),
     [events],

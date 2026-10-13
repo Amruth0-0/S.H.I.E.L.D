@@ -104,6 +104,22 @@ export const EMOTION_EMOJI: Record<Emotion, string> = {
 
 // ─── Toxicity Helpers ─────────────────────────────────────────────────────────
 
+/**
+ * P(toxic) for display. Backend events carry it as `score`; their `confidence`
+ * is the predicted label's confidence, so a confident `safe` would read ~100%.
+ * Mock and demo events have no `score` and put P(toxic) in `confidence`.
+ */
+export function toxicityScore(t: { confidence: number; score?: number }): number {
+  return t.score ?? t.confidence;
+}
+
+/** P(toxic) from a stored label and its confidence (history rows); mirrors the backend. */
+export function labelToxicityScore(label: string, confidence: number): number {
+  if (label === 'unknown') return 0;
+  if (label === 'safe') return 1 - confidence;
+  return confidence;
+}
+
 export function getToxicityColor(confidence: number): string {
   if (confidence < 0.3) return 'bg-emerald-500';
   if (confidence < 0.6) return 'bg-amber-500';

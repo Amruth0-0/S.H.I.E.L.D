@@ -517,7 +517,7 @@ For every decision on the ASR path (SER triggered), the worker:
     "sessionId": "abc123",
     "timestamp": "2026-10-08T12:00:00+00:00",
     "emotion":  {"emotion": "angry", "confidence": 0.81, "timestamp": "..."},
-    "toxicity": {"label": "toxic", "confidence": 0.97, "timestamp": "...", "isToxic": true},
+    "toxicity": {"label": "toxic", "confidence": 0.97, "timestamp": "...", "isToxic": true, "score": 0.97},
     "transcript": "…",
     "severity": "mute",
     "action": "mute",
@@ -537,6 +537,11 @@ live events and `GET /sessions/{id}/events` share ids. Serialisation lives in
 
 Mappings: `fearful → fear`, `surprised → surprise`; action
 `flag_for_review → flag`; severity `allow → safe`, `mask / flag_for_review → flag`.
+
+`toxicity.confidence` is the confidence of the predicted label, so a `safe`
+label carries 1 − P(toxic). `toxicity.score` is P(toxic) for every label
+(0 for `unknown`); the UI shows `score`, never `confidence`, as the toxicity
+percentage.
 
 Fast-path allows (SER not triggered) are only latency-logged — they are
 neither persisted nor emitted, to avoid four DB rows and UI events per

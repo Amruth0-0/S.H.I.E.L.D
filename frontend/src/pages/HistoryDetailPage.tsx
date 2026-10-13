@@ -15,6 +15,7 @@ import {
   type HistoryDecision,
 } from '../services/history.service';
 import { ApiError } from '../services/http';
+import { labelToxicityScore } from '../utils/formatters';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,7 @@ const ACTION_COLORS: Record<string, string> = {
 
 function DecisionRow({ d }: { d: HistoryDecision }) {
   const actionCls = ACTION_COLORS[d.action] ?? 'bg-white/6 text-white/40';
+  const tox = labelToxicityScore(d.toxicity_label, d.toxicity_confidence);
   return (
     <tr className="border-b border-white/4 text-xs hover:bg-white/2">
       <td className="px-5 py-3 tabular-nums text-white/30">
@@ -63,14 +65,14 @@ function DecisionRow({ d }: { d: HistoryDecision }) {
       <td className="px-5 py-3 tabular-nums">
         <span
           className={
-            d.toxicity_confidence > 0.6
+            tox > 0.6
               ? 'text-red-400'
-              : d.toxicity_confidence > 0.3
+              : tox > 0.3
                 ? 'text-amber-400'
                 : 'text-emerald-400'
           }
         >
-          {Math.round(d.toxicity_confidence * 100)}%
+          {Math.round(tox * 100)}%
         </span>
       </td>
       <td className="px-5 py-3 tabular-nums text-white/30">{fmtMs(d.total_latency_ms)}</td>

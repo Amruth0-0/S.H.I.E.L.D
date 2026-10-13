@@ -14,13 +14,14 @@ import {
   SEVERITY_COLORS,
   SEVERITY_LABELS,
   EMOTION_EMOJI,
+  toxicityScore,
 } from '../utils/formatters';
 
 // ─── Risk Status Banner ───────────────────────────────────────────────────────
 
 function RiskBanner({ event }: { event: ModerationEvent | null }) {
   const isHighRisk = event && (event.severity === 'flag' || event.severity === 'mute');
-  const toxPct = event ? Math.round(event.toxicity.confidence * 100) : 0;
+  const toxPct = event ? Math.round(toxicityScore(event.toxicity) * 100) : 0;
 
   // Intercept buffer preferences
   const { delaySeconds: delaySec, interceptEnabled, substitutionMode } = loadPlaybackPrefs();
@@ -184,14 +185,14 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
         <div className="flex shrink-0 items-center gap-3 text-right text-xs">
           <span
             className={`font-semibold tabular-nums ${
-              event.toxicity.confidence > 0.6
+              toxicityScore(event.toxicity) > 0.6
                 ? 'text-red-400'
-                : event.toxicity.confidence > 0.3
+                : toxicityScore(event.toxicity) > 0.3
                   ? 'text-amber-400'
                   : 'text-emerald-400'
             }`}
           >
-            {Math.round(event.toxicity.confidence * 100)}%
+            {Math.round(toxicityScore(event.toxicity) * 100)}%
           </span>
           <span
             className={`rounded px-1.5 py-0.5 font-medium uppercase tracking-wider ${SEVERITY_COLORS[event.severity]}`}

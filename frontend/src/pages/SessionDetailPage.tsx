@@ -29,7 +29,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 
-import { EMOTION_COLORS } from '../utils/formatters';
+import { EMOTION_COLORS, toxicityScore } from '../utils/formatters';
 import type { Emotion } from '../types';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -82,14 +82,14 @@ function UtteranceRow({ event }: { event: ModerationEvent }) {
       <td className="px-5 py-3 tabular-nums text-xs">
         <span
           className={
-            event.toxicity.confidence > 0.6
+            toxicityScore(event.toxicity) > 0.6
               ? 'text-red-400'
-              : event.toxicity.confidence > 0.3
+              : toxicityScore(event.toxicity) > 0.3
                 ? 'text-amber-400'
                 : 'text-emerald-400'
           }
         >
-          {Math.round(event.toxicity.confidence * 100)}%
+          {Math.round(toxicityScore(event.toxicity) * 100)}%
         </span>
       </td>
       <td className="px-5 py-3">
@@ -140,7 +140,7 @@ const SessionDetailPage: React.FC = () => {
       // GET /sessions/{id}/events is oldest first.
       events.map((e, i) => ({
         time: String(i + 1),
-        value: Math.round(e.toxicity.confidence * 100),
+        value: Math.round(toxicityScore(e.toxicity) * 100),
       })),
     [events],
   );
