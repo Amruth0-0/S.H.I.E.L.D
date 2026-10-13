@@ -293,6 +293,22 @@ Caveats:
 
 ---
 
+## Toxicity Phase 2 Rebuild (`phase2`, optional)
+
+A multi-source written-text rebuild of the toxicity classifier, with a model comparison,
+calibration and reports. It is selectable with `PIPELINE_TOXICITY_MODEL=phase2` but is not
+the default; see `exported/model_card.md` (Model 4) and `.superpowers/context/decisions.md` D20.
+
+```bash
+bash shield_models/toxicity/run_rebuild.sh                      # every stage (downloads corpora: ask first)
+STAGES="export evaluate bias" bash shield_models/toxicity/run_rebuild.sh
+python -m shield_models.reports.build_report                     # rebuild toxicity_phase2_report.md
+```
+
+Outputs go to `exported/phase2/` and `runs/` only, so the shipped `spoken` and `jigsaw` models are never overwritten.
+
+---
+
 ## Supported Datasets
 
 ### Audio — Speech Emotion Recognition

@@ -254,6 +254,29 @@ The manifest's `split` column (train 111,128 / val 23,813 / test 23,814) is used
 `shield_models/training/train_toxicity.py` (12,000 random `train` comments mixed into the spoken
 fine-tune, 3,000 `val` comments as a regression check) and `evaluate_toxicity.py` (`test`).
 
+### Phase 2 rebuild sources (`PIPELINE_TOXICITY_MODEL=phase2`, decisions.md D20)
+
+The multi-source rebuild (`shield_models/toxicity/`) trains on written text only. All
+sources are binarized, cleaned with the Issue #1 `TextPreprocessor`, and deduplicated
+across sources by `build_corpus.py` (about 207k rows after cleaning).
+
+| Source | Binary mapping | Licence | Loader |
+|--------|----------------|---------|--------|
+| Jigsaw (2018) | any of the 6 label columns = 1 → toxic | CC0 (see the Jigsaw section above) | `datasets/metadata/jigsaw_manifest.json` |
+| Davidson et al. (2017) | hate speech, offensive → toxic; neither → non-toxic | MIT (repository licence) | downloaded from the authors' GitHub |
+| OLID / OffensEval 2019, subtask A | OFF → toxic; NOT → non-toxic | Research use (SemEval-2019 Task 6 terms) | TweetEval `offensive` mirror |
+| HateSpeech (de Gibert et al., 2018, Stormfront) | hate → toxic; noHate → non-toxic | CC BY-SA 3.0 | authors' GitHub archive |
+| Waseem & Hovy (2016) | **excluded** | tweet IDs only | — |
+
+```bash
+python -m shield_models.toxicity.data_sources --download davidson olid hatespeech
+python -m shield_models.toxicity.build_corpus --sources jigsaw davidson olid hatespeech
+```
+
+Each download needs the team's approval first. Davidson's annotations are known to
+over-label African-American English as offensive, and Jigsaw over-represents identity
+terms among toxic comments. The audit in D20 shows the second effect in this model.
+
 ### MuTox (spoken toxicity)
 
 Costa-jussà et al., "MuTox: Universal MUltilingual Audio-based TOXicity Dataset and Zero-shot
