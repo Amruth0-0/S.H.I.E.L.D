@@ -108,7 +108,7 @@ These come from the multi-source toxicity rebuild and use its runtime (`shield_m
 |---|---|
 | `compare_on_team_set.py` | Scores `rebuilt` (phase2) and `phase1` on both transcripts of every clip in a `live_eval` `per_clip.csv`. Writes F1, precision, recall and FPR per system and source, a paired bootstrap CI and an exact McNemar test to `results/team_set/` |
 | `freeze_live_set.py`, `transcribe_live_set.py`, `run_live_eval.py`, `failure_analysis.py` | Recording-kit pipeline for a team-recorded set (superseded by the public test set above; kept for reproducibility) |
-| `phase1_baseline/` | The Phase 1 toxicity runtime as of PR #37, with its model (the same file as the `jigsaw` option) |
+| `phase1_baseline/` | The Phase 1 toxicity runtime as of PR #37; its model is `exported/toxicity_model_int8.onnx` (the `jigsaw` option) |
 
 ```bash
 python -m shield_models.live_eval.compare_on_team_set \
