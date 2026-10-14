@@ -27,7 +27,7 @@ const SessionCard: React.FC<SessionCardProps> = ({ session }) => {
       {/* Header */}
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <p className="text-xs text-slate-500">Session</p>
+          <p className="text-xs text-slate-400">Session</p>
           <p className="mt-0.5 font-mono text-sm font-semibold text-slate-200">
             {session.id.slice(0, 8).toUpperCase()}
           </p>
@@ -39,22 +39,22 @@ const SessionCard: React.FC<SessionCardProps> = ({ session }) => {
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="rounded-lg bg-slate-900/40 px-2 py-1.5">
           <p className="text-lg font-bold text-slate-100">{session.eventCount}</p>
-          <p className="text-xs text-slate-500">Events</p>
+          <p className="text-xs text-slate-400">Events</p>
         </div>
         <div className="rounded-lg bg-slate-900/40 px-2 py-1.5">
           <p className="text-lg font-bold text-orange-400">{session.flaggedCount}</p>
-          <p className="text-xs text-slate-500">Flagged</p>
+          <p className="text-xs text-slate-400">Flagged</p>
         </div>
         <div className="rounded-lg bg-slate-900/40 px-2 py-1.5">
           <p className="text-sm font-bold text-slate-100">
             {formatDuration(session.startedAt, session.endedAt)}
           </p>
-          <p className="text-xs text-slate-500">Duration</p>
+          <p className="text-xs text-slate-400">Duration</p>
         </div>
       </div>
 
       {/* Footer */}
-      <div className="mt-3 flex items-center gap-1 text-xs text-slate-500">
+      <div className="mt-3 flex items-center gap-1 text-xs text-slate-400">
         <Clock className="h-3 w-3" />
         <span>{formatDate(session.startedAt)}</span>
         {session.status === 'active' && (

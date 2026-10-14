@@ -10,12 +10,14 @@ import InputLevelMeter from '../components/InputLevelMeter';
 import { useAudioStreamContext } from '../context/AudioStreamContext';
 import { moderationApi } from '../services/api.service';
 import { useProtectionStatus } from '../hooks/useProtectionStatus';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ProtectionLevel } from '../utils/protectionStatus';
 import type { ModerationEvent } from '../types';
 import {
   formatTimestamp,
   SEVERITY_COLORS,
   EMOTION_EMOJI,
+  EMOTION_LABELS,
   toxicityScore,
 } from '../utils/formatters';
 
@@ -126,13 +128,13 @@ function DemoActiveSource() {
         <Mic className="h-4 w-4 text-indigo-400" />
         <span className="text-xs font-medium text-white/60">Microphone (simulated)</span>
         <span className="ml-auto h-2 w-2 rounded-full status-dot-live bg-indigo-400" aria-hidden="true" />
-        <span className="text-xs text-white/30">Streaming</span>
+        <span className="text-xs text-white/50">Streaming</span>
       </div>
 
       {/* Simulated source indicator — system audio */}
       <div className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2 opacity-40">
-        <MonitorSpeaker className="h-4 w-4 text-white/40" />
-        <span className="text-xs font-medium text-white/40">System Audio (Tauri only)</span>
+        <MonitorSpeaker className="h-4 w-4 text-white/60" />
+        <span className="text-xs font-medium text-white/60">System Audio (Tauri only)</span>
       </div>
     </div>
   );
@@ -155,12 +157,19 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2">
-          <span className="text-base">{EMOTION_EMOJI[event.emotion.emotion]}</span>
+          <span
+            role="img"
+            aria-label={`Emotion: ${EMOTION_LABELS[event.emotion.emotion] ?? event.emotion.emotion}`}
+            title={EMOTION_LABELS[event.emotion.emotion] ?? event.emotion.emotion}
+            className="text-base"
+          >
+            {EMOTION_EMOJI[event.emotion.emotion] ?? '🎙️'}
+          </span>
           {event.transcript && (
             <p className="text-sm text-white/80">"{event.transcript}"</p>
           )}
           {!event.transcript && (
-            <p className="text-sm italic text-white/30">[audio only]</p>
+            <p className="text-sm italic text-white/50">[audio only]</p>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-3 text-right text-xs">
@@ -180,7 +189,7 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
           >
             {event.action}
           </span>
-          <span className="text-white/30 tabular-nums">{formatTimestamp(event.timestamp)}</span>
+          <span className="text-white/50 tabular-nums">{formatTimestamp(event.timestamp)}</span>
         </div>
       </div>
     </div>
@@ -201,12 +210,15 @@ const ConsolePage: React.FC = () => {
   const [manualText, setManualText] = useState('');
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const feedEndRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
 
-  // Auto-scroll transcript
+  // Keep the newest utterance in view. Scrolls the feed only (scrollIntoView
+  // also scrolled the page around it).
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [events]);
+    const feed = feedRef.current;
+    feed?.scrollTo({ top: feed.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });
+  }, [events, reducedMotion]);
 
   const handleSessionStart = async (): Promise<boolean> => {
     if (isDemoMode || activeSession) return true;
@@ -263,8 +275,8 @@ const ConsolePage: React.FC = () => {
           {/* Live Capture Panel */}
           <div className="border-b border-white/6 px-5 py-4">
             <div className="mb-3 flex items-center justify-between">
-              <p className="text-xs font-medium tracking-widest text-white/40">LIVE CAPTURE</p>
-              <span className="text-xs text-white/25">{sessionLabel}</span>
+              <p className="text-xs font-medium tracking-widest text-white/60">LIVE CAPTURE</p>
+              <span className="text-xs text-white/50">{sessionLabel}</span>
             </div>
 
             {/* Real input level (demo: a labelled simulation, there is no audio) */}
@@ -305,7 +317,7 @@ const ConsolePage: React.FC = () => {
 
           {/* Processing Pipeline Strip */}
           <div className="border-b border-white/6 px-5 py-3">
-            <p className="mb-2 text-xs font-medium tracking-widest text-white/30">PIPELINE</p>
+            <p className="mb-2 text-xs font-medium tracking-widest text-white/50">PIPELINE</p>
             <div className="overflow-x-auto">
               <ProcessingPipeline
                 currentStage={currentStage}
@@ -317,28 +329,37 @@ const ConsolePage: React.FC = () => {
 
           {/* Manual Text Input Panel */}
           <div className="px-5 py-4">
-            <p className="mb-3 text-xs font-medium tracking-widest text-white/40">
+            <label htmlFor="manual-text-input" className="mb-3 block text-xs font-medium tracking-widest text-white/60">
               MANUAL TEST INPUT
-            </p>
+            </label>
             <textarea
               id="manual-text-input"
+              disabled={isDemoMode}
+              aria-describedby="manual-text-hint"
               value={manualText}
               onChange={(e) => setManualText(e.target.value)}
               placeholder="Type an utterance to test moderation…"
               rows={4}
-              className="w-full resize-none rounded-lg border border-white/8 bg-white/4 px-3 py-2.5 text-sm text-white/80 placeholder:text-white/25 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30"
+              className="w-full resize-none rounded-lg border border-white/8 bg-white/4 px-3 py-2.5 text-sm text-white/80 placeholder:text-white/50 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void handleAnalyzeText();
               }}
             />
             {analyzeError && (
-              <p className="mt-1.5 text-xs text-red-400">{analyzeError}</p>
+              <p role="alert" className="mt-1.5 text-xs text-red-400">{analyzeError}</p>
             )}
+            <p id="manual-text-hint" className="mt-1.5 text-xs text-white/50">
+              {isDemoMode
+                ? 'Text analysis uses the real models, so it is off in Demo Mode.'
+                : !activeSession
+                  ? 'Start a session to test text.'
+                  : 'Ctrl+Enter to analyze.'}
+            </p>
             <button
               id="analyze-text-button"
               onClick={() => void handleAnalyzeText()}
-              disabled={!manualText.trim() || isAnalyzing}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-white/10 py-2 text-xs font-medium text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:cursor-not-allowed disabled:opacity-30"
+              disabled={isDemoMode || !activeSession || !manualText.trim() || isAnalyzing}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-white/10 py-2 text-xs font-medium text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:cursor-not-allowed disabled:opacity-30"
             >
               <Send className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-pulse' : ''}`} />
               {isAnalyzing ? 'Analyzing…' : 'Analyze Text'}
@@ -349,16 +370,16 @@ const ConsolePage: React.FC = () => {
         {/* Right — Transcript Feed */}
         <div className="flex flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/6 px-5 py-3">
-            <p className="text-xs font-medium tracking-widest text-white/40">TRANSCRIPT FEED</p>
+            <p className="text-xs font-medium tracking-widest text-white/60">TRANSCRIPT FEED</p>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-white/25">{events.length} utterances</span>
+              <span className="text-xs text-white/50">{events.length} utterances</span>
               {/* Clears the on-screen feed only; decisions stay in Sessions / History. */}
               <button
                 type="button"
                 onClick={clearEvents}
                 disabled={events.length === 0}
                 title="Clear the feed (saved sessions are kept)"
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-white/40 transition-colors hover:bg-white/6 hover:text-white/70 disabled:pointer-events-none disabled:opacity-30"
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-white/60 transition-colors hover:bg-white/6 hover:text-white/70 disabled:pointer-events-none disabled:opacity-30"
               >
                 <Trash2 className="h-3 w-3" />
                 Clear
@@ -366,29 +387,34 @@ const ConsolePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-5 py-3">
+          <div ref={feedRef} className="flex-1 overflow-y-auto px-5 py-3">
             {events.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-                <Shield className="h-8 w-8 text-white/10" />
+                <Shield className="h-8 w-8 text-white/50" />
                 {isDemoMode ? (
                   <div className="flex flex-col items-center gap-1">
-                    <p className="text-sm text-white/25">Demo is starting…</p>
-                    <p className="text-xs text-white/15">
+                    <p className="text-sm text-white/50">Demo is starting…</p>
+                    <p className="text-xs text-white/50">
                       First utterance arrives in ~1 second
                     </p>
                   </div>
                 ) : (
-                  <p className="text-sm text-white/25">Awaiting speech input…</p>
+                  <p className="text-sm text-white/50">Awaiting speech input…</p>
                 )}
               </div>
             ) : (
-              <div className="flex flex-col-reverse gap-0.5">
+              <div
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions"
+                aria-label="Moderated utterances, newest last"
+                className="flex flex-col-reverse gap-0.5"
+              >
                 {events.map((event) => (
                   <TranscriptItem key={event.id} event={event} />
                 ))}
               </div>
             )}
-            <div ref={feedEndRef} />
           </div>
         </div>
       </div>

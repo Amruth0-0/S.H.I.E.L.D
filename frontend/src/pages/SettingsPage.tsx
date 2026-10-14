@@ -77,13 +77,13 @@ function Section({
   return (
     <div className="rounded-xl border border-white/8 bg-white/[0.02]">
       <div className="flex items-center gap-3 border-b border-white/6 px-6 py-4">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/5 text-white/40">
+        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/5 text-white/60">
           {icon}
         </div>
         <div>
           <p className="text-sm font-semibold text-white/80">{title}</p>
           {subtitle && (
-            <p className="text-xs text-white/30">{subtitle}</p>
+            <p className="text-xs text-white/50">{subtitle}</p>
           )}
         </div>
       </div>
@@ -119,13 +119,13 @@ function ServiceRow({ service }: { service: SystemServiceState }) {
         <div>
           <p className="text-sm font-medium text-white/70">{service.label}</p>
           {service.detail && (
-            <p className="text-xs text-white/25">{service.detail}</p>
+            <p className="text-xs text-white/50">{service.detail}</p>
           )}
         </div>
       </div>
       <div className="flex items-center gap-3 text-right">
         {service.latencyMs != null && (
-          <span className="text-xs tabular-nums text-white/25">{service.latencyMs}ms</span>
+          <span className="text-xs tabular-nums text-white/50">{service.latencyMs}ms</span>
         )}
         <span
           className={`text-xs font-semibold ${
@@ -135,7 +135,7 @@ function ServiceRow({ service }: { service: SystemServiceState }) {
                 ? 'text-red-400'
                 : service.status === 'degraded'
                   ? 'text-amber-400'
-                  : 'text-white/30'
+                  : 'text-white/50'
           }`}
         >
           {STATUS_LABEL[service.status] ?? service.status}
@@ -173,7 +173,7 @@ function SliderRow({
       {/* Label */}
       <div className="w-36 shrink-0">
         <p className={`text-sm font-bold ${textColor}`}>{label}</p>
-        <p className="text-xs text-white/25">{sublabel}</p>
+        <p className="text-xs text-white/50">{sublabel}</p>
       </div>
 
       {/* Slider track */}
@@ -380,7 +380,7 @@ const SettingsPage: React.FC = () => {
       {/* Header */}
       <div className="border-b border-white/6 px-8 py-5">
         <h1 className="text-2xl font-black text-white">Settings</h1>
-        <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+        <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
           MODERATION ENGINE · AUDIO · CONNECTIONS · SYSTEM STATUS
         </p>
       </div>
@@ -398,7 +398,7 @@ const SettingsPage: React.FC = () => {
               <p className="text-sm font-medium text-white/70">
                 {isDemoMode ? 'Demo is currently running' : 'Demo is inactive'}
               </p>
-              <p className="mt-0.5 text-xs text-white/30">
+              <p className="mt-0.5 text-xs text-white/50">
                 {isDemoMode
                   ? '18-utterance scripted scenario playing through the pipeline every ~2.8s'
                   : 'Activates a scripted voice-chat session with automatic pipeline animation'}
@@ -468,7 +468,7 @@ const SettingsPage: React.FC = () => {
           <button
             id="refresh-system-status-button"
             onClick={refresh}
-            className="mt-4 flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70"
+            className="mt-4 flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh Status
@@ -490,8 +490,8 @@ const SettingsPage: React.FC = () => {
               id="config-mock-ws"
             />
           </div>
-          <p className="mt-4 text-xs text-white/20">
-            To change these values, edit <code className="text-white/35">frontend/.env</code> and restart the dev server.
+          <p className="mt-4 text-xs text-white/50">
+            To change these values, edit <code className="text-white/60">frontend/.env</code> and restart the dev server.
           </p>
         </Section>
 
@@ -505,10 +505,10 @@ const SettingsPage: React.FC = () => {
             {/* Prefer system audio */}
             <div className="flex items-center justify-between py-3">
               <div className="flex items-start gap-3">
-                <MonitorSpeaker className="mt-0.5 h-4 w-4 shrink-0 text-white/30" />
+                <MonitorSpeaker className="mt-0.5 h-4 w-4 shrink-0 text-white/50" />
                 <div>
                   <p className="text-sm font-medium text-white/70">Prefer System Audio</p>
-                  <p className="text-xs text-white/30">
+                  <p className="text-xs text-white/50">
                     Default capture source is System Audio Loopback instead of Microphone
                   </p>
                 </div>
@@ -523,10 +523,10 @@ const SettingsPage: React.FC = () => {
             {/* Auto-start */}
             <div className="flex items-center justify-between py-3">
               <div className="flex items-start gap-3">
-                <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-white/30" />
+                <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-white/50" />
                 <div>
                   <p className="text-sm font-medium text-white/70">Auto-Start Capture</p>
-                  <p className="text-xs text-white/30">
+                  <p className="text-xs text-white/50">
                     Automatically begin capturing when the Console page opens
                   </p>
                 </div>
@@ -542,7 +542,7 @@ const SettingsPage: React.FC = () => {
           <button
             id="save-audio-prefs-button"
             onClick={saveAudioPrefs}
-            className="mt-4 flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70"
+            className="mt-4 flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70"
           >
             <Save className="h-3.5 w-3.5" />
             Save Audio Preferences
@@ -562,7 +562,7 @@ const SettingsPage: React.FC = () => {
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
                 <div>
                   <p className="text-sm font-medium text-white/70">Enable Intercept Buffer</p>
-                  <p className="text-xs text-white/30">
+                  <p className="text-xs text-white/50">
                     Hold outgoing audio back in client-side ring buffer to replace flagged audio before playback
                   </p>
                 </div>
@@ -578,7 +578,7 @@ const SettingsPage: React.FC = () => {
             <div className="flex items-center gap-6 py-4">
               <div className="w-44 shrink-0">
                 <p className="text-sm font-bold text-indigo-300">Delay Window</p>
-                <p className="text-xs text-white/25">Pipeline latency buffer (seconds)</p>
+                <p className="text-xs text-white/50">Pipeline latency buffer (seconds)</p>
               </div>
               <div className="relative flex-1">
                 <input
@@ -601,7 +601,7 @@ const SettingsPage: React.FC = () => {
             <div className="flex items-center justify-between py-3">
               <div>
                 <p className="text-sm font-medium text-white/70">Flagged Segment Action</p>
-                <p className="text-xs text-white/30">
+                <p className="text-xs text-white/50">
                   What masked segments are replaced with before playback (muted segments are always silenced)
                 </p>
               </div>
@@ -612,7 +612,7 @@ const SettingsPage: React.FC = () => {
                   className={`rounded px-3 py-1 text-xs font-semibold transition ${
                     interceptMode === 'silence'
                       ? 'bg-indigo-600 text-white'
-                      : 'border border-white/10 bg-white/5 text-white/40 hover:text-white'
+                      : 'border border-white/10 bg-white/5 text-white/60 hover:text-white'
                   }`}
                 >
                   Silence
@@ -623,7 +623,7 @@ const SettingsPage: React.FC = () => {
                   className={`rounded px-3 py-1 text-xs font-semibold transition ${
                     interceptMode === 'beep'
                       ? 'bg-amber-600 text-white'
-                      : 'border border-white/10 bg-white/5 text-white/40 hover:text-white'
+                      : 'border border-white/10 bg-white/5 text-white/60 hover:text-white'
                   }`}
                 >
                   1000Hz Beep
@@ -636,17 +636,17 @@ const SettingsPage: React.FC = () => {
           <div className="flex items-center justify-between gap-4 border-t border-white/4 py-3">
             <div>
               <p className="text-sm font-medium text-white/70">Intercepted Audio Output</p>
-              <p className="text-xs text-white/30">
+              <p className="text-xs text-white/50">
                 Where censored audio plays. Applies when capture next starts.
               </p>
-              <p className="mt-1 text-xs text-white/40" id="output-device-setup-hint">
+              <p className="mt-1 text-xs text-white/60" id="output-device-setup-hint">
                 {platform === 'linux'
                   ? 'Linux lists only ALSA devices here; leave "System default" and route with ' +
                     'scripts/setup_virtual_sink.sh (up, then speak or listen) while capture runs.'
                   : virtualDeviceSetup(platform)}
               </p>
               {!isTauri() && (
-                <p className="mt-1 text-xs text-white/25">
+                <p className="mt-1 text-xs text-white/50">
                   Output devices are listed in the desktop app only.
                 </p>
               )}
@@ -754,7 +754,7 @@ const SettingsPage: React.FC = () => {
 
           {/* Legend */}
           <div className="mt-4 rounded-lg border border-white/6 bg-white/2 px-4 py-3">
-            <p className="text-xs leading-relaxed text-white/30">
+            <p className="text-xs leading-relaxed text-white/50">
               Score &lt; <span className="font-bold text-emerald-400">{thresholds.warn}%</span> →{' '}
               <span className="text-emerald-400">ALLOW</span>
               &ensp;|&ensp;
@@ -774,7 +774,7 @@ const SettingsPage: React.FC = () => {
             <button
               id="reset-thresholds-button"
               onClick={handleReset}
-              className="text-xs text-white/25 underline-offset-2 transition hover:text-white/50 hover:underline"
+              className="text-xs text-white/50 underline-offset-2 transition hover:text-white/50 hover:underline"
             >
               Reset to defaults
             </button>

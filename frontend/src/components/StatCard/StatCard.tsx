@@ -42,7 +42,7 @@ const StatCard: React.FC<StatCardProps> = ({
           <p className="text-sm text-slate-400">{label}</p>
           <p className="mt-1 text-3xl font-bold tabular-nums text-slate-100">{value}</p>
           {description && (
-            <p className="mt-1 text-xs text-slate-500">{description}</p>
+            <p className="mt-1 text-xs text-slate-400">{description}</p>
           )}
         </div>
         <div className={`rounded-lg bg-slate-700/50 p-2.5 ${iconColor}`}>

@@ -29,7 +29,7 @@ const Sidebar: React.FC = () => {
         </div>
         <div>
           <p className="text-sm font-bold tracking-wider text-slate-100">S.H.I.E.L.D.</p>
-          <p className="text-xs text-slate-500">Voice Moderation</p>
+          <p className="text-xs text-slate-400">Voice Moderation</p>
         </div>
       </div>
 
@@ -59,7 +59,7 @@ const Sidebar: React.FC = () => {
 
       {/* Footer */}
       <div className="border-t border-slate-700/60 px-5 py-3">
-        <p className="text-xs text-slate-600">v0.1.0-alpha</p>
+        <p className="text-xs text-slate-400">v0.1.0-alpha</p>
       </div>
     </aside>
   );

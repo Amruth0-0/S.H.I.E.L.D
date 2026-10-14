@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { eventsApi, sessionApi } from '../services/api.service';
@@ -63,7 +64,7 @@ const TOOLTIP_STYLE = {
 function UtteranceRow({ event }: { event: ModerationEvent }) {
   return (
     <tr className="border-b border-white/4 transition-colors hover:bg-white/2">
-      <td className="px-5 py-3 tabular-nums text-xs text-white/30">
+      <td className="px-5 py-3 tabular-nums text-xs text-white/50">
         {formatTimestamp(event.timestamp)}
       </td>
       <td className="px-5 py-3">
@@ -76,7 +77,7 @@ function UtteranceRow({ event }: { event: ModerationEvent }) {
         {event.transcript ? (
           <span className="text-sm text-white/70">"{event.transcript}"</span>
         ) : (
-          <span className="text-xs italic text-white/25">[audio only]</span>
+          <span className="text-xs italic text-white/50">[audio only]</span>
         )}
       </td>
       <td className="px-5 py-3 tabular-nums text-xs">
@@ -104,6 +105,7 @@ function UtteranceRow({ event }: { event: ModerationEvent }) {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 const SessionDetailPage: React.FC = () => {
+  const reducedMotion = usePrefersReducedMotion();
   const { id } = useParams<{ id: string }>();
 
   const [session, setSession] = useState<Session | null>(null);
@@ -160,7 +162,7 @@ const SessionDetailPage: React.FC = () => {
   if (isLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <p className="text-sm text-white/30">Loading session…</p>
+        <p className="text-sm text-white/50">Loading session…</p>
       </div>
     );
   }
@@ -182,18 +184,18 @@ const SessionDetailPage: React.FC = () => {
       <div className="flex items-center gap-5 border-b border-white/6 px-8 py-5">
         <Link
           to="/sessions"
-          className="flex items-center gap-1.5 text-xs text-white/30 transition hover:text-white/70"
+          className="flex items-center gap-1.5 text-xs text-white/50 transition hover:text-white/70"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Sessions
         </Link>
-        <span className="text-white/10">|</span>
+        <span className="text-white/50">|</span>
         <div>
           <h1 className="font-mono text-xl font-black text-white">
             {id?.toUpperCase()}
           </h1>
           {session && (
-            <p className="mt-0.5 text-xs text-white/30">
+            <p className="mt-0.5 text-xs text-white/50">
               {session.status === 'active' ? 'Live' : 'Ended'} ·{' '}
               {events.length > 0 && (
                 <>
@@ -226,7 +228,7 @@ const SessionDetailPage: React.FC = () => {
           { label: 'MUTED', value: stats.muted, color: stats.muted ? 'text-red-400' : 'text-white' },
         ].map(({ label, value, color }) => (
           <div key={label} className="px-6 py-4">
-            <p className="text-xs font-medium tracking-widest text-white/30">{label}</p>
+            <p className="text-xs font-medium tracking-widest text-white/50">{label}</p>
             <p className={`mt-1 text-3xl font-black tabular-nums ${color}`}>{value}</p>
           </div>
         ))}
@@ -236,7 +238,7 @@ const SessionDetailPage: React.FC = () => {
       {events.length > 0 && (
         <div className="grid grid-cols-2 divide-x divide-white/6 border-b border-white/6">
           <div className="px-8 py-6">
-            <p className="mb-4 text-xs font-medium tracking-widest text-white/40">
+            <p className="mb-4 text-xs font-medium tracking-widest text-white/60">
               TOXICITY TIMELINE
             </p>
             <ResponsiveContainer width="100%" height={160}>
@@ -252,13 +254,13 @@ const SessionDetailPage: React.FC = () => {
                 <YAxis domain={[0, 100]} tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                 <Tooltip {...TOOLTIP_STYLE} formatter={(v) => [`${Number(v)}%`, 'Toxicity']} />
 
-                <Area type="monotone" dataKey="value" stroke="#3b82f6" strokeWidth={1.5} fill="url(#toxGrad2)" dot={false} />
+                <Area isAnimationActive={!reducedMotion} type="monotone" dataKey="value" stroke="#3b82f6" strokeWidth={1.5} fill="url(#toxGrad2)" dot={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
 
           <div className="px-8 py-6">
-            <p className="mb-4 text-xs font-medium tracking-widest text-white/40">
+            <p className="mb-4 text-xs font-medium tracking-widest text-white/60">
               EMOTION DISTRIBUTION
             </p>
             <ResponsiveContainer width="100%" height={160}>
@@ -267,7 +269,7 @@ const SessionDetailPage: React.FC = () => {
                 <XAxis dataKey="emotion" tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                 <YAxis tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                 <Tooltip {...TOOLTIP_STYLE} />
-                <Bar dataKey="count" radius={[2, 2, 0, 0]}>
+                <Bar isAnimationActive={!reducedMotion} dataKey="count" radius={[2, 2, 0, 0]}>
                   {emotionDist.map((e) => (
                     <Cell key={e.emotion} fill={e.color} />
                   ))}
@@ -281,14 +283,14 @@ const SessionDetailPage: React.FC = () => {
       {/* Utterance Table */}
       <div>
         <div className="border-b border-white/6 px-8 py-3">
-          <p className="text-xs font-medium tracking-widest text-white/40">
+          <p className="text-xs font-medium tracking-widest text-white/60">
             UTTERANCES ({events.length})
           </p>
         </div>
 
         {events.length === 0 ? (
           <div className="flex h-32 items-center justify-center">
-            <p className="text-sm text-white/25">No utterances recorded in this session.</p>
+            <p className="text-sm text-white/50">No utterances recorded in this session.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -298,7 +300,7 @@ const SessionDetailPage: React.FC = () => {
                   {['TIME', 'EMOTION', 'TRANSCRIPT', 'TOXICITY', 'SEVERITY'].map((col) => (
                     <th
                       key={col}
-                      className="px-5 py-2.5 text-left text-xs font-medium tracking-widest text-white/20"
+                      className="px-5 py-2.5 text-left text-xs font-medium tracking-widest text-white/50"
                     >
                       {col}
                     </th>

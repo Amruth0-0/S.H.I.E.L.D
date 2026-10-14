@@ -92,3 +92,24 @@ export function overlayErrorMessage(err: unknown): string {
   }
   return `Could not switch overlay mode${text ? `: ${text}` : '.'} Resize the window manually or restart the app.`;
 }
+
+// ─── Overlay mode state ──────────────────────────────────────────────────────
+// Which layout to render. AppLayout swaps the pages for the compact OverlayView
+// while it is on; the toggle (in either layout) flips it.
+
+let overlayOn = false;
+const overlayListeners = new Set<() => void>();
+
+export function isOverlayMode(): boolean {
+  return overlayOn;
+}
+
+export function setOverlayMode(on: boolean): void {
+  overlayOn = on;
+  overlayListeners.forEach((l) => l());
+}
+
+export function subscribeOverlayMode(listener: () => void): () => void {
+  overlayListeners.add(listener);
+  return () => overlayListeners.delete(listener);
+}

@@ -30,7 +30,7 @@ function SessionRow({ session }: { session: Session }) {
       <td className="px-6 py-3.5 tabular-nums text-white/70">{hasCounts ? session.eventCount : '—'}</td>
       <td className="px-6 py-3.5 tabular-nums">
         {!hasCounts ? (
-          <span className="text-white/30">—</span>
+          <span className="text-white/50">—</span>
         ) : (
           <span
             className={`font-semibold ${
@@ -48,7 +48,7 @@ function SessionRow({ session }: { session: Session }) {
               ? 'bg-emerald-500/15 text-emerald-400'
               : session.status === 'flagged'
                 ? 'bg-red-500/15 text-red-400'
-                : 'bg-white/8 text-white/40'
+                : 'bg-white/8 text-white/60'
           }`}
         >
           {session.status}
@@ -70,7 +70,7 @@ const SessionsPage: React.FC = () => {
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
         <div>
           <h1 className="text-2xl font-black text-white">Sessions</h1>
-          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
             HISTORY · REPLAY PAST MODERATION RUNS
           </p>
         </div>
@@ -79,7 +79,7 @@ const SessionsPage: React.FC = () => {
             id="refresh-sessions-button"
             onClick={refresh}
             disabled={isLoading}
-            className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-40"
             aria-label="Refresh sessions"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -108,7 +108,7 @@ const SessionsPage: React.FC = () => {
       {/* Table */}
       {sessions.length === 0 && !isLoading ? (
         <div className="flex flex-col items-center gap-4 py-20 text-center">
-          <p className="text-sm text-white/25">
+          <p className="text-sm text-white/50">
             No live sessions. Past sessions and their decisions are in{' '}
             <Link to="/history" className="text-indigo-400 hover:underline">History</Link>.
           </p>
@@ -127,7 +127,7 @@ const SessionsPage: React.FC = () => {
                 {['LABEL', 'SPEAKER', 'STARTED', 'UTT.', 'MAX RISK', 'STATUS'].map((col) => (
                   <th
                     key={col}
-                    className="px-6 py-2.5 text-left text-xs font-medium tracking-widest text-white/25"
+                    className="px-6 py-2.5 text-left text-xs font-medium tracking-widest text-white/50"
                   >
                     {col}
                   </th>

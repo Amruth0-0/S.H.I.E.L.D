@@ -78,7 +78,7 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
 }) => {
   if (currentStage === 'idle') {
     return (
-      <div className="flex items-center gap-2 px-1 py-2 text-xs text-white/20">
+      <div className="flex items-center gap-2 px-1 py-2 text-xs text-white/50">
         <span className="h-1.5 w-1.5 rounded-full bg-white/10" />
         Pipeline idle — awaiting audio
       </div>
@@ -101,7 +101,7 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
                   ? 'bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30'
                   : isDone
                     ? 'text-emerald-500'
-                    : 'text-white/15'
+                    : 'text-white/50'
               }`}
               title={stage.label}
             >

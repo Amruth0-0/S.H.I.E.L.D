@@ -24,8 +24,8 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
       <div
         className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/2 py-10 ${className}`}
       >
-        <Zap className="h-6 w-6 text-white/15" />
-        <p className="text-sm text-white/25">No toxicity data yet</p>
+        <Zap className="h-6 w-6 text-white/50" />
+        <p className="text-sm text-white/50">No toxicity data yet</p>
       </div>
     );
   }
@@ -60,7 +60,7 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-white/30">
+          <p className="text-xs font-medium uppercase tracking-widest text-white/50">
             Toxicity Score
           </p>
           <p className={`mt-1 text-4xl font-black tabular-nums ${scoreColor}`}>
@@ -88,7 +88,7 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
       </div>
 
       {/* Label row */}
-      <div className="flex items-center justify-between text-xs text-white/30">
+      <div className="flex items-center justify-between text-xs text-white/50">
         <span className="capitalize">{toxicity.label.replace(/_/g, ' ')}</span>
         {toxicity.score !== undefined && (
           <span className="tabular-nums">

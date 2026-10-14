@@ -114,7 +114,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
       <div
         className={`flex items-center justify-center rounded-xl border border-white/8 bg-white/2 py-6 ${className}`}
       >
-        <p className="text-xs text-white/20">No audio available</p>
+        <p className="text-xs text-white/50">No audio available</p>
       </div>
     );
   }
@@ -171,7 +171,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
       </div>
 
       {/* Time display */}
-      <div className="flex items-center justify-between text-xs tabular-nums text-white/30">
+      <div className="flex items-center justify-between text-xs tabular-nums text-white/50">
         <span>{formatTime(currentTime)}</span>
         <span>{formatTime(duration)}</span>
       </div>
@@ -183,7 +183,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
           id="audio-restart-button"
           onClick={handleRestart}
           aria-label="Restart"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-white/30 transition hover:text-white/60"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-white/50 transition hover:text-white/60"
         >
           <SkipBack className="h-3.5 w-3.5" />
         </button>
@@ -205,7 +205,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
           id="audio-mute-button"
           onClick={toggleMute}
           aria-label={isMuted ? 'Unmute' : 'Mute'}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-white/30 transition hover:text-white/60"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-white/50 transition hover:text-white/60"
         >
           {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
         </button>

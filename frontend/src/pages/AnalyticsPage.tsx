@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import { RefreshCw } from 'lucide-react';
 import {
   LineChart, Line,
@@ -41,13 +42,14 @@ function StatCell({
 }) {
   return (
     <div className="border border-white/6 bg-white/3 px-6 py-4">
-      <p className="text-xs font-medium tracking-widest text-white/30">{label}</p>
+      <p className="text-xs font-medium tracking-widest text-white/50">{label}</p>
       <p className={`mt-1 text-3xl font-black tabular-nums ${valueColor}`}>{value}</p>
     </div>
   );
 }
 
 const AnalyticsPage: React.FC = () => {
+  const reducedMotion = usePrefersReducedMotion();
   // Persisted, cross-session aggregates from /analytics/* …
   const { totals, daily, sessions, isLoading, hasLoaded, error, lastUpdated, refresh } = useAnalytics(30_000);
   // … and the live feed of the current browser session for per-event charts.
@@ -116,7 +118,7 @@ const AnalyticsPage: React.FC = () => {
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
         <div>
           <h1 className="text-2xl font-black text-white">Analytics</h1>
-          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
             PERSISTED MODERATION METRICS · AUTO-REFRESH 30S
             {lastUpdated && ` · UPDATED ${lastUpdated.toLocaleTimeString()}`}
           </p>
@@ -125,7 +127,7 @@ const AnalyticsPage: React.FC = () => {
           id="analytics-refresh-button"
           onClick={() => void refresh()}
           disabled={isLoading}
-          className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Refresh
@@ -146,7 +148,7 @@ const AnalyticsPage: React.FC = () => {
 
       {!hasLoaded ? (
         <div className="flex h-40 items-center justify-center border-b border-white/6">
-          <p className="text-sm text-white/25" role={isLoading ? 'status' : undefined}>
+          <p className="text-sm text-white/50" role={isLoading ? 'status' : undefined}>
             {isLoading
               ? 'Loading analytics…'
               : 'Analytics are unavailable until the backend responds. Use Refresh to try again.'}
@@ -168,14 +170,14 @@ const AnalyticsPage: React.FC = () => {
         {/* Persisted trend + per-session summary */}
         {totals.total === 0 ? (
           <div className="flex h-40 items-center justify-center border-b border-white/6">
-            <p className="text-sm text-white/25">
+            <p className="text-sm text-white/50">
               No persisted decisions yet. Start a live session or upload audio to see trends here.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 divide-x divide-white/6 border-b border-white/6 md:grid-cols-2">
             <div className="px-8 py-6">
-              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">DECISIONS PER DAY</p>
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/60">DECISIONS PER DAY</p>
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={daily} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
@@ -184,16 +186,16 @@ const AnalyticsPage: React.FC = () => {
                   <Tooltip {...tooltipStyle} />
                   <Legend wrapperStyle={{ fontSize: 10 }} />
                   {(Object.keys(ACTION_COLORS) as (keyof typeof ACTION_COLORS)[]).map((action) => (
-                    <Bar key={action} dataKey={action} stackId="actions" fill={ACTION_COLORS[action]} />
+                    <Bar isAnimationActive={!reducedMotion} key={action} dataKey={action} stackId="actions" fill={ACTION_COLORS[action]} />
                   ))}
                 </BarChart>
               </ResponsiveContainer>
             </div>
 
             <div className="px-8 py-6">
-              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">TOP SESSIONS</p>
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/60">TOP SESSIONS</p>
               <table className="w-full text-left text-xs">
-                <thead className="text-white/30">
+                <thead className="text-white/50">
                   <tr>
                     <th className="pb-2 font-medium">Session</th>
                     <th className="pb-2 text-right font-medium">Decisions</th>
@@ -221,12 +223,12 @@ const AnalyticsPage: React.FC = () => {
       )}
 
       {/* Charts */}
-      <p className="px-8 pt-5 text-xs font-medium tracking-widest text-white/30">
+      <p className="px-8 pt-5 text-xs font-medium tracking-widest text-white/50">
         LIVE FEED · EVENTS RECEIVED IN THIS BROWSER SESSION
       </p>
       {events.length === 0 ? (
         <div className="flex h-40 items-center justify-center">
-          <p className="text-sm text-white/25">
+          <p className="text-sm text-white/50">
             No live events yet. Start a session to see per-event charts.
           </p>
         </div>
@@ -235,7 +237,7 @@ const AnalyticsPage: React.FC = () => {
           <div className="grid grid-cols-1 divide-x divide-white/6 border-b border-white/6 md:grid-cols-2">
             {/* Toxicity Timeline */}
             <div className="px-8 py-6">
-              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/60">
                 TOXICITY TIMELINE (LAST 50)
               </p>
               <ResponsiveContainer width="100%" height={180}>
@@ -245,14 +247,14 @@ const AnalyticsPage: React.FC = () => {
                   <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}`} tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                   <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v)}%`, 'Toxicity']} />
 
-                  <Line type="monotone" dataKey="toxicity" stroke="#3b82f6" strokeWidth={2} dot={false} activeDot={{ r: 3, fill: '#3b82f6' }} />
+                  <Line isAnimationActive={!reducedMotion} type="monotone" dataKey="toxicity" stroke="#3b82f6" strokeWidth={2} dot={false} activeDot={{ r: 3, fill: '#3b82f6' }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
 
             {/* Emotion Distribution */}
             <div className="px-8 py-6">
-              <p className="mb-4 text-xs font-medium tracking-widest text-white/40">
+              <p className="mb-4 text-xs font-medium tracking-widest text-white/60">
                 EMOTION DISTRIBUTION
               </p>
               <ResponsiveContainer width="100%" height={180}>
@@ -261,7 +263,7 @@ const AnalyticsPage: React.FC = () => {
                   <XAxis dataKey="emotion" tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                   <YAxis tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.2)' }} tickLine={false} axisLine={false} />
                   <Tooltip {...tooltipStyle} />
-                  <Bar dataKey="count" radius={[2, 2, 0, 0]}>
+                  <Bar isAnimationActive={!reducedMotion} dataKey="count" radius={[2, 2, 0, 0]}>
                     {emotionDist.map((entry) => (
                       <Cell key={entry.emotion} fill={entry.color} />
                     ))}
@@ -274,7 +276,7 @@ const AnalyticsPage: React.FC = () => {
           {/* Flagged Categories */}
           {flaggedCategories.length > 0 && (
             <div className="px-8 py-5">
-              <p className="mb-3 text-xs font-medium tracking-widest text-white/40">
+              <p className="mb-3 text-xs font-medium tracking-widest text-white/60">
                 FLAGGED CATEGORIES
               </p>
               <div className="flex flex-wrap gap-2">

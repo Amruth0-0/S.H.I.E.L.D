@@ -35,7 +35,7 @@ const ModerationCard: React.FC<ModerationCardProps> = ({ event }) => {
       {/* Predictions */}
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-500">
+          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-400">
             Emotion
           </p>
           <EmotionBadge
@@ -44,7 +44,7 @@ const ModerationCard: React.FC<ModerationCardProps> = ({ event }) => {
           />
         </div>
         <div>
-          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-500">
+          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-400">
             Toxicity
           </p>
           <ToxicityMeter

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
+import { useDemoContext } from '../context/DemoContext';
 import { useAudioStreamContext } from '../context/AudioStreamContext';
 import ModerationTimeline from '../components/ModerationTimeline';
 import EmotionChart from '../components/EmotionChart';
@@ -77,6 +78,7 @@ function fallbackReason(severity: ModerationEvent['severity']): string {
 
 const DashboardPage: React.FC = () => {
   const { events, stats, latestEvent } = useModerationContext();
+  const { isDemoMode } = useDemoContext();
   const { activeSession, startSession, endSession, isLoading, error: sessionError } = useSessionContext();
   const {
     status: captureStatus,
@@ -150,8 +152,8 @@ const DashboardPage: React.FC = () => {
           {/* Export */}
           <ExportButton events={events} session={activeSession} />
 
-          {/* Session toggle */}
-          {activeSession ? (
+          {/* Session toggle (Demo Mode streams scripted events, no session) */}
+          {isDemoMode ? null : activeSession ? (
             <button
               id="end-session-button"
               onClick={handleEndSession}
@@ -179,11 +181,11 @@ const DashboardPage: React.FC = () => {
       {activeSession && (
         <div className="grid grid-cols-2 gap-4 rounded-xl border border-slate-700/60 bg-slate-800/60 p-4 sm:grid-cols-4 lg:grid-cols-5 text-slate-300 text-xs">
           <div>
-            <span className="text-slate-500 font-medium block">Session ID</span>
+            <span className="text-slate-400 font-medium block">Session ID</span>
             <span className="font-mono text-slate-100 font-bold">{activeSession.id}</span>
           </div>
           <div>
-            <span className="text-slate-500 font-medium block">Status</span>
+            <span className="text-slate-400 font-medium block">Status</span>
             {/* Session open ≠ audio flowing: report what the capture is doing. */}
             <span
               className={`inline-flex items-center gap-1 font-semibold ${
@@ -199,20 +201,20 @@ const DashboardPage: React.FC = () => {
             </span>
           </div>
           <div>
-            <span className="text-slate-500 font-medium block">Action Decision</span>
+            <span className="text-slate-400 font-medium block">Action Decision</span>
             <span className="font-semibold text-indigo-300 uppercase">
               {latestEvent?.actionTaken ?? latestEvent?.action ?? 'Monitoring'}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 font-medium block">Processing Latency</span>
+            <span className="text-slate-400 font-medium block">Processing Latency</span>
             <span className="font-mono text-slate-200 flex items-center gap-1">
               <Clock className="h-3 w-3 text-indigo-400" />
               {latestEvent?.latencyMs != null ? `${Math.round(latestEvent.latencyMs)} ms` : '—'}
             </span>
           </div>
           <div className="col-span-2 sm:col-span-4 lg:col-span-1">
-            <span className="text-slate-500 font-medium block">Engine Protocol</span>
+            <span className="text-slate-400 font-medium block">Engine Protocol</span>
             <span className="font-mono text-slate-400 flex items-center gap-1">
               <Cpu className="h-3 w-3 text-amber-400" />
               FastAPI + VAD + Whisper
@@ -255,7 +257,7 @@ const DashboardPage: React.FC = () => {
             <InputLevelMeter active={isStreaming || captureStatus === 'paused'} />
           </div>
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
-            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-400">
               Session Audio Playback
             </p>
             <AudioPlayer
@@ -319,7 +321,7 @@ const DashboardPage: React.FC = () => {
               className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
                 activeTab === tab.id
                   ? 'bg-white/8 text-white'
-                  : 'text-white/35 hover:text-white/60'
+                  : 'text-white/60 hover:text-white/60'
               }`}
             >
               {tab.label}
@@ -333,7 +335,7 @@ const DashboardPage: React.FC = () => {
             <div className="max-h-[600px] overflow-y-auto pr-1">
               <h2 className="mb-3 text-sm font-semibold text-slate-300">
                 Live Event Feed
-                <span className="ml-2 text-xs font-normal text-slate-500">
+                <span className="ml-2 text-xs font-normal text-slate-400">
                   ({events.length} events)
                 </span>
               </h2>
@@ -383,7 +385,7 @@ const DashboardPage: React.FC = () => {
               />
             ) : (
               <div className="flex items-center justify-center rounded-xl border border-white/6 bg-white/2 py-12">
-                <p className="text-sm text-white/25">No moderation events yet — start a session.</p>
+                <p className="text-sm text-white/50">No moderation events yet — start a session.</p>
               </div>
             )
           )}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import {
   AreaChart,
   Area,
@@ -15,9 +16,10 @@ interface ToxicityChartProps {
 }
 
 const ToxicityChart: React.FC<ToxicityChartProps> = ({ data }) => {
+  const reducedMotion = usePrefersReducedMotion();
   if (data.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-48 items-center justify-center text-sm text-slate-400">
         No toxicity data yet
       </div>
     );
@@ -57,7 +59,7 @@ const ToxicityChart: React.FC<ToxicityChartProps> = ({ data }) => {
           formatter={(value) => [`${Number(value)}%`, 'Toxicity']}
 
         />
-        <Area
+        <Area isAnimationActive={!reducedMotion}
           type="monotone"
           dataKey="value"
           stroke="#ef4444"

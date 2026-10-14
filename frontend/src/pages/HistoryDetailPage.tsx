@@ -46,11 +46,11 @@ const ACTION_COLORS: Record<string, string> = {
 // ── Decision row ──────────────────────────────────────────────────────────────
 
 function DecisionRow({ d }: { d: HistoryDecision }) {
-  const actionCls = ACTION_COLORS[d.action] ?? 'bg-white/6 text-white/40';
+  const actionCls = ACTION_COLORS[d.action] ?? 'bg-white/6 text-white/60';
   const tox = labelToxicityScore(d.toxicity_label, d.toxicity_confidence);
   return (
     <tr className="border-b border-white/4 text-xs hover:bg-white/2">
-      <td className="px-5 py-3 tabular-nums text-white/30">
+      <td className="px-5 py-3 tabular-nums text-white/50">
         {new Date(d.timestamp * 1000).toLocaleTimeString()}
       </td>
       <td className="px-5 py-3">
@@ -60,7 +60,7 @@ function DecisionRow({ d }: { d: HistoryDecision }) {
       </td>
       <td className="px-5 py-3 text-white/50 capitalize">{d.emotion}</td>
       <td className="max-w-xs truncate px-5 py-3 text-white/60">
-        {d.transcript || <span className="italic text-white/25">[no transcript]</span>}
+        {d.transcript || <span className="italic text-white/50">[no transcript]</span>}
       </td>
       <td className="px-5 py-3 tabular-nums">
         <span
@@ -75,8 +75,8 @@ function DecisionRow({ d }: { d: HistoryDecision }) {
           {Math.round(tox * 100)}%
         </span>
       </td>
-      <td className="px-5 py-3 tabular-nums text-white/30">{fmtMs(d.total_latency_ms)}</td>
-      <td className="max-w-xs truncate px-5 py-3 text-white/30">{d.reason}</td>
+      <td className="px-5 py-3 tabular-nums text-white/50">{fmtMs(d.total_latency_ms)}</td>
+      <td className="max-w-xs truncate px-5 py-3 text-white/50">{d.reason}</td>
     </tr>
   );
 }
@@ -159,7 +159,7 @@ const HistoryDetailPage: React.FC = () => {
   if (isLoadingSession) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <p className="text-sm text-white/30 animate-pulse">Loading session…</p>
+        <p className="text-sm text-white/50 animate-pulse">Loading session…</p>
       </div>
     );
   }
@@ -186,18 +186,18 @@ const HistoryDetailPage: React.FC = () => {
       <div className="flex items-center gap-5 border-b border-white/6 px-8 py-5">
         <Link
           to="/history"
-          className="flex items-center gap-1.5 text-xs text-white/30 transition hover:text-white/70"
+          className="flex items-center gap-1.5 text-xs text-white/50 transition hover:text-white/70"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           History
         </Link>
-        <span className="text-white/10">|</span>
+        <span className="text-white/50">|</span>
         <div>
           <h1 className="font-mono text-lg font-black text-white">
             {sessionId?.slice(0, 22)}…
           </h1>
           {session && (
-            <p className="mt-0.5 text-xs text-white/30">
+            <p className="mt-0.5 text-xs text-white/50">
               Started {fmtDate(session.created_at)}
               {session.ended_at && ` · Ended ${fmtDate(session.ended_at)}`}
             </p>
@@ -222,7 +222,7 @@ const HistoryDetailPage: React.FC = () => {
             },
           ].map(({ label, value, danger }) => (
             <div key={label} className="px-6 py-4">
-              <p className="text-xs font-medium tracking-widest text-white/30">{label}</p>
+              <p className="text-xs font-medium tracking-widest text-white/50">{label}</p>
               <p
                 className={`mt-1 text-2xl font-black tabular-nums ${
                   danger ? 'text-amber-400' : 'text-white'
@@ -237,18 +237,18 @@ const HistoryDetailPage: React.FC = () => {
 
       {/* Decisions table */}
       <div className="border-b border-white/6 px-8 py-3">
-        <p className="text-xs font-medium tracking-widest text-white/40">
+        <p className="text-xs font-medium tracking-widest text-white/60">
           MODERATION DECISIONS ({total})
         </p>
       </div>
 
       {isLoadingDecisions ? (
         <div className="flex h-32 items-center justify-center">
-          <p className="text-xs text-white/30 animate-pulse">Loading decisions…</p>
+          <p className="text-xs text-white/50 animate-pulse">Loading decisions…</p>
         </div>
       ) : decisions.length === 0 ? (
         <div className="flex h-32 items-center justify-center">
-          <p className="text-sm text-white/25">No decisions recorded for this session.</p>
+          <p className="text-sm text-white/50">No decisions recorded for this session.</p>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -259,7 +259,7 @@ const HistoryDetailPage: React.FC = () => {
                   (col) => (
                     <th
                       key={col}
-                      className="px-5 py-2.5 text-left text-xs font-medium tracking-widest text-white/20"
+                      className="px-5 py-2.5 text-left text-xs font-medium tracking-widest text-white/50"
                     >
                       {col}
                     </th>
@@ -279,7 +279,7 @@ const HistoryDetailPage: React.FC = () => {
       {/* Decision pagination */}
       {totalDecPages > 1 && (
         <div className="flex items-center justify-between border-t border-white/6 px-8 py-3">
-          <p className="text-xs text-white/30">
+          <p className="text-xs text-white/50">
             Page {decPage + 1} of {totalDecPages}
           </p>
           <div className="flex gap-1">
@@ -287,7 +287,7 @@ const HistoryDetailPage: React.FC = () => {
               id="history-detail-prev"
               disabled={decPage === 0}
               onClick={() => setDecPage((p) => p - 1)}
-              className="rounded border border-white/10 px-2.5 py-1 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
+              className="rounded border border-white/10 px-2.5 py-1 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
             >
               Prev
             </button>
@@ -295,7 +295,7 @@ const HistoryDetailPage: React.FC = () => {
               id="history-detail-next"
               disabled={decPage >= totalDecPages - 1}
               onClick={() => setDecPage((p) => p + 1)}
-              className="rounded border border-white/10 px-2.5 py-1 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
+              className="rounded border border-white/10 px-2.5 py-1 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
             >
               Next
             </button>

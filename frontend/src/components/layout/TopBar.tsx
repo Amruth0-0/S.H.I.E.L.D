@@ -25,7 +25,7 @@ const TopBar: React.FC = () => {
             </span>
           </>
         ) : (
-          <span className="text-sm text-slate-500">No active session</span>
+          <span className="text-sm text-slate-400">No active session</span>
         )}
       </div>
 
@@ -38,7 +38,7 @@ const TopBar: React.FC = () => {
             <span className="font-semibold text-orange-400">
               {stats.flagged + stats.muted}
             </span>
-            <span className="text-slate-500">alerts</span>
+            <span className="text-slate-400">alerts</span>
           </div>
         )}
 

@@ -9,7 +9,7 @@
  * (e.g., skip real API calls, show demo indicators).
  */
 
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   startDemo as startDemoService,
   stopDemo as stopDemoService,
@@ -34,20 +34,49 @@ interface DemoContextValue {
 
 const DemoContext = createContext<DemoContextValue | null>(null);
 
+// Survives a reload (Ctrl+R) of the tab; a new window starts without demo.
+const STORAGE_KEY = 'shield_demo';
+
+function savedDemoFlag(): boolean {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveDemoFlag(on: boolean): void {
+  try {
+    if (on) sessionStorage.setItem(STORAGE_KEY, '1');
+    else sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // storage blocked: demo just won't survive a reload
+  }
+}
+
 export function DemoProvider({ children }: { children: React.ReactNode }) {
-  const [isDemoMode, setIsDemoMode] = useState(false);
+  // Read synchronously so the route guard sees demo mode on the first render.
+  const [isDemoMode, setIsDemoMode] = useState(savedDemoFlag);
   const [demoSessionId, setDemoSessionId] = useState<string | null>(null);
 
   const startDemo = useCallback(() => {
     const sessionId = startDemoService();
     setDemoSessionId(sessionId);
     setIsDemoMode(true);
+    saveDemoFlag(true);
   }, []);
 
   const stopDemo = useCallback(() => {
     stopDemoService();
     setDemoSessionId(null);
     setIsDemoMode(false);
+    saveDemoFlag(false);
+  }, []);
+
+  // Restarted after a reload: the scripted conversation begins again.
+  useEffect(() => {
+    if (savedDemoFlag()) setDemoSessionId(startDemoService());
+    return () => stopDemoService();
   }, []);
 
   const pauseDemo = useCallback(() => {
