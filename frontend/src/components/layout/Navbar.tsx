@@ -92,7 +92,8 @@ function UserMenu() {
 // ── Navbar ────────────────────────────────────────────────────────────────────
 
 const Navbar: React.FC = () => {
-  const { isOnline, latencyMs, isChecking } = useHealthCheck();
+  const { isOnline, latencyMs, isChecking, modelsReady } = useHealthCheck();
+  const modelsDown = isOnline && modelsReady === false;
   const { isDemoMode, stopDemo } = useDemoContext();
   const { connectionStatus: wsStatus } = useWebSocket();
   const { status: authStatus } = useAuth();
@@ -174,11 +175,21 @@ const Navbar: React.FC = () => {
               ? 'Demo mode — no backend required'
               : isChecking
                 ? 'Checking backend…'
-                : isOnline
-                  ? `Backend online${latencyMs != null ? ` · ${latencyMs}ms` : ''}`
-                  : 'Backend unreachable'
+                : modelsDown
+                  ? 'Backend online, but its models are not loaded'
+                  : isOnline
+                    ? `Backend online${latencyMs != null ? ` · ${latencyMs}ms` : ''}`
+                    : 'Backend unreachable'
           }
-          aria-label={isDemoMode ? 'Demo mode active' : isOnline ? 'Backend online' : 'Backend offline'}
+          aria-label={
+            isDemoMode
+              ? 'Demo mode active'
+              : modelsDown
+                ? 'Backend online, models not loaded'
+                : isOnline
+                  ? 'Backend online'
+                  : 'Backend offline'
+          }
           className="flex items-center gap-1.5"
         >
           <span
@@ -187,9 +198,11 @@ const Navbar: React.FC = () => {
                 ? 'status-dot-live bg-indigo-400'
                 : isChecking
                   ? 'animate-pulse bg-white/20'
-                  : isOnline
-                    ? 'status-dot-live bg-emerald-400'
-                    : 'bg-red-500'
+                  : modelsDown
+                    ? 'bg-amber-400'
+                    : isOnline
+                      ? 'status-dot-live bg-emerald-400'
+                      : 'bg-red-500'
             }`}
             aria-hidden="true"
           />

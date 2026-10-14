@@ -93,6 +93,13 @@ restart the app.
 | **Analytics** (`/analytics`) | Emotion and toxicity trends across sessions |
 | **Settings** (`/settings`) | Backend health, delay length, output device |
 
+**Status line** (top of the Live Console): **PROTECTED** only when the backend is
+up, its models are loaded, a session exists, capture is running and the
+connection is live. Otherwise it names what is missing, e.g. *NOT PROTECTED —
+BACKEND OFFLINE*, *MODELS NOT LOADED*, *NO SESSION*, *RECONNECTING…*, with a
+**Retry** button when the connection was lost. Capture never starts if the
+session could not be created.
+
 **Delay** (Settings): 3 s is the default. A longer delay gives decisions more
 time to arrive but makes conversation feel slower. If you saved a delay in Settings
 before the default changed (it was 2 s), your saved value is kept; set it to 3 s
@@ -132,6 +139,7 @@ Full measurements: `.superpowers/context/results-and-limitations.md`.
 | Symptom | Fix |
 |---------|-----|
 | Settings shows a model as mock or with an error | Run `git lfs pull` and `scripts/fetch_models.sh`; restart the backend |
-| No decisions while speaking | Check that the capture device is right and the level meter moves; calm speech is allowed by design |
+| Console says *CONNECTION LOST* | The backend stopped answering after about 1.5 min of retries; start it and press **Retry** |
+| No decisions while speaking | Watch **Input level** on the Console: the bar must pass the amber mark (−36 dB, the backend's speech level). *Too quiet to detect speech* = raise the mic gain (the AB13X headset needs about 190 %: `pactl set-source-volume <source> 190%`) and check the headset's inline mute. Calm speech is allowed by design |
 | Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
 | Upload rejected | Files must be ≤ 25 MB and ≤ 120 s, in WAV/FLAC/MP3 or raw 16 kHz PCM |

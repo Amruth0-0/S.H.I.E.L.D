@@ -109,14 +109,32 @@ over 64 KiB (close 1009) and odd-length PCM frames (close 1003).
 
 ### Two-phase connection strategy
 
-1. **On app mount** — `useWebSocket` connects to the generic base URL (`/ws`)
-   for control messages and health signals.
-2. **On session start** — `SessionContext` detects the new `activeSession` and
-   calls `wsService.reconnect(sessionUrl)` to upgrade to the audio endpoint.
-   All event listeners are preserved across the reconnect.
+1. **When signed in** — `SessionContext` connects to the generic base URL
+   (`/ws`) for control messages.
+2. **On session start** — `SessionContext` sees the new `activeSession` and
+   calls `wsService.reconnect(sessionUrl, refreshUrl)` to move to the audio
+   endpoint. All event listeners are preserved across the reconnect.
 
-The `useWebSocket` hook also exposes `reconnectToSession(sessionId)` for
-callers that need to trigger this manually.
+`useWebSocket` only reports status (`connectionStatus`, `gaveUp`,
+`serverError`) and offers `retry()`; it never opens a socket itself.
+
+### Reconnects
+
+- Every automatic retry rebuilds the URL with `refreshUrl`, so a token that
+  expired (60 min) is replaced instead of being re-sent.
+- Backoff 1, 2, 4, 8, then 10 s (capped); after 10 failed tries the service
+  gives up (`gaveUp`, status `error`) and the Console offers **Retry**.
+- Close codes 1003, 1008 and 1009 are never retried; the backend's
+  `{type: "error"}` message (e.g. `models_unavailable`) is kept as
+  `serverError` and shown on the Console.
+- Tests: `src/services/__tests__/websocketService.test.ts`.
+
+### Protection status
+
+The Console's top line comes from `utils/protectionStatus.ts` (pure, tested in
+`utils/__tests__/protectionStatus.test.ts`) via `hooks/useProtectionStatus.ts`:
+backend health (`useHealthCheck`, one shared 15 s poller), model readiness,
+WebSocket state, session, capture and the delay-buffer settings.
 
 ---
 
@@ -210,8 +228,8 @@ src/
 │   ├── ModerationContext.tsx  # Event accumulation + stats
 │   └── SessionContext.tsx     # Session lifecycle + WS session binding
 ├── hooks/               # Custom React hooks
-│   ├── useAudioStream.ts  # Unified audio capture (Tauri + browser)
-│   ├── useWebSocket.ts    # WS connection + session reconnect
+│   ├── useAudioStream.ts  # Unified audio capture (Tauri + browser), owned by context/AudioStreamContext.tsx
+│   ├── useWebSocket.ts    # WS status, retry, send/subscribe (SessionContext connects)
 │   └── ...
 ├── pages/               # Route-level page components
 ├── services/            # Side-effect services (API, WS, demo, native bridge)
