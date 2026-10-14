@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
-from app.logger import enable_transcript_debug_logging, logger
+from app.logger import enable_transcript_debug_logging, install_token_redaction, logger
 from app.websocket import router as websocket_router
 from routes.health import router as health_router
 from routes.status import router as status_router
@@ -77,6 +77,9 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan
 )
+
+# The /ws/audio JWT travels as ?token=; keep it out of uvicorn's request logs.
+install_token_redaction()
 
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):

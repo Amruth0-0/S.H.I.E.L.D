@@ -359,12 +359,24 @@ class DecisionEngine:
                 f"Calm-speech transcript classified as safe: {context}. No moderation needed.",
             )
 
-        return (
-            "warn",
+        emotion = (
             f"Elevated emotion detected ('{ser_result.emotion}', "
-            f"confidence={ser_result.confidence:.2f}), but transcript is safe. "
-            "Warning issued.",
+            f"confidence={ser_result.confidence:.2f})"
         )
+        if label.strip().lower() == "unknown":
+            # Empty or rejected ASR output: nothing was classified, so the
+            # reason must not call the speech safe.
+            why = (
+                f"ASR output rejected: {asr_result.rejected_reason}"
+                if asr_result is not None and asr_result.rejected_reason
+                else "empty transcript"
+            )
+            return (
+                "warn",
+                f"{emotion}; no transcript was available ({why}), so the text "
+                "was not checked. Warning issued on emotion alone.",
+            )
+        return ("warn", f"{emotion}, but transcript is safe. Warning issued.")
 
     @staticmethod
     def _label_rules(

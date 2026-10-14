@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 import sys
 
 def setup_logger(name: str = "shield_backend") -> logging.Logger:
@@ -38,3 +39,45 @@ def enable_transcript_debug_logging() -> None:
     logger.setLevel(logging.DEBUG)
     for handler in logger.handlers:
         handler.setLevel(logging.DEBUG)
+
+
+# ``token=<JWT>`` (also ``access_token=`` etc.) in a logged URL query string.
+_TOKEN_QUERY = re.compile(r"(token=)[^&\s\"']+", re.IGNORECASE)
+
+
+def redact_tokens(text: str) -> str:
+    """Replace every ``token=<value>`` query parameter in ``text`` with ``token=***``."""
+    return _TOKEN_QUERY.sub(r"\1***", text)
+
+
+class TokenRedactionFilter(logging.Filter):
+    """Masks ``?token=`` values in uvicorn's request lines.
+
+    The browser WebSocket API cannot send headers, so /ws/audio takes its JWT
+    as a query parameter, and uvicorn would otherwise print it on every
+    connect: ``uvicorn.error`` logs ``"WebSocket /ws/audio?token=..."`` and
+    ``uvicorn.access`` the HTTP request lines.  Only string arguments are
+    rewritten, so uvicorn's access formatter still gets its argument tuple.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_tokens(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact_tokens(a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+_REDACTED_LOGGERS = ("uvicorn.access", "uvicorn.error")
+
+
+def install_token_redaction() -> None:
+    """Attach TokenRedactionFilter to uvicorn's loggers (idempotent).
+
+    Logger filters survive uvicorn's ``dictConfig``, so installing at app
+    import time covers both ``uvicorn app.main:app`` and ``uvicorn.run(app)``.
+    """
+    for name in _REDACTED_LOGGERS:
+        target = logging.getLogger(name)
+        if not any(isinstance(f, TokenRedactionFilter) for f in target.filters):
+            target.addFilter(TokenRedactionFilter())
