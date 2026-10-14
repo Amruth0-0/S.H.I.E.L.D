@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
 vi.mock('../../hooks/useAnalytics', () => ({ useAnalytics: vi.fn() }));
+vi.mock('../../context/DemoContext', () => ({ useDemoContext: () => ({ isDemoMode: false }) }));
 vi.mock('../../context/ModerationContext', () => ({
   useModerationContext: () => ({ events: [] }),
 }));

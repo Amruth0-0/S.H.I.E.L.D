@@ -119,7 +119,7 @@ const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-black px-5">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-black px-5">
       {/* Brand */}
       <Link
         to="/"
@@ -130,9 +130,7 @@ const Navbar: React.FC = () => {
           <Shield className="h-3.5 w-3.5 text-white" />
         </div>
         <span className="text-sm font-black tracking-widest text-white">S.H.I.E.L.D.</span>
-        <span className="text-xs text-white/50">v0.1</span>
-        <span className="text-xs text-white/50">·</span>
-        <span className="text-xs font-medium tracking-widest text-white/60">SECOPS</span>
+        <span className="hidden text-xs text-white/50 xl:inline">v0.1</span>
 
         {isDemoMode && (
           <span className="ml-1 flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold tracking-widest text-indigo-400">
@@ -149,6 +147,7 @@ const Navbar: React.FC = () => {
             <li key={item.to}>
               <NavLink
                 to={item.to}
+                title={item.label}
                 className={({ isActive }) =>
                   `flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
                     isActive
@@ -158,7 +157,8 @@ const Navbar: React.FC = () => {
                 }
               >
                 {item.icon}
-                {item.label}
+                {/* Icons only below 1280 px: the full bar is ~1060 px wide (window minimum 900). */}
+                <span className="sr-only xl:not-sr-only">{item.label}</span>
               </NavLink>
             </li>
           ))}

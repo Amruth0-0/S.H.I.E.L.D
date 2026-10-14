@@ -39,10 +39,12 @@ const ConnectionStatusIndicator: React.FC<ConnectionStatusProps> = ({ status }) 
     <div
       className={`flex items-center gap-1.5 text-xs font-medium ${config.color}`}
       aria-live="polite"
+      role="status"
+      title={`WebSocket ${config.label}`}
       aria-label={`WebSocket ${config.label}`}
     >
       {config.icon}
-      <span>{config.label}</span>
+      <span className="hidden xl:inline">{config.label}</span>
     </div>
   );
 };

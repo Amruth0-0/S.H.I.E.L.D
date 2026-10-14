@@ -9,11 +9,14 @@
 
 import React, { createContext, useContext } from 'react';
 import { useAudioStream, type UseAudioStreamReturn } from '../hooks/useAudioStream';
+import { useOnSignOut } from './AuthContext';
 
 const AudioStreamContext = createContext<UseAudioStreamReturn | null>(null);
 
 export function AudioStreamProvider({ children }: { children: React.ReactNode }) {
   const stream = useAudioStream();
+  // No capture without a signed-in user (the session socket is closed on sign-out).
+  useOnSignOut(stream.stopStreaming);
   return <AudioStreamContext.Provider value={stream}>{children}</AudioStreamContext.Provider>;
 }
 

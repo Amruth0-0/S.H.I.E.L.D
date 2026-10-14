@@ -39,7 +39,7 @@ function UploadGuide() {
           {
             icon: <Shield className="h-4 w-4 text-emerald-400" />,
             title: 'Decision',
-            description: 'The decision engine determines ALLOW / WARN / FLAG / MUTE.',
+            description: 'The decision engine picks ALLOW / WARN / MASK (beep) / MUTE.',
           },
         ].map((step, idx) => (
           <div key={idx} className="flex items-start gap-3">

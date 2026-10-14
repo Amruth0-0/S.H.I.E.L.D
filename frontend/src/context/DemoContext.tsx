@@ -16,6 +16,7 @@ import {
   pauseDemo as pauseDemoService,
   resumeDemo as resumeDemoService,
 } from '../services/demo.service';
+import { useOnSignOut } from './AuthContext';
 
 interface DemoContextValue {
   /** Whether the app is currently in demo mode */
@@ -72,6 +73,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     setIsDemoMode(false);
     saveDemoFlag(false);
   }, []);
+
+  // A signed-in user's demo ends with their session (a guest demo is unaffected).
+  useOnSignOut(stopDemo);
 
   // Restarted after a reload: the scripted conversation begins again.
   useEffect(() => {

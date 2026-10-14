@@ -13,15 +13,16 @@ import {
 import { useModerationContext } from '../context/ModerationContext';
 import { useAnalytics } from '../hooks/useAnalytics';
 import type { Emotion } from '../types';
-import { EMOTION_COLORS, toxicityScore } from '../utils/formatters';
+import { ACTION_HEX, ACTION_TEXT_COLORS, EMOTION_COLORS, toxicityScore } from '../utils/formatters';
+import DemoDataNote from '../components/DemoDataNote';
 
-/** Stacked-bar colours per backend action (flag = flag_for_review). */
+/** Stacked-bar order and colours per backend action (flag = flag_for_review). */
 const ACTION_COLORS = {
-  allow: '#10b981',
-  warn: '#f59e0b',
-  mask: '#a855f7',
-  mute: '#f97316',
-  flag: '#ef4444',
+  allow: ACTION_HEX.allow,
+  warn: ACTION_HEX.warn,
+  mask: ACTION_HEX.mask,
+  mute: ACTION_HEX.mute,
+  flag: ACTION_HEX.flag,
 } as const;
 
 function pct(value: number | null): string {
@@ -114,6 +115,7 @@ const AnalyticsPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-0">
+      <DemoDataNote />
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
         <div>
@@ -160,11 +162,11 @@ const AnalyticsPage: React.FC = () => {
         <div className="grid grid-cols-3 divide-x divide-white/6 border-b border-white/6 md:grid-cols-7">
           <StatCell label="SESSIONS" value={sessions.length} />
           <StatCell label="DECISIONS" value={totals.total} />
-          <StatCell label="ALLOWED" value={totals.allow} valueColor="text-emerald-400" />
-          <StatCell label="WARNED" value={totals.warn} valueColor={totals.warn > 0 ? 'text-amber-400' : 'text-white'} />
-          <StatCell label="MASKED" value={totals.mask} valueColor={totals.mask > 0 ? 'text-purple-400' : 'text-white'} />
-          <StatCell label="MUTED" value={totals.mute} valueColor={totals.mute > 0 ? 'text-orange-400' : 'text-white'} />
-          <StatCell label="FLAGGED" value={totals.flag} valueColor={totals.flag > 0 ? 'text-red-400' : 'text-white'} />
+          <StatCell label="ALLOWED" value={totals.allow} valueColor={ACTION_TEXT_COLORS.allow} />
+          <StatCell label="WARNED" value={totals.warn} valueColor={totals.warn > 0 ? ACTION_TEXT_COLORS.warn : 'text-white'} />
+          <StatCell label="MASKED" value={totals.mask} valueColor={totals.mask > 0 ? ACTION_TEXT_COLORS.mask : 'text-white'} />
+          <StatCell label="MUTED" value={totals.mute} valueColor={totals.mute > 0 ? ACTION_TEXT_COLORS.mute : 'text-white'} />
+          <StatCell label="FLAGGED" value={totals.flag} valueColor={totals.flag > 0 ? ACTION_TEXT_COLORS.flag : 'text-white'} />
         </div>
 
         {/* Persisted trend + per-session summary */}

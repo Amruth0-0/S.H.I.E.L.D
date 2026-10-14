@@ -1,4 +1,5 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
+import { useOnSignOut } from './AuthContext';
 import { useModerationEvents } from '../hooks/useModerationEvents';
 import type { ModerationEvent, ModerationStats } from '../types';
 
@@ -14,9 +15,16 @@ const ModerationContext = createContext<ModerationContextValue | null>(null);
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
   const { events, stats, latestEvent, clearEvents, addEvents } = useModerationEvents();
+  // Transcripts belong to the user who saw them.
+  useOnSignOut(clearEvents);
+
+  const value = useMemo(
+    () => ({ events, stats, latestEvent, clearEvents, addEvents }),
+    [events, stats, latestEvent, clearEvents, addEvents],
+  );
 
   return (
-    <ModerationContext.Provider value={{ events, stats, latestEvent, clearEvents, addEvents }}>
+    <ModerationContext.Provider value={value}>
       {children}
     </ModerationContext.Provider>
   );

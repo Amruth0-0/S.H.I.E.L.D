@@ -148,3 +148,20 @@ export function useAuth(): AuthContextValue {
   if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>');
   return ctx;
 }
+
+/**
+ * Run `onSignOut` when a signed-in user signs out or their session expires
+ * (authenticated → unauthenticated), e.g. to drop the previous user's
+ * transcripts before someone else signs in on the same machine.
+ */
+export function useOnSignOut(onSignOut: () => void): void {
+  const { status } = useAuth();
+  const previous = useRef(status);
+  const callback = useRef(onSignOut);
+  callback.current = onSignOut;
+
+  useEffect(() => {
+    if (previous.current === 'authenticated' && status === 'unauthenticated') callback.current();
+    previous.current = status;
+  }, [status]);
+}

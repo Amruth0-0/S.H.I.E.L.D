@@ -15,6 +15,7 @@ import {
   type HistorySession,
 } from '../services/history.service';
 import { ApiError } from '../services/http';
+import DemoDataNote from '../components/DemoDataNote';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -202,6 +203,7 @@ const HistoryPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-0">
+      <DemoDataNote />
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
         <div>

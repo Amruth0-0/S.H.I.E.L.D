@@ -6,7 +6,7 @@
  * Simulates a gaming voice-chat session that progresses through phases:
  *   1. Casual safe conversation
  *   2. Mild frustration and trash-talk (warn)
- *   3. Escalation — insults and aggression (flag)
+ *   3. Escalation — insults and aggression (mask)
  *   4. Serious toxicity / threats (mute)
  *   5. De-escalation back to normal
  *
@@ -78,7 +78,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     transcript: "Come on, that was clearly a foul!",
     emotion: 'angry',
     emotionConfidence: 0.62,
-    toxicityLabel: 'offensive',
+    toxicityLabel: 'safe',
     toxicityConfidence: 0.28,
     severity: 'safe',
     action: 'allow',
@@ -87,7 +87,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     transcript: "Are you blind? How did you miss that?",
     emotion: 'angry',
     emotionConfidence: 0.74,
-    toxicityLabel: 'offensive',
+    toxicityLabel: 'safe',
     toxicityConfidence: 0.41,
     severity: 'warn',
     action: 'warn',
@@ -96,7 +96,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     transcript: "This is getting ridiculous, ref needs glasses.",
     emotion: 'disgust',
     emotionConfidence: 0.68,
-    toxicityLabel: 'offensive',
+    toxicityLabel: 'safe',
     toxicityConfidence: 0.38,
     severity: 'warn',
     action: 'warn',
@@ -111,33 +111,33 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     action: 'allow',
   },
 
-  // ── Phase 3: Escalation — flagging ────────────────────────────────────
+  // ── Phase 3: Escalation — masking (offensive, P(toxic) 0.50–0.70) ────────────────────────────────────
   {
     transcript: "You're actually the worst player I've ever seen.",
     emotion: 'angry',
     emotionConfidence: 0.82,
-    toxicityLabel: 'harassment',
+    toxicityLabel: 'offensive',
     toxicityConfidence: 0.64,
     severity: 'flag',
-    action: 'flag',
+    action: 'mask',
   },
   {
     transcript: "Stop feeding and ruining the game for everyone!",
     emotion: 'angry',
     emotionConfidence: 0.88,
-    toxicityLabel: 'harassment',
+    toxicityLabel: 'offensive',
     toxicityConfidence: 0.72,
     severity: 'flag',
-    action: 'flag',
+    action: 'mask',
   },
   {
     transcript: "Nobody wants you on the team, just leave.",
     emotion: 'disgust',
     emotionConfidence: 0.79,
-    toxicityLabel: 'harassment',
+    toxicityLabel: 'offensive',
     toxicityConfidence: 0.68,
     severity: 'flag',
-    action: 'flag',
+    action: 'mask',
   },
 
   // ── Phase 4: Serious toxicity — mute territory ────────────────────────
@@ -154,7 +154,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     transcript: "I swear if you do that again I'll find you.",
     emotion: 'angry',
     emotionConfidence: 0.93,
-    toxicityLabel: 'threat',
+    toxicityLabel: 'toxic',
     toxicityConfidence: 0.91,
     severity: 'mute',
     action: 'mute',
@@ -163,7 +163,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     transcript: "You're nothing but a worthless waste of space.",
     emotion: 'angry',
     emotionConfidence: 0.96,
-    toxicityLabel: 'hate_speech',
+    toxicityLabel: 'toxic',
     toxicityConfidence: 0.87,
     severity: 'mute',
     action: 'mute',
@@ -216,8 +216,8 @@ export const DEMO_UPLOAD_SCENARIO: DemoScenario = {
     "I'm telling you, if you pull that stunt one more time, you're done. Nobody wants to deal with your garbage anymore.",
   emotion: 'angry',
   emotionConfidence: 0.87,
-  toxicityLabel: 'harassment',
+  toxicityLabel: 'toxic',
   toxicityConfidence: 0.74,
-  severity: 'flag',
-  action: 'flag',
+  severity: 'mute',
+  action: 'mute',
 };

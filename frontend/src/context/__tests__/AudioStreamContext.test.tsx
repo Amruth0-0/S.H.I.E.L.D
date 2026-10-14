@@ -23,6 +23,14 @@ vi.mock('../../hooks/useAudioStream', () => ({
   },
 }));
 
+// Captures the provider's sign-out callback so a test can fire it.
+let signOut: () => void = () => undefined;
+vi.mock('../AuthContext', () => ({
+  useOnSignOut: (cb: () => void) => {
+    signOut = cb;
+  },
+}));
+
 import { AudioStreamProvider, useAudioStreamContext } from '../AudioStreamContext';
 
 afterEach(cleanup);
@@ -55,6 +63,20 @@ describe('AudioStreamProvider', () => {
 
     expect(stopOnUnmount).not.toHaveBeenCalled();
     expect(screen.getByText('streaming')).toBeTruthy();
+  });
+
+  it('stops capture when the user signs out', async () => {
+    render(
+      <AudioStreamProvider>
+        <ConsoleLike />
+        <DashboardLike />
+      </AudioStreamProvider>,
+    );
+    await act(async () => screen.getByText('start').click());
+    expect(screen.getByText('streaming')).toBeTruthy();
+
+    act(() => signOut());
+    expect(screen.getByText('stopped')).toBeTruthy();
   });
 
   it('throws outside the provider', () => {

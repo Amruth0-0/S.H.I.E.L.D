@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Save, CheckCircle, Server, Wifi, Brain, Mic,
+  Save, CheckCircle, Server, Wifi, Brain,
   RefreshCw, FlaskConical, ChevronRight, AlertTriangle,
-  MonitorSpeaker, Settings2, Clock, ShieldAlert,
+  Clock, ShieldAlert,
 } from 'lucide-react';
 import { useSystemStatus } from '../hooks/useSystemStatus';
+import { useHealthCheck } from '../hooks/useHealthCheck';
+import { decisionRules } from '../utils/decisionRules';
 import { useDemoContext } from '../context/DemoContext';
 import { useNavigate } from 'react-router-dom';
 import type { SystemServiceState } from '../types';
@@ -20,46 +22,8 @@ import {
 import { isTauri, nativeAudioBridge } from '../services/nativeAudioBridge';
 import { detectPlatform, virtualDeviceSetup } from '../services/audioDeviceGuidance';
 
-// ─── Threshold Types ──────────────────────────────────────────────────────────
-
-interface Thresholds {
-  warn: number;
-  mute: number;
-  block: number;
-}
-
-const STORAGE_KEY = 'shield_thresholds';
-const DEFAULTS: Thresholds = { warn: 35, mute: 60, block: 80 };
-
-const BANDS: {
-  key: keyof Thresholds;
-  label: string;
-  sublabel: string;
-  color: string;
-  textColor: string;
-}[] = [
-  {
-    key: 'warn',
-    label: 'Warn',
-    sublabel: 'Issue a warning to the user',
-    color: '#fbbf24',
-    textColor: 'text-amber-400',
-  },
-  {
-    key: 'mute',
-    label: 'Mute',
-    sublabel: 'Suppress audio output',
-    color: '#f97316',
-    textColor: 'text-orange-400',
-  },
-  {
-    key: 'block',
-    label: 'Block',
-    sublabel: 'Block and log the utterance',
-    color: '#ef4444',
-    textColor: 'text-red-400',
-  },
-];
+// Settings that no longer exist; removed from storage once.
+const STALE_KEYS = ['shield_thresholds', 'shield_prefer_system_audio', 'shield_auto_start'];
 
 // ─── Section Wrapper ──────────────────────────────────────────────────────────
 
@@ -145,76 +109,6 @@ function ServiceRow({ service }: { service: SystemServiceState }) {
   );
 }
 
-// ─── Threshold Slider ─────────────────────────────────────────────────────────
-
-function SliderRow({
-  label,
-  sublabel,
-  value,
-  min,
-  max,
-  color,
-  textColor,
-  onChange,
-}: {
-  label: string;
-  sublabel: string;
-  value: number;
-  min: number;
-  max: number;
-  color: string;
-  textColor: string;
-  onChange: (val: number) => void;
-}) {
-  const pct = ((value - min) / (max - min)) * 100;
-
-  return (
-    <div className="flex items-center gap-6 py-4">
-      {/* Label */}
-      <div className="w-36 shrink-0">
-        <p className={`text-sm font-bold ${textColor}`}>{label}</p>
-        <p className="text-xs text-white/50">{sublabel}</p>
-      </div>
-
-      {/* Slider track */}
-      <div className="relative flex-1">
-        <div className="h-1 w-full rounded-full bg-white/10" />
-        <div
-          className="absolute top-0 h-1 rounded-full transition-all"
-          style={{ width: `${pct}%`, background: color }}
-        />
-        <input
-          type="range"
-          min={min}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-          aria-label={`${label} threshold`}
-          className="absolute inset-0 h-1 w-full cursor-pointer opacity-0"
-          style={{ zIndex: 10 }}
-        />
-        {/* Custom thumb */}
-        <div
-          className="absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full ring-2 ring-black transition-all"
-          style={{
-            left: `calc(${pct}% - 8px)`,
-            background: color,
-            boxShadow: `0 0 10px ${color}60`,
-          }}
-        />
-      </div>
-
-      {/* Value badge */}
-      <div
-        className={`w-14 shrink-0 rounded-lg border px-2 py-1 text-center text-lg font-black tabular-nums ${textColor}`}
-        style={{ borderColor: `${color}40`, background: `${color}10` }}
-      >
-        {value}%
-      </div>
-    </div>
-  );
-}
-
 // ─── Connection Config Row ────────────────────────────────────────────────────
 
 function ConfigRow({ label, value, id }: { label: string; value: string; id: string }) {
@@ -266,6 +160,8 @@ function Toggle({
 const SettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const { services, refresh, anyOffline } = useSystemStatus();
+  const { engineConfig } = useHealthCheck();
+  const rules = decisionRules(engineConfig);
   const { isDemoMode, startDemo, stopDemo } = useDemoContext();
 
   const handleStopDemo = () => {
@@ -273,58 +169,13 @@ const SettingsPage: React.FC = () => {
     navigate('/');
   };
 
-  // ── Thresholds ──────────────────────────────────────────────────────────────
-  const [thresholds, setThresholds] = useState<Thresholds>(() => {
+  useEffect(() => {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      return stored ? (JSON.parse(stored) as Thresholds) : DEFAULTS;
+      STALE_KEYS.forEach((k) => localStorage.removeItem(k));
     } catch {
-      return DEFAULTS;
+      // storage blocked: nothing to clean
     }
-  });
-  const [saved, setSaved] = useState(false);
-
-  const update = (key: keyof Thresholds) => (val: number) => {
-    setThresholds((prev) => {
-      const next = { ...prev, [key]: val };
-      if (key === 'warn') {
-        next.mute = Math.max(next.mute, val + 5);
-        next.block = Math.max(next.block, next.mute + 5);
-      } else if (key === 'mute') {
-        next.warn = Math.min(next.warn, val - 5);
-        next.block = Math.max(next.block, val + 5);
-      } else {
-        next.mute = Math.min(next.mute, val - 5);
-        next.warn = Math.min(next.warn, next.mute - 5);
-      }
-      return next;
-    });
-    setSaved(false);
-  };
-
-  const handleSave = () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(thresholds));
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-  };
-
-  const handleReset = () => {
-    setThresholds(DEFAULTS);
-    setSaved(false);
-  };
-
-  // ── Audio prefs ─────────────────────────────────────────────────────────────
-  const [preferSystemAudio, setPreferSystemAudio] = useState(() =>
-    localStorage.getItem('shield_prefer_system_audio') === 'true',
-  );
-  const [autoStart, setAutoStart] = useState(() =>
-    localStorage.getItem('shield_auto_start') === 'true',
-  );
-
-  const saveAudioPrefs = () => {
-    localStorage.setItem('shield_prefer_system_audio', String(preferSystemAudio));
-    localStorage.setItem('shield_auto_start', String(autoStart));
-  };
+  }, []);
 
   // ── Delay Buffer & Live Intercept ───────────────────────────────────────────
   const [delaySeconds, setDelaySeconds] = useState<number>(() => loadPlaybackPrefs().delaySeconds);
@@ -495,65 +346,11 @@ const SettingsPage: React.FC = () => {
           </p>
         </Section>
 
-        {/* ── Audio Preferences ─────────────────────────────────────────────── */}
-        <Section
-          icon={<Mic className="h-4 w-4" />}
-          title="Audio Capture"
-          subtitle="Preferences for the native audio IPC bridge"
-        >
-          <div className="divide-y divide-white/4">
-            {/* Prefer system audio */}
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-start gap-3">
-                <MonitorSpeaker className="mt-0.5 h-4 w-4 shrink-0 text-white/50" />
-                <div>
-                  <p className="text-sm font-medium text-white/70">Prefer System Audio</p>
-                  <p className="text-xs text-white/50">
-                    Default capture source is System Audio Loopback instead of Microphone
-                  </p>
-                </div>
-              </div>
-              <Toggle
-                id="toggle-prefer-system-audio"
-                enabled={preferSystemAudio}
-                onChange={setPreferSystemAudio}
-              />
-            </div>
-
-            {/* Auto-start */}
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-start gap-3">
-                <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-white/50" />
-                <div>
-                  <p className="text-sm font-medium text-white/70">Auto-Start Capture</p>
-                  <p className="text-xs text-white/50">
-                    Automatically begin capturing when the Console page opens
-                  </p>
-                </div>
-              </div>
-              <Toggle
-                id="toggle-auto-start"
-                enabled={autoStart}
-                onChange={setAutoStart}
-              />
-            </div>
-          </div>
-
-          <button
-            id="save-audio-prefs-button"
-            onClick={saveAudioPrefs}
-            className="mt-4 flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70"
-          >
-            <Save className="h-3.5 w-3.5" />
-            Save Audio Preferences
-          </button>
-        </Section>
-
         {/* ── Live Intercept & Delay Buffer ─────────────────────────────────── */}
         <Section
           icon={<Clock className="h-4 w-4" />}
           title="Live Audio Intercept & Delay Buffer"
-          subtitle="Real-time prevention pipeline delay buffer configuration (Phase 2 Flagship)"
+          subtitle="Audio plays this many seconds late, so flagged speech is censored before anyone hears it"
         >
           <div className="divide-y divide-white/4">
             {/* Enable Intercept Buffer */}
@@ -563,7 +360,7 @@ const SettingsPage: React.FC = () => {
                 <div>
                   <p className="text-sm font-medium text-white/70">Enable Intercept Buffer</p>
                   <p className="text-xs text-white/50">
-                    Hold outgoing audio back in client-side ring buffer to replace flagged audio before playback
+                    Hold audio back for the delay below so flagged speech can be replaced before it plays. Off = no censoring.
                   </p>
                 </div>
               </div>
@@ -688,114 +485,54 @@ const SettingsPage: React.FC = () => {
           )}
         </Section>
 
-        {/* ── Moderation Thresholds ─────────────────────────────────────────── */}
+        {/* ── Decision Rules (read-only) ─────────────────────────────────── */}
         <Section
           icon={<Brain className="h-4 w-4" />}
-          title="Moderation Thresholds"
-          subtitle="Saved in this browser only — not sent to the backend"
+          title="Decision Rules"
+          subtitle="How the backend picks an action; set on the server, not here"
         >
-          <div className="mb-5 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-950/20 px-4 py-2.5">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-            <p className="text-xs text-amber-300/80">
-              These bands do not change live decisions yet. The backend decision engine uses its own
-              server-side thresholds (PIPELINE_TOXICITY_THRESHOLD, PIPELINE_FUSION_MUTE_THRESHOLD, … in
-              backend/.env).
-            </p>
-          </div>
-          {/* Visual band legend */}
-          <div className="mb-5 flex h-3 w-full overflow-hidden rounded-full">
-            <div
-              className="h-full"
-              style={{
-                width: `${thresholds.warn}%`,
-                background: 'linear-gradient(90deg, #10b981, #34d399)',
-              }}
-              title={`Safe: 0–${thresholds.warn}%`}
-            />
-            <div
-              className="h-full"
-              style={{
-                width: `${thresholds.mute - thresholds.warn}%`,
-                background: 'linear-gradient(90deg, #fbbf24, #f97316)',
-              }}
-              title={`Warn: ${thresholds.warn}–${thresholds.mute}%`}
-            />
-            <div
-              className="h-full"
-              style={{
-                width: `${thresholds.block - thresholds.mute}%`,
-                background: 'linear-gradient(90deg, #f97316, #ef4444)',
-              }}
-              title={`Mute: ${thresholds.mute}–${thresholds.block}%`}
-            />
-            <div
-              className="h-full flex-1"
-              style={{ background: '#ef4444' }}
-              title={`Block: ${thresholds.block}–100%`}
-            />
-          </div>
-
-          {/* Sliders */}
-          <div className="divide-y divide-white/4">
-            {BANDS.map((band) => (
-              <SliderRow
-                key={band.key}
-                label={band.label}
-                sublabel={band.sublabel}
-                value={thresholds[band.key]}
-                min={5}
-                max={95}
-                color={band.color}
-                textColor={band.textColor}
-                onChange={update(band.key)}
-              />
-            ))}
-          </div>
-
-          {/* Legend */}
-          <div className="mt-4 rounded-lg border border-white/6 bg-white/2 px-4 py-3">
-            <p className="text-xs leading-relaxed text-white/50">
-              Score &lt; <span className="font-bold text-emerald-400">{thresholds.warn}%</span> →{' '}
-              <span className="text-emerald-400">ALLOW</span>
-              &ensp;|&ensp;
-              {thresholds.warn}–{thresholds.mute}% →{' '}
-              <span className="text-amber-400">WARN</span>
-              &ensp;|&ensp;
-              {thresholds.mute}–{thresholds.block}% →{' '}
-              <span className="text-orange-400">MUTE</span>
-              &ensp;|&ensp;
-              &gt; <span className="font-bold text-red-400">{thresholds.block}%</span> →{' '}
-              <span className="text-red-400">BLOCK</span>
-            </p>
-          </div>
-
-          {/* Footer actions */}
-          <div className="mt-4 flex items-center justify-between">
-            <button
-              id="reset-thresholds-button"
-              onClick={handleReset}
-              className="text-xs text-white/50 underline-offset-2 transition hover:text-white/50 hover:underline"
-            >
-              Reset to defaults
-            </button>
-
-            <button
-              id="save-settings-button"
-              onClick={handleSave}
-              className={`flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-semibold transition-all ${
-                saved
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500'
-              }`}
-            >
-              {saved ? (
-                <CheckCircle className="h-3.5 w-3.5" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
+          <p className="mb-3 text-xs text-white/60">
+            Fusion = 0.4 × emotion + 0.6 × P(toxic).{' '}
+            {engineConfig
+              ? 'Values reported by the running backend.'
+              : 'Defaults shown: this backend does not report its settings.'}{' '}
+            Change them in <code className="text-white/70">backend/.env</code> (PIPELINE_TOXICITY_THRESHOLD,
+            PIPELINE_FUSION_MUTE_THRESHOLD, …) and restart the backend.
+          </p>
+          {engineConfig && (engineConfig.toxicityModel || engineConfig.asrFallback) && (
+            <div className="mb-3 flex gap-6 text-xs">
+              {engineConfig.toxicityModel && (
+                <p>
+                  <span className="text-white/50">Toxicity model </span>
+                  <span className="font-mono text-white/80">{engineConfig.toxicityModel}</span>
+                </p>
               )}
-              {saved ? 'Saved!' : 'Save Thresholds'}
-            </button>
-          </div>
+              {engineConfig.asrFallback && (
+                <p>
+                  <span className="text-white/50">Calm-speech transcription </span>
+                  <span className="font-mono text-white/80">{engineConfig.asrFallback}</span>
+                </p>
+              )}
+            </div>
+          )}
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="text-white/50">
+                <th className="pb-2 font-medium">Transcript</th>
+                <th className="pb-2 font-medium">When</th>
+                <th className="pb-2 text-right font-medium">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {rules.map((r) => (
+                <tr key={`${r.label}-${r.action}-${r.when}`}>
+                  <td className="py-1.5 text-white/80">{r.label}</td>
+                  <td className="py-1.5 font-mono text-white/60">{r.when}</td>
+                  <td className={`py-1.5 text-right font-bold ${r.color}`}>{r.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Section>
 
       </div>

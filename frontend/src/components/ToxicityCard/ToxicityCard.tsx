@@ -55,7 +55,7 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
     <div
       role="region"
       aria-label="Toxicity analysis"
-      className={`flex flex-col gap-4 rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 ${className}`}
+      className={`flex flex-col gap-4 rounded-xl border border-white/8 bg-white/3 p-5 ${className}`}
     >
       {/* Header */}
       <div className="flex items-center justify-between">

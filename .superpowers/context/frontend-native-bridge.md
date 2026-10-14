@@ -147,7 +147,7 @@ Apply the Settings page's delay-buffer preferences (`src/services/playbackConfig
 **Input**
 
 ```json
-{ "delaySeconds": 2.0, "interceptEnabled": true, "substitutionMode": "silence" | "beep" }
+{ "delaySeconds": 3.0, "interceptEnabled": true, "substitutionMode": "silence" | "beep" }
 ```
 
 **Output**: `void`; rejects with a message for `delaySeconds` outside 0.25–10 or an unknown mode.
@@ -308,7 +308,7 @@ The frontend provides operator controls for configuring client-side live interce
 
 | Preference Key | Description | Default |
 |----------------|-------------|---------|
-| `shield_delay_seconds` | Playback delay window (seconds) | `2.0` |
+| `shield_delay_seconds` | Playback delay window (seconds) | `3.0` (D19; was 2.0) |
 | `shield_intercept_mode` | Substitution mode (`silence` vs `beep`) | `silence` |
 | `shield_enable_intercept` | Toggle live prevention delay buffer | `true` |
 
