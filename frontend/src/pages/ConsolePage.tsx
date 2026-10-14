@@ -1,105 +1,86 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Shield, FlaskConical, Mic, MonitorSpeaker, Clock, Trash2 } from 'lucide-react';
+import { Send, Shield, ShieldAlert, ShieldOff, FlaskConical, Mic, MonitorSpeaker, RotateCw, Trash2 } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
 import { useDemoContext } from '../context/DemoContext';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import AudioSessionControls from '../components/AudioSessionControls';
 import ProcessingPipeline from '../components/ProcessingPipeline';
+import InputLevelMeter from '../components/InputLevelMeter';
+import { useAudioStreamContext } from '../context/AudioStreamContext';
 import { moderationApi } from '../services/api.service';
-import { loadPlaybackPrefs } from '../services/playbackConfig';
+import { useProtectionStatus } from '../hooks/useProtectionStatus';
+import type { ProtectionLevel } from '../utils/protectionStatus';
 import type { ModerationEvent } from '../types';
 import {
   formatTimestamp,
   SEVERITY_COLORS,
-  SEVERITY_LABELS,
   EMOTION_EMOJI,
   toxicityScore,
 } from '../utils/formatters';
 
-// ─── Risk Status Banner ───────────────────────────────────────────────────────
+// ─── Protection Status Banner ─────────────────────────────────────────────────
 
-function RiskBanner({ event }: { event: ModerationEvent | null }) {
+const LEVEL_STYLES: Record<ProtectionLevel, { bar: string; icon: string; title: string }> = {
+  protected: { bar: 'border-emerald-500/20 bg-emerald-950/20', icon: 'bg-emerald-500/20 text-emerald-400', title: 'text-emerald-400' },
+  idle: { bar: 'border-white/10 bg-white/3', icon: 'bg-white/10 text-white/60', title: 'text-white/80' },
+  warning: { bar: 'border-amber-500/30 bg-amber-950/30', icon: 'bg-amber-500/20 text-amber-400', title: 'text-amber-300' },
+  off: { bar: 'border-red-500/40 bg-red-950/50', icon: 'bg-red-500/20 text-red-400', title: 'text-red-300' },
+  demo: { bar: 'border-indigo-500/20 bg-indigo-950/30', icon: 'bg-indigo-500/20 text-indigo-400', title: 'text-indigo-300' },
+};
+
+/**
+ * Says whether speech is really being moderated right now (and if not, why),
+ * next to the latest decision. Never "all good" by default.
+ */
+function ProtectionBanner({ event }: { event: ModerationEvent | null }) {
+  const status = useProtectionStatus();
+  const style = LEVEL_STYLES[status.level];
   const isHighRisk = event && (event.severity === 'flag' || event.severity === 'mute');
   const toxPct = event ? Math.round(toxicityScore(event.toxicity) * 100) : 0;
-
-  // Intercept buffer preferences
-  const { delaySeconds: delaySec, interceptEnabled, substitutionMode } = loadPlaybackPrefs();
-  const interceptMode = substitutionMode === 'beep' ? 'BEEP' : 'SILENCE';
+  const Icon = status.level === 'off' ? ShieldOff : status.level === 'warning' ? ShieldAlert : Shield;
 
   return (
     <div
-      className={`flex items-center justify-between border-b px-6 py-3 transition-all duration-500 ${
-        isHighRisk
-          ? 'border-red-500/40 bg-red-950/50'
-          : 'border-emerald-500/20 bg-emerald-950/20'
-      }`}
+      role="status"
+      aria-live="polite"
+      className={`flex items-center justify-between gap-4 border-b px-6 py-3 transition-colors duration-500 ${style.bar}`}
     >
-      <div className="flex items-center gap-3">
-        <div
-          className={`flex h-7 w-7 items-center justify-center rounded ${
-            isHighRisk ? 'bg-red-500/20' : 'bg-emerald-500/20'
-          }`}
-        >
-          <Shield
-            className={`h-4 w-4 ${isHighRisk ? 'text-red-400' : 'text-emerald-400'}`}
-          />
+      <div className="flex min-w-0 items-center gap-3">
+        <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded ${style.icon}`}>
+          <Icon className="h-4 w-4" aria-hidden="true" />
         </div>
-        <div>
-          <p
-            className={`text-xs font-medium tracking-widest ${
-              isHighRisk ? 'text-red-400' : 'text-emerald-500'
-            }`}
-          >
-            {isHighRisk ? 'HIGH RISK DETECTED' : 'RISK POSTURE'}
-          </p>
-          <p
-            className={`text-base font-bold ${
-              isHighRisk ? 'text-red-300' : 'text-emerald-400'
-            }`}
-          >
-            {isHighRisk ? SEVERITY_LABELS[event.severity].toUpperCase() : 'SYSTEM NOMINAL'}
-          </p>
+        <div className="min-w-0">
+          <p className={`text-base font-bold tracking-wide ${style.title}`}>{status.title}</p>
+          <p className="text-xs text-white/60">{status.detail}</p>
         </div>
+        {status.canRetry && (
+          <button
+            id="retry-connection-button"
+            onClick={status.retry}
+            className="ml-2 flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+          >
+            <RotateCw className="h-3 w-3" aria-hidden="true" />
+            Retry
+          </button>
+        )}
       </div>
 
-      <div className="flex items-center gap-6 text-right">
-        {/* Live Intercept Status Badge */}
-        <div className="flex items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-950/40 px-3 py-1.5 text-left">
-          <Clock className="h-4 w-4 text-indigo-400" />
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold tracking-widest text-indigo-300 uppercase">
-                {interceptEnabled ? 'INTERCEPT ACTIVE' : 'PASSTHROUGH'}
-              </span>
-              {interceptEnabled && (
-                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 status-dot-live" />
-              )}
-            </div>
-            <p className="text-xs font-mono text-indigo-200">
-              {interceptEnabled ? `${delaySec.toFixed(1)}s Delay (${interceptMode})` : 'No Delay Buffer'}
-            </p>
-          </div>
-        </div>
-
+      <div className="flex shrink-0 items-center gap-6 text-right">
         <div>
-          <p className="text-xs font-medium tracking-widest text-white/30">TOXICITY</p>
+          <p className="text-xs font-medium tracking-widest text-white/50">TOXICITY</p>
           <p
             className={`text-xl font-black tabular-nums ${
               toxPct > 60 ? 'text-red-400' : toxPct > 30 ? 'text-amber-400' : 'text-emerald-400'
             }`}
           >
-            {toxPct}%
+            {event ? `${toxPct}%` : '—'}
           </p>
         </div>
         <div>
-          <p className="text-xs font-medium tracking-widest text-white/30">ACTION</p>
-          <p
-            className={`text-xl font-black ${
-              isHighRisk ? 'text-red-400' : 'text-emerald-400'
-            }`}
-          >
-            {event ? event.action.toUpperCase() : 'ALLOW'}
+          <p className="text-xs font-medium tracking-widest text-white/50">LAST ACTION</p>
+          <p className={`text-xl font-black ${isHighRisk ? 'text-red-400' : 'text-emerald-400'}`}>
+            {event ? event.action.toUpperCase() : '—'}
           </p>
         </div>
       </div>
@@ -210,8 +191,9 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
 
 const ConsolePage: React.FC = () => {
   const { events, latestEvent, addEvents, clearEvents } = useModerationContext();
-  const { activeSession, startSession, endSession } = useSessionContext();
+  const { activeSession, startSession, endSession, error: sessionError } = useSessionContext();
   const { isDemoMode, demoSessionId } = useDemoContext();
+  const capture = useAudioStreamContext();
   const { currentStage, elapsedMs } = useProcessingStatus(
     isDemoMode ? (demoSessionId ?? undefined) : activeSession?.id,
   );
@@ -226,8 +208,9 @@ const ConsolePage: React.FC = () => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [events]);
 
-  const handleSessionStart = async () => {
-    if (!isDemoMode && !activeSession) await startSession();
+  const handleSessionStart = async (): Promise<boolean> => {
+    if (isDemoMode || activeSession) return true;
+    return startSession();
   };
 
   const handleSessionStop = async () => {
@@ -258,8 +241,6 @@ const ConsolePage: React.FC = () => {
     }
   };
 
-  // Determine if a session is "running" (real or demo)
-  const isSessionActive = isDemoMode ? true : !!activeSession;
   const sessionLabel = isDemoMode
     ? `● demo — ${demoSessionId?.slice(0, 8) ?? 'running'}`
     : activeSession
@@ -272,7 +253,7 @@ const ConsolePage: React.FC = () => {
       {isDemoMode && <DemoBanner />}
 
       {/* Risk Banner */}
-      <RiskBanner event={latestEvent} />
+      <ProtectionBanner event={latestEvent} />
 
       {/* Two-column layout */}
       <div className="grid h-[calc(100vh-7rem)] grid-cols-[420px_1fr] divide-x divide-white/6">
@@ -286,14 +267,14 @@ const ConsolePage: React.FC = () => {
               <span className="text-xs text-white/25">{sessionLabel}</span>
             </div>
 
-            {/* Waveform visualizer */}
-            <div className="mb-3 flex h-16 items-center justify-center rounded-lg border border-white/6 bg-white/3">
-              {isSessionActive ? (
-                <div className="flex items-end gap-0.5 h-8">
+            {/* Real input level (demo: a labelled simulation, there is no audio) */}
+            <div className="mb-3 rounded-lg border border-white/6 bg-white/3 px-3 py-2.5">
+              {isDemoMode ? (
+                <div className="flex h-8 items-end justify-center gap-0.5" aria-label="Simulated audio" role="img">
                   {Array.from({ length: 28 }).map((_, i) => (
                     <div
                       key={i}
-                      className={`waveform-bar w-1 rounded-sm ${isDemoMode ? 'bg-indigo-500/70' : 'bg-indigo-500/70'}`}
+                      className="waveform-bar w-1 rounded-sm bg-indigo-500/70"
                       style={{
                         height: `${20 + Math.sin(i * 0.8) * 40}%`,
                         animationDuration: `${0.4 + (i % 5) * 0.1}s`,
@@ -303,7 +284,7 @@ const ConsolePage: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <p className="text-xs tabular-nums text-white/20">{'─'.repeat(32)}</p>
+                <InputLevelMeter active={capture.status === 'streaming' || capture.status === 'paused'} />
               )}
             </div>
 
@@ -316,6 +297,9 @@ const ConsolePage: React.FC = () => {
                 onSessionStart={handleSessionStart}
                 onSessionStop={handleSessionStop}
               />
+            )}
+            {!isDemoMode && sessionError && (
+              <p role="alert" className="mt-2 text-xs text-red-400">{sessionError}</p>
             )}
           </div>
 

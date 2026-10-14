@@ -11,14 +11,14 @@ import {
 } from 'lucide-react';
 import { useModerationContext } from '../context/ModerationContext';
 import { useSessionContext } from '../context/SessionContext';
-import { useAudioStream } from '../hooks/useAudioStream';
+import { useAudioStreamContext } from '../context/AudioStreamContext';
 import ModerationTimeline from '../components/ModerationTimeline';
 import EmotionChart from '../components/EmotionChart';
 import ToxicityChart from '../components/ToxicityChart';
 import ToxicityCard from '../components/ToxicityCard';
 import StatCard from '../components/StatCard';
 import AlertBanner from '../components/AlertBanner';
-import AudioWaveform from '../components/AudioWaveform';
+import InputLevelMeter from '../components/InputLevelMeter';
 import TranscriptViewer from '../components/TranscriptViewer';
 import DecisionCard from '../components/DecisionCard';
 import SystemStatus from '../components/SystemStatus';
@@ -77,15 +77,16 @@ function fallbackReason(severity: ModerationEvent['severity']): string {
 
 const DashboardPage: React.FC = () => {
   const { events, stats, latestEvent } = useModerationContext();
-  const { activeSession, startSession, endSession, isLoading } = useSessionContext();
+  const { activeSession, startSession, endSession, isLoading, error: sessionError } = useSessionContext();
   const {
+    status: captureStatus,
     isStreaming,
     startStreaming,
     stopStreaming,
     error: audioError,
     nativeError,
     warning: audioWarning,
-  } = useAudioStream();
+  } = useAudioStreamContext();
 
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<DashboardTab>('live');
@@ -123,7 +124,7 @@ const DashboardPage: React.FC = () => {
       : null;
 
   const handleStartSession = async () => {
-    await startSession();
+    if (!(await startSession())) return; // error shown below the header
     await startStreaming();
   };
 
@@ -183,9 +184,18 @@ const DashboardPage: React.FC = () => {
           </div>
           <div>
             <span className="text-slate-500 font-medium block">Status</span>
-            <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {activeSession.status === 'active' ? 'Live Streaming' : activeSession.status}
+            {/* Session open ≠ audio flowing: report what the capture is doing. */}
+            <span
+              className={`inline-flex items-center gap-1 font-semibold ${
+                isStreaming ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {isStreaming ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+              {isStreaming
+                ? 'Live Streaming'
+                : captureStatus === 'paused'
+                  ? 'Paused — not moderating'
+                  : 'Session open — capture stopped'}
             </span>
           </div>
           <div>
@@ -221,6 +231,12 @@ const DashboardPage: React.FC = () => {
         />
       )}
 
+      {sessionError && (
+        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-950/40 px-4 py-3 text-sm text-red-300">
+          {sessionError}
+        </div>
+      )}
+
       {/* ── Audio Error ───────────────────────────────────────────────── */}
       {nativeError ? (
         <NativeErrorBanner error={nativeError} />
@@ -236,10 +252,7 @@ const DashboardPage: React.FC = () => {
       {activeSession && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
-            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
-              Live Input Waveform
-            </p>
-            <AudioWaveform isStreaming={isStreaming} />
+            <InputLevelMeter active={isStreaming || captureStatus === 'paused'} />
           </div>
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-4">
             <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">

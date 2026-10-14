@@ -50,7 +50,8 @@ export function useSessions(enabled = true) {
 
   // ─── Start session ────────────────────────────────────────────────────────
 
-  const startSession = useCallback(async () => {
+  /** Resolves true when the session exists; on failure `error` says why. */
+  const startSession = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
     setError(null);
 
@@ -60,9 +61,10 @@ export function useSessions(enabled = true) {
     if (result.success) {
       setActiveSession(result.data);
       setSessions((prev) => [result.data, ...prev]);
-    } else {
-      setError(result.error.message);
+      return true;
     }
+    setError(`Could not start a session: ${result.error.message}`);
+    return false;
   }, []);
 
   // ─── End session ──────────────────────────────────────────────────────────

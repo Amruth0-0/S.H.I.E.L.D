@@ -14,7 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsService } from '../services/websocket.service';
 import { isTauri } from '../services/nativeAudioBridge';
 import { useNativeAudio } from './useNativeAudio';
-import { PcmFramer } from '../services/pcmFramer';
+import { PcmFramer, SEQ_HEADER_BYTES } from '../services/pcmFramer';
+import { pcm16Rms, publishLevel, resetLevel } from '../services/inputLevel';
 import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../types';
 
 type AudioStreamStatus = 'idle' | 'requesting' | 'streaming' | 'paused' | 'error';
@@ -112,6 +113,7 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
       // while the socket is down still consume a seq, so the backend sees
       // the gap as dropped frames, exactly like the native path.
       const framer = new PcmFramer(ctx.sampleRate, (frame) => {
+        publishLevel(pcm16Rms(new Uint8Array(frame, SEQ_HEADER_BYTES)));
         if (wsService.status === 'connected') wsService.sendBinary(frame);
       });
 
@@ -149,6 +151,7 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     contextRef.current = null;
     streamRef.current = null;
+    resetLevel();
     setStatus('idle');
   }, []);
 

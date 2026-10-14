@@ -7,8 +7,13 @@ The authoritative frontend implementation is:
 ```
 frontend/src/services/nativeAudioBridge.ts
 frontend/src/hooks/useNativeAudio.ts
-frontend/src/hooks/useAudioStream.ts   (entry point for all UI consumers)
+frontend/src/hooks/useAudioStream.ts   (one capture, owned by AudioStreamProvider)
+frontend/src/context/AudioStreamContext.tsx  (entry point for all UI consumers)
 ```
+
+Pages read capture state with `useAudioStreamContext()`. The provider sits above
+the routes (`App.tsx`) because `useAudioStream` stops capture when its owner
+unmounts: owned by a page, leaving that page silently stopped moderation.
 
 ---
 
@@ -31,6 +36,17 @@ nativeAudioBridge.ts (TypeScript)
       ▼
 WebSocket → FastAPI Backend
 ```
+
+---
+
+# Input level
+
+Both capture paths publish each frame's normalised RMS (`rms / 32768`, the
+backend energy VAD's scale, speech at ≥ 0.015 ≈ −36 dBFS) to
+`src/services/inputLevel.ts`; `chunk_processed` / `chunk_filtered` mark what the
+backend heard. `components/InputLevelMeter` shows the level against that mark
+and warns when the input stays below it for 5 s, or when the backend has heard
+no speech for 10 s. Tests: `src/services/__tests__/inputLevel.test.ts`.
 
 ---
 

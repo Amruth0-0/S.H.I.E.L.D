@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
+import { pcm16Rms, publishLevel, resetLevel } from '../services/inputLevel';
 import { wsService } from '../services/websocket.service';
 import {
   recordCaptureTimestamp,
@@ -123,10 +124,11 @@ export function useNativeAudio(): UseNativeAudioReturn {
         // The chunk is in the shell's delay buffer whether or not we
         // forward it, so always record its capture time.
         recordCaptureTimestamp(chunk.seq, chunk.capture_ts);
+        const pcm = new Uint8Array(chunk.data);
+        publishLevel(pcm16Rms(pcm));
         if (isPausedRef.current) return;
         if (wsService.status === 'connected') {
           // Binary frame = [uint32 LE seq][PCM payload] (see backend wire contract)
-          const pcm = new Uint8Array(chunk.data);
           const buf = new ArrayBuffer(4 + pcm.byteLength);
           new DataView(buf).setUint32(0, chunk.seq >>> 0, true);
           new Uint8Array(buf, 4).set(pcm);
@@ -162,6 +164,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     decisionBridgeRef.current?.();
     decisionBridgeRef.current = null;
     isPausedRef.current = false;
+    resetLevel();
     setStatus('idle');
     setNativeError(null);
     setNativeWarning(null);

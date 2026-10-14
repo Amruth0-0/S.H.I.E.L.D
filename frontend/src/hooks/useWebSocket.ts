@@ -1,20 +1,18 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { wsService } from '../services/websocket.service';
+import { useEffect, useState, useCallback } from 'react';
+import { wsService, type WsServerError } from '../services/websocket.service';
 import { authenticatedWsUrl } from '../services/wsAuth';
 import type { ConnectionStatus, WsMessageType } from '../types';
 
 /**
  * useWebSocket
  *
- * Connects to the backend WebSocket and exposes connection status.
- * Manages the lifecycle: connect on mount, disconnect on unmount.
+ * Exposes the shared WebSocket's status and send/subscribe helpers.
  *
- * - On mount it opens the generic base URL (`/ws?token=<JWT>`) which is
- *   sufficient for non-audio control messages (skipped when signed out).
- * - Call `reconnectToSession(sessionId)` after creating a REST session to
- *   upgrade the connection to the session-scoped audio endpoint:
- *   `ws://host/ws/audio/{sessionId}?token=<JWT access token>`
- *   (SessionContext does this automatically when `activeSession` changes.)
+ * It does not open a connection: SessionContext owns that (the generic
+ * `/ws?token=<JWT>` control channel when signed in, the session-scoped
+ * `/ws/audio/{sessionId}` endpoint while a session is active). A hook that
+ * connected on mount replaced the session socket whenever a component using
+ * it mounted mid-session.
  *
  * All components should use this hook instead of interacting with
  * wsService directly.
@@ -23,21 +21,25 @@ export function useWebSocket() {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
     wsService.status as ConnectionStatus,
   );
-  const connectedRef = useRef(false);
+  const [gaveUp, setGaveUp] = useState(wsService.gaveUp);
+  const [serverError, setServerError] = useState<WsServerError | null>(wsService.serverError);
 
   useEffect(() => {
-    if (!connectedRef.current) {
-      connectedRef.current = true;
-      void authenticatedWsUrl('/ws').then((url) => {
-        if (url) wsService.connect({ url });
-      });
-    }
-
-    const cleanup = wsService.onStatusChange((status) => {
+    const sync = (status: string) => {
       setConnectionStatus(status as ConnectionStatus);
-    });
-
-    return cleanup;
+      setGaveUp(wsService.gaveUp);
+      setServerError(wsService.serverError);
+    };
+    sync(wsService.status);
+    const offStatus = wsService.onStatusChange(sync);
+    // The backend's `error` message (e.g. models_unavailable) arrives before its close.
+    const offError = wsService.on('error', () => setServerError(wsService.serverError));
+    const offHello = wsService.on('connection_established', () => setServerError(null));
+    return () => {
+      offStatus();
+      offError();
+      offHello();
+    };
   }, []);
 
   /** Subscribe to typed WS message events. Returns an unsubscribe function. */
@@ -58,6 +60,9 @@ export function useWebSocket() {
     wsService.sendBinary(data);
   }, []);
 
+  /** Try again now after the service gave up (a "Retry" button). */
+  const retry = useCallback(() => wsService.retryNow(), []);
+
   /**
    * Reconnect to a session-scoped audio endpoint.
    *
@@ -65,10 +70,11 @@ export function useWebSocket() {
    * All existing listeners are preserved across the reconnect.
    */
   const reconnectToSession = useCallback((sessionId: string) => {
-    void authenticatedWsUrl(`/ws/audio/${sessionId}`).then((url) => {
-      if (url) wsService.reconnect(url);
+    const refreshUrl = () => authenticatedWsUrl(`/ws/audio/${sessionId}`);
+    void refreshUrl().then((url) => {
+      if (url) wsService.reconnect(url, refreshUrl);
     });
   }, []);
 
-  return { connectionStatus, subscribe, send, sendBinary, reconnectToSession };
+  return { connectionStatus, gaveUp, serverError, subscribe, send, sendBinary, retry, reconnectToSession };
 }

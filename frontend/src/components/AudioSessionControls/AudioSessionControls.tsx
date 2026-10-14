@@ -8,14 +8,15 @@ import {
   AlertTriangle,
   Info,
 } from 'lucide-react';
-import { useAudioStream } from '../../hooks/useAudioStream';
+import { useAudioStreamContext } from '../../context/AudioStreamContext';
 import { isTauri } from '../../services/nativeAudioBridge';
 import { nativeErrorGuidance } from '../../services/audioDeviceGuidance';
 import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../../types';
 import Loader from '../Loader';
 
 interface AudioSessionControlsProps {
-  onSessionStart?: () => Promise<void>;
+  /** Creates/reuses the backend session; capture starts only when it resolves true. */
+  onSessionStart?: () => Promise<boolean>;
   onSessionStop?: () => Promise<void>;
 }
 
@@ -58,14 +59,16 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
     startStreaming,
     pauseStreaming,
     stopStreaming,
-  } = useAudioStream();
+  } = useAudioStreamContext();
 
   const isRequesting = status === 'requesting';
   const isPaused = status === 'paused';
   const isError = status === 'error';
 
   const handleStart = async () => {
-    await onSessionStart?.();
+    // Never capture without a session: in Tauri the audio would still play
+    // through the delay buffer, unmoderated.
+    if (onSessionStart && !(await onSessionStart())) return;
     await startStreaming(selectedSource);
   };
 
