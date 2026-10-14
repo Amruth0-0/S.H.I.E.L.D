@@ -47,7 +47,8 @@ cp .env.example .env            # then set JWT_SECRET_KEY / AUTH_SECRET_TOKEN
 HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-`GET /health` reports whether each model loaded (`"ready": true`). Swagger UI is at
+`GET /health` reports whether each model loaded (`"ready": true`) and the decision
+settings in effect (`pipeline.config`). Swagger UI is at
 `/docs`. Set `PIPELINE_MODE=mock` to run with deterministic mock models.
 
 ## Configuration
