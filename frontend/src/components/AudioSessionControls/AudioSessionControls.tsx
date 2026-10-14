@@ -188,7 +188,8 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
               className="flex flex-1 items-center justify-center gap-2 rounded-md border border-white/12 py-2.5 text-sm font-semibold text-white/60 transition hover:border-white/25 hover:text-white/80"
             >
               {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-              {isPaused ? 'Resume' : 'Pause'}
+              {/* Pausing stops moderation only: audio keeps playing, uncensored. */}
+              {isPaused ? 'Resume moderation' : 'Pause moderation'}
             </button>
             <button
               id="stop-session-button"

@@ -86,7 +86,12 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
   }
 
   return (
-    <div className={`flex items-center gap-0 ${compact ? '' : 'px-1 py-2'}`} role="status" aria-label="Processing pipeline">
+    <div
+      // Wraps rather than scrolls: the Console column is 420 px and clipped the last stages.
+      className={`flex flex-wrap items-center gap-y-1 ${compact ? '' : 'px-1 py-2'}`}
+      role="status"
+      aria-label="Processing pipeline"
+    >
       {STAGES.map((stage, idx) => {
         const stageStatus = getStageStatus(stage.id, currentStage);
         const isActive = stageStatus === 'active';

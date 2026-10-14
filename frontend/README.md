@@ -43,13 +43,12 @@ npx tsc --noEmit
 
 | Route | Page | Description |
 |-------|------|-------------|
-| `/` | Home | Landing page with animated background + demo CTA |
-| `/console` | Live Console | Compact two-column moderation view: waveform + timeline |
+| `/` | Home | What the system does (3 s delay buffer, pipeline) + demo CTA |
+| `/console` | Live Console | Protection status, input level meter, controls and the live feed |
 | `/dashboard` | Live Dashboard | Feature-rich view: emotion/toxicity charts, tabbed detail panels, export |
 | `/upload` | Upload | Drag-and-drop audio file analysis (`POST /sessions/{id}/analyze`): every decision with its time range, a "nothing to moderate" state, retryable errors |
 | `/analytics` | Analytics | Persisted totals, daily trend and top sessions (`/analytics/*`) plus live-feed charts |
-| `/sessions` | Sessions | The caller's live sessions (`GET /sessions`); past sessions are under History |
-| `/sessions/:id` | Session Detail | Persisted decisions for one session (`GET /sessions/{id}/events`) |
+| `/sessions`, `/sessions/:id` | — | Redirect to `/history`, `/history/:id` (the old Sessions pages were removed) |
 | `/history` | History | Paginated past sessions and decisions (`/history/*`) |
 | `/settings` | Settings | Backend + model health (`GET /health`), delay buffer, output device, demo mode |
 
@@ -64,6 +63,7 @@ the backend's response into the UI type, so pages never see raw shapes:
 | `POST /sessions/{id}/analyze` | `moderationApi.uploadFile` | raw file body; refresh-on-401 like `apiFetch`; 413 / 415 / 503 mapped to actionable text (`uploadErrorMessage`) |
 | `GET /analytics/sessions/summary` | `normaliseSummaryRow` (`analytics.service.ts`) | pandas output: `total_decisions: null`, `is_active: 0/1`, `ended_at: "NaT"` |
 | `GET /health` | `modelServiceStates` (`useSystemStatus.ts`) | reads `pipeline.models.{ser,asr,toxicity}`; mock models show as Degraded |
+| `GET /health` | `parseEngineConfig` (`useHealthCheck.ts`) | reads `pipeline.config` **if present** (not sent yet) for Settings → Decision Rules; without it the defaults are shown and labelled as such |
 
 Errors use FastAPI's `detail` (422 validation lists are joined); a bare 5xx or
 an unreachable backend gets a status-specific message (`errorMessageFor`,
@@ -128,6 +128,25 @@ over 64 KiB (close 1009) and odd-length PCM frames (close 1003).
   `{type: "error"}` message (e.g. `models_unavailable`) is kept as
   `serverError` and shown on the Console.
 - Tests: `src/services/__tests__/websocketService.test.ts`.
+
+### Proposed backend change: engine settings in `/health`
+
+Settings → Decision Rules can show the running backend's real settings once
+`/health` adds them (frontend already reads it; backend not changed here):
+
+```json
+"pipeline": { "mode": "real", "ready": true, "models": { },
+  "config": { "toxicity_model": "spoken", "asr_fallback": "idle",
+              "toxicity_threshold": 0.7, "offensive_threshold": 0.5,
+              "fusion_mute_threshold": 0.7, "fusion_mask_threshold": 0.55,
+              "toxic_mask_ignores_emotion": false } }
+```
+
+Source: `PIPELINE_TOXICITY_MODEL`, `PIPELINE_ASR_FALLBACK`,
+`PIPELINE_TOXICITY_THRESHOLD`, `PIPELINE_OFFENSIVE_THRESHOLD`,
+`PIPELINE_FUSION_MUTE_THRESHOLD` (or the thresholds file's `fusion_theta`),
+`PIPELINE_FUSION_MASK_THRESHOLD`, `PIPELINE_TOXIC_MASK_IGNORES_EMOTION`
+(`backend/app/config.py`), e.g. in `PipelineRuntime.describe()`.
 
 ### Protection status
 
@@ -237,7 +256,7 @@ A failed switch is shown under the button and the window is put back.
 ```
 src/
 ├── components/          # Reusable UI components (each in own folder + index.ts)
-│   ├── layout/          # AppLayout, Navbar, Sidebar, TopBar
+│   ├── layout/          # AppLayout (swaps in OverlayView in overlay mode), Navbar
 │   ├── AudioWaveform/   # Animated waveform bars
 │   ├── EmotionChart/    # Recharts line chart of 7 emotions
 │   ├── ToxicityChart/   # Recharts area chart of toxicity score
@@ -270,3 +289,13 @@ npm test           # vitest (jsdom)
 npx tsc -b         # Type-check only
 cd src-tauri && cargo test   # native shell tests
 ```
+
+Bundle: Login, Home and the Live Console are in the main chunk (~306 kB,
+95 kB gzip); Dashboard, Upload, History, Analytics and Settings load on first
+visit (`React.lazy` in `routes.tsx`), and recharts comes with them.
+
+Test coverage worth knowing: WebSocket reconnect and token refresh
+(`websocketService.test.ts`, `http.test.ts`), the live feed's dedupe, order and
+200-event cap (`useModerationEvents.test.ts`), the Console status line
+(`protectionStatus.test.ts`), the input meter (`inputLevel.test.ts`) and
+capture surviving navigation and sign-out (`AudioStreamContext.test.tsx`).

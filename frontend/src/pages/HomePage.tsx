@@ -17,36 +17,38 @@ const PIPELINE: PipelineStep[] = [
     index: '01',
     icon: <Mic className="h-4 w-4" />,
     title: 'Capture',
-    description: 'Native OS audio via Tauri IPC (mic + system loopback)',
+    description: 'The desktop app records mic or call audio and holds it in a 3 s delay buffer',
     color: 'text-indigo-400',
   },
   {
     index: '02',
     icon: <Brain className="h-4 w-4" />,
     title: 'Detect',
-    description: 'Speech emotion recognition (SER) — 9 emotion classes',
+    description: 'Speech emotion recognition (7 emotions) spots angry or tense speech',
     color: 'text-violet-400',
   },
   {
     index: '03',
     icon: <Zap className="h-4 w-4" />,
     title: 'Transcribe',
-    description: 'Whisper ASR for high-risk audio segments',
+    description: 'Whisper turns tense speech into text (and calm speech when the CPU is idle)',
     color: 'text-blue-400',
   },
   {
     index: '04',
     icon: <Shield className="h-4 w-4" />,
     title: 'Decide',
-    description: 'Toxicity classification + decision engine (8 categories)',
+    description: 'Toxicity (toxic / offensive / safe) + emotion → allow, warn, mask (beep) or mute, before the delayed audio plays',
     color: 'text-cyan-400',
   },
 ];
 
+// Measured on the demo laptop (manual end-to-end test, 2026-10-13: p95 383 ms;
+// live eval 2026-10-09: p95 421 ms). Only measured numbers (decisions.md D3).
 const STATS = [
-  { value: '< 2s', label: 'PER-UTTERANCE LATENCY' },
-  { value: '9', label: 'EMOTION CLASSES' },
-  { value: '8', label: 'TOXICITY CATEGORIES' },
+  { value: '3 s', label: 'DELAY BEFORE PLAYBACK' },
+  { value: '≈ 0.4 s', label: 'P95 DECISION TIME' },
+  { value: '7', label: 'EMOTION CLASSES' },
 ];
 
 const HomePage: React.FC = () => {
@@ -93,12 +95,12 @@ const HomePage: React.FC = () => {
             </h1>
 
             <p className="mt-6 max-w-md text-sm leading-relaxed text-white/50">
-              S.H.I.E.L.D. is an AI-powered voice moderation platform for safer online
-              communication. A multi-stage pipeline —{' '}
+              S.H.I.E.L.D. moderates live voice before anyone hears it. The desktop app plays
+              audio <span className="text-white/80">3 seconds late</span>; in that window{' '}
               <span className="text-white/70">emotion</span> →{' '}
               <span className="text-white/70">transcription</span> →{' '}
-              <span className="text-white/70">toxicity</span> — guards live conversations at
-              low latency.
+              <span className="text-white/70">toxicity</span> decide, and abusive words are
+              beeped or silenced before they play.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -139,7 +141,7 @@ const HomePage: React.FC = () => {
             {/* Demo callout */}
             <p className="mt-3 text-xs text-white/50">
               <span className="text-indigo-400">↑</span>{' '}
-              No backend required — runs entirely in the browser
+              Demo: a scripted conversation, no microphone needed
             </p>
 
             {/* Stats */}

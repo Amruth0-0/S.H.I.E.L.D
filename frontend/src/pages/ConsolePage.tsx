@@ -16,6 +16,7 @@ import type { ModerationEvent } from '../types';
 import {
   formatTimestamp,
   SEVERITY_COLORS,
+  ACTION_TEXT_COLORS,
   EMOTION_EMOJI,
   EMOTION_LABELS,
   toxicityScore,
@@ -118,7 +119,7 @@ function DemoActiveSource() {
           <p className="text-xs font-semibold text-indigo-300">Demo Mode Active</p>
           <p className="mt-0.5 text-xs text-indigo-300/60">
             Audio is simulated. Events are generated automatically from a scripted
-            gaming voice-chat scenario — escalation through safe, warn, flag, and mute stages.
+            gaming voice-chat scenario that escalates through allow, warn, mask and mute.
           </p>
         </div>
       </div>
@@ -185,7 +186,7 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
             {Math.round(toxicityScore(event.toxicity) * 100)}%
           </span>
           <span
-            className={`rounded px-1.5 py-0.5 font-medium uppercase tracking-wider ${SEVERITY_COLORS[event.severity]}`}
+            className={`rounded px-1.5 py-0.5 font-medium uppercase tracking-wider ${ACTION_TEXT_COLORS[event.action] ?? SEVERITY_COLORS[event.severity]}`}
           >
             {event.action}
           </span>
@@ -318,7 +319,7 @@ const ConsolePage: React.FC = () => {
           {/* Processing Pipeline Strip */}
           <div className="border-b border-white/6 px-5 py-3">
             <p className="mb-2 text-xs font-medium tracking-widest text-white/50">PIPELINE</p>
-            <div className="overflow-x-auto">
+            <div>
               <ProcessingPipeline
                 currentStage={currentStage}
                 elapsedMs={elapsedMs}

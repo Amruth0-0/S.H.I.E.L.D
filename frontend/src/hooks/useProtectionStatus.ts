@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useAudioStreamContext } from '../context/AudioStreamContext';
 import { useDemoContext } from '../context/DemoContext';
 import { useSessionContext } from '../context/SessionContext';
@@ -14,7 +15,8 @@ export function useProtectionStatus(): ProtectionStatus & { retry: () => void } 
   const { connectionStatus, gaveUp, serverError, retry: retryWs } = useWebSocket();
   const { activeSession, error: sessionError } = useSessionContext();
   const capture = useAudioStreamContext();
-  const prefs = loadPlaybackPrefs();
+  // Read once per mount: Settings (where they change) is another page.
+  const prefs = useMemo(loadPlaybackPrefs, []);
 
   const status = protectionStatus({
     isDemoMode,

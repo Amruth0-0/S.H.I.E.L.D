@@ -38,9 +38,9 @@ function fmtMs(ms: number): string {
 const ACTION_COLORS: Record<string, string> = {
   allow: 'bg-emerald-500/15 text-emerald-400',
   warn:  'bg-amber-500/15 text-amber-400',
-  mute:  'bg-orange-500/15 text-orange-400',
-  mask:  'bg-violet-500/15 text-violet-400',
-  flag:  'bg-red-500/15 text-red-400',
+  mute:  'bg-red-500/15 text-red-400',
+  mask:  'bg-purple-500/15 text-purple-400',
+  flag:  'bg-orange-500/15 text-orange-400',
 };
 
 // ── Decision row ──────────────────────────────────────────────────────────────

@@ -1,20 +1,28 @@
-import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import React, { lazy } from 'react';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute from './components/Auth/ProtectedRoute';
 import RequiresAccount from './components/Auth/RequiresAccount';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import ConsolePage from './pages/ConsolePage';
-import DashboardPage from './pages/DashboardPage';
-import UploadPage from './pages/UploadPage';
-import SessionsPage from './pages/SessionsPage';
-import SessionDetailPage from './pages/SessionDetailPage';
-import HistoryPage from './pages/HistoryPage';
-import HistoryDetailPage from './pages/HistoryDetailPage';
-import AnalyticsPage from './pages/AnalyticsPage';
-import SettingsPage from './pages/SettingsPage';
+
+// Chart-heavy and secondary pages load on first visit (recharts is most of the
+// bundle); Login, Home and the Live Console stay in the main chunk.
+// AppLayout wraps the page in <Suspense>, so the navbar stays up while loading.
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const UploadPage = lazy(() => import('./pages/UploadPage'));
+const HistoryPage = lazy(() => import('./pages/HistoryPage'));
+const HistoryDetailPage = lazy(() => import('./pages/HistoryDetailPage'));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import NotFoundPage from './pages/NotFoundPage';
+
+/** `/sessions/:id` → `/history/:id`. */
+function SessionRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/history/${id ?? ''}`} replace />;
+}
 
 const AppRoutes: React.FC = () => {
   return (
@@ -39,10 +47,6 @@ const AppRoutes: React.FC = () => {
 
           {/* Saved data: a guest demo gets a "sign in" page instead */}
           <Route element={<RequiresAccount />}>
-            {/* Legacy sessions routes (kept for backward compat) */}
-            <Route path="sessions" element={<SessionsPage />} />
-            <Route path="sessions/:id" element={<SessionDetailPage />} />
-
             {/* History browser (backed by /history API with auth) */}
             <Route path="history" element={<HistoryPage />} />
             <Route path="history/:id" element={<HistoryDetailPage />} />
@@ -55,6 +59,10 @@ const AppRoutes: React.FC = () => {
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Route>
+
+      {/* Old Sessions pages: History shows the same sessions, saved */}
+      <Route path="/sessions" element={<Navigate to="/history" replace />} />
+      <Route path="/sessions/:id" element={<SessionRedirect />} />
 
       {/* Redirect /register → /login (combined page handles both modes) */}
       <Route path="/register" element={<Navigate to="/login" replace />} />

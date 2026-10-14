@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { Suspense, useSyncExternalStore } from 'react';
 import { Outlet } from 'react-router-dom';
 import Navbar from './Navbar';
 import OverlayView from '../OverlayView';
@@ -27,7 +27,15 @@ const AppLayout: React.FC = () => {
         className="flex-1 overflow-y-auto"
         aria-label="Page content"
       >
-        <Outlet />
+        <Suspense
+          fallback={
+            <p role="status" className="px-8 py-10 text-xs text-white/50">
+              Loading…
+            </p>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

@@ -86,10 +86,10 @@ restart the app.
 
 | Page | Use it to |
 |------|-----------|
-| **Live Console** (`/console`) | Start or stop capture; watch the waveform and the decision timeline. **Clear** empties the on-screen feed; saved sessions stay in Sessions / History |
+| **Live Console** (`/console`) | Start or stop capture; the status line says whether speech is really being moderated, the input meter whether the mic is loud enough. **Clear** empties the on-screen feed; saved sessions stay in History |
 | **Live Dashboard** (`/dashboard`) | Emotion and toxicity charts, event details, export |
 | **Upload** (`/upload`) | Analyse a recorded file (≤ 25 MB, ≤ 120 s) through the same pipeline |
-| **Sessions** (`/sessions`) | Past sessions; open one for its event log and transcripts |
+| **History** (`/history`) | Past sessions; open one for its decisions and transcripts (`/sessions` links redirect here) |
 | **Analytics** (`/analytics`) | Emotion and toxicity trends across sessions |
 | **Settings** (`/settings`) | Backend health, delay length, output device |
 

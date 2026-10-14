@@ -3,6 +3,20 @@ import { healthApi } from '../services/api.service';
 
 const POLL_INTERVAL_MS = 15_000;
 
+/**
+ * Engine settings, when the backend reports them as /health `pipeline.config`
+ * (not sent yet; proposed backend change, see SettingsPage "Decision Rules").
+ */
+export interface EngineConfig {
+  toxicityModel?: string;
+  asrFallback?: string;
+  toxicityThreshold?: number;
+  offensiveThreshold?: number;
+  fusionMuteThreshold?: number;
+  fusionMaskThreshold?: number;
+  toxicMaskIgnoresEmotion?: boolean;
+}
+
 export interface HealthState {
   isOnline: boolean;
   latencyMs: number | null;
@@ -14,6 +28,8 @@ export interface HealthState {
   modelsReady: boolean | null;
   /** /health `pipeline.mode`: "real" or "mock" (null when unknown/offline). */
   pipelineMode: string | null;
+  /** /health `pipeline.config` (null when the backend does not report it). */
+  engineConfig: EngineConfig | null;
 }
 
 const INITIAL: HealthState = {
@@ -24,7 +40,26 @@ const INITIAL: HealthState = {
   hasChecked: false,
   modelsReady: null,
   pipelineMode: null,
+  engineConfig: null,
 };
+
+const num = (v: unknown) => (typeof v === 'number' ? v : undefined);
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+/** Snake_case /health `pipeline.config` → EngineConfig; null when absent. */
+export function parseEngineConfig(raw: unknown): EngineConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  return {
+    toxicityModel: str(c.toxicity_model),
+    asrFallback: str(c.asr_fallback),
+    toxicityThreshold: num(c.toxicity_threshold),
+    offensiveThreshold: num(c.offensive_threshold),
+    fusionMuteThreshold: num(c.fusion_mute_threshold),
+    fusionMaskThreshold: num(c.fusion_mask_threshold),
+    toxicMaskIgnoresEmotion: typeof c.toxic_mask_ignores_emotion === 'boolean' ? c.toxic_mask_ignores_emotion : undefined,
+  };
+}
 
 // ─── Shared poller ────────────────────────────────────────────────────────────
 // One GET /health every 15 s for the whole app, however many components read it
@@ -45,7 +80,7 @@ async function check(): Promise<void> {
   const result = await healthApi.check();
 
   if (result.success) {
-    const pipeline = (result.data as { pipeline?: { ready?: boolean; mode?: string } }).pipeline;
+    const pipeline = (result.data as { pipeline?: { ready?: boolean; mode?: string; config?: unknown } }).pipeline;
     setState({
       isOnline: true,
       latencyMs: result.data.latencyMs,
@@ -54,6 +89,7 @@ async function check(): Promise<void> {
       hasChecked: true,
       modelsReady: typeof pipeline?.ready === 'boolean' ? pipeline.ready : null,
       pipelineMode: pipeline?.mode ?? null,
+      engineConfig: parseEngineConfig(pipeline?.config),
     });
   } else {
     setState({
@@ -64,6 +100,7 @@ async function check(): Promise<void> {
       hasChecked: true,
       modelsReady: null,
       pipelineMode: null,
+      engineConfig: null,
     });
   }
 }

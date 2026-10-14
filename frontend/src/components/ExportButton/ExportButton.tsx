@@ -167,7 +167,7 @@ const ExportButton: React.FC<ExportButtonProps> = ({
               onClick={() => handleExport('txt')}
               className="flex w-full items-center gap-3 border-t border-white/6 px-4 py-3 text-sm text-white/60 transition hover:bg-white/5 hover:text-white"
             >
-              <FileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              <FileText className="h-4 w-4 text-white/60" aria-hidden="true" />
               Text report
             </button>
           </div>

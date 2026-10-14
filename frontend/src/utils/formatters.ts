@@ -65,7 +65,8 @@ export const SEVERITY_BG: Record<Severity, string> = {
 };
 
 // ─── Action Colours ──────────────────────────────────────────────────────────
-// One colour per decision action, used by every page and chart.
+// One colour per decision action, used by every page and chart:
+// allow green, warn amber, mask purple, mute red, flag (for review) orange.
 
 export const ACTION_HEX: Record<string, string> = {
   allow: '#34d399',
@@ -95,8 +96,6 @@ export const EMOTION_LABELS: Record<Emotion, string> = {
   happy: 'Happy',
   disgust: 'Disgust',
   surprise: 'Surprise',
-  contempt: 'Contempt',
-  excited: 'Excited',
 };
 
 export const EMOTION_COLORS: Record<Emotion, string> = {
@@ -107,8 +106,6 @@ export const EMOTION_COLORS: Record<Emotion, string> = {
   happy: '#34d399',
   disgust: '#f59e0b',
   surprise: '#fb923c',
-  contempt: '#6366f1',
-  excited: '#22d3ee',
 };
 
 export const EMOTION_EMOJI: Record<Emotion, string> = {
@@ -119,8 +116,6 @@ export const EMOTION_EMOJI: Record<Emotion, string> = {
   happy: '😊',
   disgust: '🤢',
   surprise: '😲',
-  contempt: '😒',
-  excited: '🤩',
 };
 
 // ─── Toxicity Helpers ─────────────────────────────────────────────────────────

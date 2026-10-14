@@ -2,6 +2,7 @@
 
 export type Severity = 'safe' | 'warn' | 'flag' | 'mute';
 
+/** The 7 SER classes (backend names fearful/surprised arrive as fear/surprise). */
 export type Emotion =
   | 'neutral'
   | 'angry'
@@ -9,9 +10,7 @@ export type Emotion =
   | 'sad'
   | 'happy'
   | 'disgust'
-  | 'surprise'
-  | 'contempt'
-  | 'excited';
+  | 'surprise';
 
 export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify' | 'flag_for_review';
 
@@ -28,7 +27,7 @@ export interface EmotionPrediction {
 }
 
 export interface ToxicityPrediction {
-  label: string;      // "toxic" | "hate_speech" | "threat" | "harassment" | "safe"
+  label: string;      // "toxic" | "offensive" | "safe" | "unknown" (backend labels)
   confidence: number; // 0–1
   timestamp: string;
   isToxic?: boolean;
@@ -56,7 +55,6 @@ export interface ModerationEvent {
   action: ModerationAction;
   actionTaken?: ModerationAction;
   latencyMs?: number;
-  audioUrl?: string;
   startSec?: number;
   endSec?: number;
   /** Decision engine explanation (backend `ModerationDecision.reason`). */
@@ -163,18 +161,8 @@ export interface ChartDataPoint {
   label?: string;
 }
 
-export interface EmotionChartPoint {
-  time: string;
-  angry: number;
-  fear: number;
-  sad: number;
-  happy: number;
-  neutral: number;
-  disgust: number;
-  surprise: number;
-  contempt: number;
-  excited: number;
-}
+/** One utterance: its dominant emotion's confidence; null for the other emotions. */
+export type EmotionChartPoint = { time: string } & Record<Emotion, number | null>;
 
 // ─── Native Audio / Tauri IPC ────────────────────────────────────────────────
 
