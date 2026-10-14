@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { MessageSquare } from 'lucide-react';
 import type { ModerationEvent } from '../../types';
-import { formatTimestamp, SEVERITY_COLORS } from '../../utils/formatters';
+import { formatTimestamp, SEVERITY_COLORS, toxicityScore } from '../../utils/formatters';
 
 interface TranscriptViewerProps {
   /** Ordered list of moderation events to display as timestamped transcript lines */
@@ -90,14 +90,14 @@ const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
               {/* Toxicity pct */}
               <span
                 className={`ml-auto shrink-0 text-xs tabular-nums ${
-                  event.toxicity.confidence > 0.6
+                  toxicityScore(event.toxicity) > 0.6
                     ? 'text-red-400'
-                    : event.toxicity.confidence > 0.3
+                    : toxicityScore(event.toxicity) > 0.3
                       ? 'text-amber-400'
                       : 'text-white/25'
                 }`}
               >
-                {Math.round(event.toxicity.confidence * 100)}% toxic
+                {Math.round(toxicityScore(event.toxicity) * 100)}% toxic
               </span>
             </div>
 

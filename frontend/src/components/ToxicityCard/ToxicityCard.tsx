@@ -1,7 +1,7 @@
 import React from 'react';
 import { Zap } from 'lucide-react';
 import type { ToxicityPrediction } from '../../types';
-import { getToxicityColor, formatPercent } from '../../utils/formatters';
+import { getToxicityColor, formatPercent, toxicityScore } from '../../utils/formatters';
 
 interface ToxicityCardProps {
   toxicity?: ToxicityPrediction;
@@ -30,8 +30,9 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
     );
   }
 
-  const pct = Math.round(toxicity.confidence * 100);
-  const barColorClass = getToxicityColor(toxicity.confidence);
+  const score = toxicityScore(toxicity);
+  const pct = Math.round(score * 100);
+  const barColorClass = getToxicityColor(score);
 
   const scoreColor =
     pct > 60 ? 'text-red-400' : pct > 30 ? 'text-amber-400' : 'text-emerald-400';
@@ -80,7 +81,7 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
           aria-valuenow={pct}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`Toxicity ${formatPercent(toxicity.confidence)}`}
+          aria-label={`Toxicity ${formatPercent(score)}`}
           className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
           style={{ width: `${pct}%` }}
         />

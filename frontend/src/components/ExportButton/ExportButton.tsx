@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Download, FileText, Code } from 'lucide-react';
 import type { ModerationEvent, Session } from '../../types';
-import { formatTimestamp, formatDate } from '../../utils/formatters';
+import { formatTimestamp, formatDate, toxicityScore } from '../../utils/formatters';
 
 interface ExportButtonProps {
   /** The moderation events to export */
@@ -48,7 +48,7 @@ function buildTextReport(events: ModerationEvent[], session?: Session | null): s
       `[${idx + 1}] ${formatTimestamp(evt.timestamp)}`,
       `  Action:    ${evt.action.toUpperCase()}  (${evt.severity})`,
       `  Emotion:   ${evt.emotion.emotion} (${Math.round(evt.emotion.confidence * 100)}%)`,
-      `  Toxicity:  ${evt.toxicity.label.replace(/_/g, ' ')} (${Math.round(evt.toxicity.confidence * 100)}%)`,
+      `  Toxicity:  ${evt.toxicity.label.replace(/_/g, ' ')} (${Math.round(toxicityScore(evt.toxicity) * 100)}%)`,
       evt.transcript
         ? `  Transcript: "${evt.transcript}"`
         : '  Transcript: [audio only]',

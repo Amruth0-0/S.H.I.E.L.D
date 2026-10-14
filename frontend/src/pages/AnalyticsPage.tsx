@@ -12,7 +12,7 @@ import {
 import { useModerationContext } from '../context/ModerationContext';
 import { useAnalytics } from '../hooks/useAnalytics';
 import type { Emotion } from '../types';
-import { EMOTION_COLORS } from '../utils/formatters';
+import { EMOTION_COLORS, toxicityScore } from '../utils/formatters';
 
 /** Stacked-bar colours per backend action (flag = flag_for_review). */
 const ACTION_COLORS = {
@@ -70,7 +70,7 @@ const AnalyticsPage: React.FC = () => {
         .reverse()
         .map((e, i) => ({
           i: i + 1,
-          toxicity: Math.round(e.toxicity.confidence * 100),
+          toxicity: Math.round(toxicityScore(e.toxicity) * 100),
         })),
     [events],
   );
