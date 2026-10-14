@@ -399,6 +399,8 @@ ready.  There is no silent fallback to mocks.  While not ready:
 
 - `GET /health` returns `status: "degraded"` with per-model `loaded/error`;
   `GET /health/ready` returns 503.
+- Both always include `pipeline.config`, the effective decision settings
+  (`factory.engine_config`; keys in inference-pipeline.md → *Model loading*).
 - `/ws/audio/{session_id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
   and closes with 1011 — audio is never accepted unmoderated.
 - `POST /moderation/audio` returns 503.
@@ -536,6 +538,8 @@ Token strategy:
 - Refresh token: 7-day lifetime, used to obtain a new access token.
 - Both signed with HS256 using `JWT_SECRET_KEY` from application settings.
 - WebSocket connections (`/ws` and `/ws/audio/{session_id}`) authenticate with the access token as `?token=` query parameter.
+  uvicorn would print that URL on every connect, so `app/logger.py` (`TokenRedactionFilter`, installed by
+  `app/main.py` on `uvicorn.access` and `uvicorn.error`) logs it as `token=***`.
 - The legacy static `AUTH_SECRET_TOKEN` is accepted on WebSockets only when `DEBUG=true` and `ALLOW_STATIC_WS_TOKEN=true` (dev-only, off by default).
 
 Authorization (`auth/permissions.py`):

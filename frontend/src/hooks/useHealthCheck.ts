@@ -4,8 +4,8 @@ import { healthApi } from '../services/api.service';
 const POLL_INTERVAL_MS = 15_000;
 
 /**
- * Engine settings, when the backend reports them as /health `pipeline.config`
- * (not sent yet; proposed backend change, see SettingsPage "Decision Rules").
+ * Engine settings the backend reports as /health `pipeline.config`
+ * (backend/pipeline/factory.py `engine_config`; shown in SettingsPage "Decision Rules").
  */
 export interface EngineConfig {
   toxicityModel?: string;

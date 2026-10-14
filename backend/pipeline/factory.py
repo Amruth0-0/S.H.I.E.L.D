@@ -63,6 +63,8 @@ class PipelineRuntime:
     models: Dict[str, ModelStatus]
     pipeline: Optional[ModerationPipeline] = None
     executor: Optional[ThreadPoolExecutor] = field(default=None, repr=False)
+    # Effective decision settings (see engine_config); None when not built from settings.
+    config: Optional[Dict[str, object]] = None
 
     @property
     def ready(self) -> bool:
@@ -74,6 +76,7 @@ class PipelineRuntime:
             "mode": self.mode,
             "ready": self.ready,
             "models": {name: asdict(status) for name, status in self.models.items()},
+            "config": self.config,
         }
 
     def failure_summary(self) -> str:
@@ -95,15 +98,35 @@ def _load_stage(name: str, loader: Callable[[], tuple]) -> tuple:
         return None, ModelStatus(loaded=False, implementation="unavailable", error=str(exc))
 
 
-def build_mock_runtime() -> PipelineRuntime:
+def engine_config(cfg: Settings, pipeline_cfg: PipelineConfig) -> Dict[str, object]:
+    """Decision settings shown by ``GET /health`` as ``pipeline.config``.
+
+    Thresholds come from the PipelineConfig the pipeline actually runs with, so
+    ``fusion_mute_threshold`` is the thresholds file's ``fusion_theta`` when
+    PIPELINE_THRESHOLDS_FILE is in use.  The frontend's Settings → Decision
+    Rules table parses these keys (frontend/src/hooks/useHealthCheck.ts).
+    """
+    return {
+        "toxicity_model": cfg.PIPELINE_TOXICITY_MODEL,
+        "asr_fallback": cfg.PIPELINE_ASR_FALLBACK,
+        "toxicity_threshold": pipeline_cfg.toxicity_threshold,
+        "offensive_threshold": pipeline_cfg.offensive_threshold,
+        "fusion_mute_threshold": pipeline_cfg.mute_fusion_threshold,
+        "fusion_mask_threshold": pipeline_cfg.mask_fusion_threshold,
+        "toxic_mask_ignores_emotion": pipeline_cfg.toxic_mask_ignores_emotion,
+    }
+
+
+def build_mock_runtime(cfg: Settings = global_settings) -> PipelineRuntime:
     logger.warning("[PipelineFactory] PIPELINE_MODE=mock — moderation decisions are NOT model-based.")
     ser, asr, tox = MockSERInference(), MockASRService(), MockToxicityInference()
     models = {
         stage: ModelStatus(loaded=True, implementation=type(svc).__name__, mock=True)
         for stage, svc in (("ser", ser), ("asr", asr), ("toxicity", tox))
     }
+    pipeline = ModerationPipeline(ser=ser, asr=asr, toxicity=tox)
     return PipelineRuntime(
-        mode="mock", models=models, pipeline=ModerationPipeline(ser=ser, asr=asr, toxicity=tox)
+        mode="mock", models=models, pipeline=pipeline, config=engine_config(cfg, pipeline.config)
     )
 
 
@@ -179,13 +202,15 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
     asr, asr_status = _load_stage("asr", load_asr)
     tox, tox_status = _load_stage("toxicity", load_toxicity)
 
+    pipeline_cfg = build_pipeline_config(cfg)
     runtime = PipelineRuntime(
         mode="real",
         models={"ser": ser_status, "asr": asr_status, "toxicity": tox_status},
         executor=executor,
+        config=engine_config(cfg, pipeline_cfg),
     )
     if all(s is not None for s in (ser, asr, tox)):
-        runtime.pipeline = build_pipeline(ser, asr, tox, cfg)
+        runtime.pipeline = ModerationPipeline(ser=ser, asr=asr, toxicity=tox, config=pipeline_cfg)
     else:
         logger.error(f"[PipelineFactory] Pipeline NOT ready — {runtime.failure_summary()}")
     return runtime
@@ -231,6 +256,7 @@ def build_pipeline_config(cfg: Settings) -> PipelineConfig:
         toxicity_weight=cfg.PIPELINE_TOXICITY_WEIGHT,
         mute_fusion_threshold=mute,
         mask_fusion_threshold=min(cfg.PIPELINE_FUSION_MASK_THRESHOLD, mute),
+        toxic_mask_ignores_emotion=cfg.PIPELINE_TOXIC_MASK_IGNORES_EMOTION,
     )
 
 
@@ -242,7 +268,7 @@ def build_pipeline(
 
 def build_runtime_from_settings(cfg: Settings = global_settings) -> PipelineRuntime:
     if cfg.PIPELINE_MODE == "mock":
-        return build_mock_runtime()
+        return build_mock_runtime(cfg)
     return build_real_runtime(cfg)
 
 

@@ -221,6 +221,29 @@ class TestDecisionWarn:
         d = _decide(ser, _make_asr("I'm scared."), tox)
         assert d.action == "warn"
 
+    def test_safe_label_reason_says_transcript_is_safe(self):
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        d = _decide(ser, _make_asr("I just woke up."), _make_tox(label="safe"))
+        assert "transcript is safe" in d.reason
+
+    def test_no_transcript_reason_does_not_claim_safe(self):
+        """Empty ASR output (label 'unknown'): the reason says no transcript was available."""
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        d = _decide(ser, _make_asr(transcript=""), tox=None)
+        assert d.action == "warn"
+        assert d.toxicity_label == "unknown"
+        assert "no transcript was available (empty transcript)" in d.reason
+        assert "safe" not in d.reason
+
+    def test_rejected_transcript_reason_names_the_rejection(self):
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        asr = _make_asr(transcript="")
+        asr.rejected_reason = "repetition"
+        d = _decide(ser, asr, tox=None)
+        assert d.action == "warn"
+        assert "ASR output rejected: repetition" in d.reason
+        assert "safe" not in d.reason
+
 
 class TestDecisionMask:
     """Rule 4: fusion ≥ 0.55 AND label == offensive → mask."""

@@ -462,6 +462,11 @@ Rules, highest priority first:
 | 4 | `offensive` | fusion ≥ mask threshold → `mask`; else `warn` |
 | 5 | safe / unknown label | `warn` if SER triggered, `allow` for an untriggered utterance |
 
+Rule 5's reason text tells the two labels apart: `safe` says the transcript is
+safe; `unknown` (empty or guard-rejected ASR output, so toxicity never ran) says
+no transcript was available and names the guard's rejection reason, so the warn
+rests on emotion alone and never claims the speech was safe.
+
 Untriggered utterances reach rules 3–5 only through the calm-speech ASR
 fallback (`PIPELINE_ASR_FALLBACK`, *Utterance Windows* below, D16).  Their
 emotion term is the strongest P(angry | disgust | fearful) in the utterance
@@ -838,6 +843,13 @@ pointer, missing dependency), the runtime is marked not ready and:
 
 Mocks run only with `PIPELINE_MODE=mock`, and `/health` then reports
 `pipeline.mode = "mock"`.
+
+`/health` (and `/health/ready`) also report `pipeline.config`, the decision
+settings in effect (`factory.engine_config`): `toxicity_model`, `asr_fallback`,
+`toxicity_threshold`, `offensive_threshold`, `fusion_mute_threshold` (the
+thresholds file's `fusion_theta` when `PIPELINE_THRESHOLDS_FILE` is present),
+`fusion_mask_threshold` and `toxic_mask_ignores_emotion`.  The dashboard's
+Settings → Decision Rules table shows them.
 
 ## Per-call failures
 

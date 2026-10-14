@@ -129,10 +129,11 @@ over 64 KiB (close 1009) and odd-length PCM frames (close 1003).
   `serverError` and shown on the Console.
 - Tests: `src/services/__tests__/websocketService.test.ts`.
 
-### Proposed backend change: engine settings in `/health`
+### Engine settings in `/health`
 
-Settings → Decision Rules can show the running backend's real settings once
-`/health` adds them (frontend already reads it; backend not changed here):
+Settings → Decision Rules shows the running backend's real settings from
+`/health` → `pipeline.config` (implemented in `backend/pipeline/factory.py`,
+`engine_config`; the table falls back to the defaults when it is absent):
 
 ```json
 "pipeline": { "mode": "real", "ready": true, "models": { },
@@ -146,7 +147,7 @@ Source: `PIPELINE_TOXICITY_MODEL`, `PIPELINE_ASR_FALLBACK`,
 `PIPELINE_TOXICITY_THRESHOLD`, `PIPELINE_OFFENSIVE_THRESHOLD`,
 `PIPELINE_FUSION_MUTE_THRESHOLD` (or the thresholds file's `fusion_theta`),
 `PIPELINE_FUSION_MASK_THRESHOLD`, `PIPELINE_TOXIC_MASK_IGNORES_EMOTION`
-(`backend/app/config.py`), e.g. in `PipelineRuntime.describe()`.
+(`backend/app/config.py`), via `PipelineRuntime.describe()`.
 
 ### Protection status
 

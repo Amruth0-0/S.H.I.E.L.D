@@ -111,7 +111,8 @@ by hand to use the new default.
 
 - Transcripts of flagged utterances are stored in the local database so you can
   review them. Nothing is sent to any server other than your own backend.
-- Transcript text is not written to the logs.
+- Transcript text is not written to the logs, and the backend log shows the
+  sign-in token in WebSocket addresses as `token=***`.
 - Set `TRANSCRIPT_RETENTION_DAYS` in `backend/.env` to blank stored transcripts
   after that many days.
 - Deleting a session deletes its transcripts.
