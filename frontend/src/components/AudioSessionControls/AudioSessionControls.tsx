@@ -113,12 +113,13 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
       {/* Source Selector */}
       {!isStreaming && !isPaused && (
         <div className="flex flex-col gap-1">
-          <p className="text-xs font-medium tracking-widest text-white/30">AUDIO SOURCE</p>
+          <p className="text-xs font-medium tracking-widest text-white/50">AUDIO SOURCE</p>
           <div className="flex flex-col gap-1">
             {SOURCE_OPTIONS.map((option) => (
               <button
                 key={option.id}
                 id={`source-${option.id}-button`}
+                aria-pressed={selectedSource === option.id}
                 onClick={() => setSelectedSource(option.id)}
                 className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-all ${
                   selectedSource === option.id
@@ -157,7 +158,7 @@ const AudioSessionControls: React.FC<AudioSessionControlsProps> = ({
             }`}
             aria-hidden="true"
           />
-          <span className="text-xs text-white/30">
+          <span className="text-xs text-white/50">
             {isStreaming ? 'Streaming' : 'Paused'}
           </span>
         </div>
@@ -237,7 +238,7 @@ export function NativeErrorBanner({ error }: { error: NativeAudioError }) {
         <p className="text-xs font-semibold text-red-300">{ERROR_TITLES[error.code] ?? 'Audio error'}</p>
       </div>
       <p className="select-text pl-6 text-xs text-red-300/80">{error.message}</p>
-      {showGuidance && <p className="select-text pl-6 text-xs text-white/40">{guidance}</p>}
+      {showGuidance && <p className="select-text pl-6 text-xs text-white/60">{guidance}</p>}
     </div>
   );
 }
@@ -310,7 +311,7 @@ function BrowserFallbackControls({
         <p className="text-xs text-red-400">{error}</p>
       )}
 
-      <p className="text-xs text-white/20">
+      <p className="text-xs text-white/50">
         ○{' '}
         {status === 'streaming'
           ? 'Streaming via browser mic…'

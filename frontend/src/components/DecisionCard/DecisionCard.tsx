@@ -103,7 +103,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
           {cfg.icon}
         </div>
         <div>
-          <p className="text-xs font-medium tracking-widest text-white/30">MODERATION DECISION</p>
+          <p className="text-xs font-medium tracking-widest text-white/50">MODERATION DECISION</p>
           <p className={`text-3xl font-black tracking-wider ${cfg.textAccent}`}>
             {cfg.label}
           </p>
@@ -111,7 +111,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
 
         {/* Latency badge */}
         {processingMs !== undefined && (
-          <div className="ml-auto flex items-center gap-1.5 rounded-md border border-white/8 bg-white/4 px-3 py-1.5 text-xs tabular-nums text-white/40">
+          <div className="ml-auto flex items-center gap-1.5 rounded-md border border-white/8 bg-white/4 px-3 py-1.5 text-xs tabular-nums text-white/60">
             <Clock className="h-3 w-3" aria-hidden="true" />
             {processingMs} ms
           </div>
@@ -122,13 +122,13 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
       <div className="grid grid-cols-2 gap-3">
         {/* Emotion signal */}
         <div className="rounded-lg border border-white/8 bg-white/3 px-4 py-3">
-          <p className="mb-1 text-xs font-medium tracking-widest text-white/30">EMOTION</p>
+          <p className="mb-1 text-xs font-medium tracking-widest text-white/50">EMOTION</p>
           <div className="flex items-baseline gap-2">
             <span className="text-lg">{EMOTION_EMOJI[event.emotion.emotion]}</span>
             <span className="text-base font-bold capitalize text-white/80">
               {event.emotion.emotion}
             </span>
-            <span className="ml-auto text-xs tabular-nums text-white/35">
+            <span className="ml-auto text-xs tabular-nums text-white/60">
               {emotionPct}%
             </span>
           </div>
@@ -143,7 +143,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
 
         {/* Toxicity signal */}
         <div className="rounded-lg border border-white/8 bg-white/3 px-4 py-3">
-          <p className="mb-1 text-xs font-medium tracking-widest text-white/30">TOXICITY</p>
+          <p className="mb-1 text-xs font-medium tracking-widest text-white/50">TOXICITY</p>
           <div className="flex items-baseline gap-2">
             <span
               className={`text-base font-bold tabular-nums ${
@@ -152,7 +152,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
             >
               {toxPct}%
             </span>
-            <span className="text-xs capitalize text-white/35">
+            <span className="text-xs capitalize text-white/60">
               {event.toxicity.label.replace(/_/g, ' ')}
             </span>
           </div>
@@ -171,7 +171,7 @@ const DecisionCard: React.FC<DecisionCardProps> = ({
       {/* Decision reason */}
       {reason && (
         <div className="flex items-start gap-2 rounded-lg border border-white/6 bg-white/3 px-4 py-3">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-white/25" aria-hidden="true" />
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-white/50" aria-hidden="true" />
           <p className="text-xs leading-relaxed text-white/50">{reason}</p>
         </div>
       )}

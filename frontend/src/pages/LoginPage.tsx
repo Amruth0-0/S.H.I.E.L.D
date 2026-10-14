@@ -7,8 +7,9 @@
 
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Shield, Eye, EyeOff, AlertCircle, Info } from 'lucide-react';
+import { Shield, Eye, EyeOff, AlertCircle, Info, FlaskConical } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useDemoContext } from '../context/DemoContext';
 import { ApiError } from '../services/http';
 
 type Mode = 'login' | 'register';
@@ -31,6 +32,13 @@ function humaniseError(err: unknown, mode: Mode): string {
 const LoginPage: React.FC = () => {
   const { login, register, notice } = useAuth();
   const navigate = useNavigate();
+  const { startDemo } = useDemoContext();
+
+  // No account or backend needed: a scripted conversation through the UI.
+  const handleTryDemo = () => {
+    startDemo();
+    navigate('/console');
+  };
   const location = useLocation();
   const from = (location.state as { from?: Location })?.from?.pathname ?? '/';
 
@@ -105,7 +113,7 @@ const LoginPage: React.FC = () => {
           </div>
           <div className="text-center">
             <h1 className="text-lg font-black tracking-widest text-white">S.H.I.E.L.D.</h1>
-            <p className="mt-0.5 text-xs font-medium tracking-widest text-white/25">
+            <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
               SECOPS MODERATION PLATFORM
             </p>
           </div>
@@ -136,7 +144,7 @@ const LoginPage: React.FC = () => {
                 className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors ${
                   mode === m
                     ? 'bg-indigo-600 text-white shadow'
-                    : 'text-white/40 hover:text-white/70'
+                    : 'text-white/60 hover:text-white/70'
                 }`}
               >
                 {m === 'login' ? 'Sign In' : 'Register'}
@@ -147,7 +155,7 @@ const LoginPage: React.FC = () => {
           <form id="auth-form" onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
             {/* Username */}
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="auth-username" className="text-xs font-medium tracking-widest text-white/35">
+              <label htmlFor="auth-username" className="text-xs font-medium tracking-widest text-white/60">
                 USERNAME
               </label>
               <input
@@ -167,7 +175,7 @@ const LoginPage: React.FC = () => {
 
             {/* Password */}
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="auth-password" className="text-xs font-medium tracking-widest text-white/35">
+              <label htmlFor="auth-password" className="text-xs font-medium tracking-widest text-white/60">
                 PASSWORD
               </label>
               <div className="relative">
@@ -186,7 +194,7 @@ const LoginPage: React.FC = () => {
                   type="button"
                   id="toggle-password-visibility"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/25 hover:text-white/60"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white/60"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -197,7 +205,7 @@ const LoginPage: React.FC = () => {
             {/* Confirm password (register only) */}
             {mode === 'register' && (
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="auth-confirm-password" className="text-xs font-medium tracking-widest text-white/35">
+                <label htmlFor="auth-confirm-password" className="text-xs font-medium tracking-widest text-white/60">
                   CONFIRM PASSWORD
                 </label>
                 <input
@@ -247,7 +255,17 @@ const LoginPage: React.FC = () => {
           </form>
         </div>
 
-        <p className="mt-4 text-center text-xs text-white/15">
+        <button
+          id="try-demo-button"
+          type="button"
+          onClick={handleTryDemo}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/10 py-2.5 text-sm font-semibold text-indigo-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/20"
+        >
+          <FlaskConical className="h-4 w-4" aria-hidden="true" />
+          Try the demo — no backend or account needed
+        </button>
+
+        <p className="mt-4 text-center text-xs text-white/50">
           S.H.I.E.L.D. — Smart Harmful Interaction Evaluation and Live Detection
         </p>
       </div>

@@ -89,7 +89,7 @@ function SessionRow({
       <td className="px-6 py-3.5 tabular-nums text-xs text-white/70">
         {session.speech_chunks}
       </td>
-      <td className="px-6 py-3.5 text-xs text-white/40">
+      <td className="px-6 py-3.5 text-xs text-white/60">
         {fmtBytes(session.bytes_received)}
       </td>
       <td className="px-6 py-3.5">
@@ -97,7 +97,7 @@ function SessionRow({
           className={`rounded px-2 py-0.5 text-xs font-medium uppercase tracking-wider ${
             session.is_active
               ? 'bg-emerald-500/15 text-emerald-400'
-              : 'bg-white/6 text-white/35'
+              : 'bg-white/6 text-white/60'
           }`}
         >
           {session.is_active ? 'Active' : 'Ended'}
@@ -109,7 +109,7 @@ function SessionRow({
           onClick={handleDelete}
           disabled={deleting}
           aria-label={`Delete session ${session.session_id}`}
-          className="rounded p-1.5 text-white/20 opacity-0 transition group-hover:opacity-100 hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"
+          className="rounded p-1.5 text-white/50 opacity-0 transition group-hover:opacity-100 hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"
         >
           {deleting ? (
             <span className="h-3.5 w-3.5 animate-spin rounded-full border border-white/30 border-t-white" />
@@ -206,7 +206,7 @@ const HistoryPage: React.FC = () => {
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-5">
         <div>
           <h1 className="text-2xl font-black text-white">Session History</h1>
-          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+          <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
             {total > 0 ? `${total} SESSIONS TOTAL` : 'MODERATION RUN LOG'}
           </p>
         </div>
@@ -215,7 +215,7 @@ const HistoryPage: React.FC = () => {
           onClick={() => fetchSessions(page)}
           disabled={isLoading}
           aria-label="Refresh session list"
-          className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-40"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
         </button>
@@ -238,8 +238,8 @@ const HistoryPage: React.FC = () => {
       {/* Empty state */}
       {!isLoading && !error && sessions.length === 0 && (
         <div className="flex flex-col items-center gap-4 py-20 text-center">
-          <Database className="h-8 w-8 text-white/15" />
-          <p className="text-sm text-white/25">No sessions recorded yet.</p>
+          <Database className="h-8 w-8 text-white/50" />
+          <p className="text-sm text-white/50">No sessions recorded yet.</p>
           <Link
             to="/console"
             className="rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
@@ -259,7 +259,7 @@ const HistoryPage: React.FC = () => {
                   (col) => (
                     <th
                       key={col}
-                      className="px-6 py-2.5 text-left text-xs font-medium tracking-widest text-white/25"
+                      className="px-6 py-2.5 text-left text-xs font-medium tracking-widest text-white/50"
                     >
                       {col}
                     </th>
@@ -283,7 +283,7 @@ const HistoryPage: React.FC = () => {
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between border-t border-white/6 px-8 py-3">
-          <p className="text-xs text-white/30">
+          <p className="text-xs text-white/50">
             Page {page} of {totalPages}
           </p>
           <div className="flex gap-1">
@@ -291,7 +291,7 @@ const HistoryPage: React.FC = () => {
               id="history-prev-page"
               onClick={() => setPage(page - 1)}
               disabled={page <= 1}
-              className="flex items-center gap-1 rounded border border-white/10 px-2.5 py-1 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
+              className="flex items-center gap-1 rounded border border-white/10 px-2.5 py-1 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               Prev
@@ -300,7 +300,7 @@ const HistoryPage: React.FC = () => {
               id="history-next-page"
               onClick={() => setPage(page + 1)}
               disabled={page >= totalPages}
-              className="flex items-center gap-1 rounded border border-white/10 px-2.5 py-1 text-xs text-white/40 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
+              className="flex items-center gap-1 rounded border border-white/10 px-2.5 py-1 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-30"
             >
               Next
               <ChevronRight className="h-3.5 w-3.5" />

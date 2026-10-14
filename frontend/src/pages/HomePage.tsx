@@ -69,7 +69,7 @@ const HomePage: React.FC = () => {
           </span>
           {isDemoMode && (
             <>
-              <span className="text-white/20">·</span>
+              <span className="text-white/50">·</span>
               <span className="text-xs font-semibold tracking-widest text-indigo-400 animate-pulse">
                 DEMO MODE ACTIVE
               </span>
@@ -137,7 +137,7 @@ const HomePage: React.FC = () => {
             </div>
 
             {/* Demo callout */}
-            <p className="mt-3 text-xs text-white/30">
+            <p className="mt-3 text-xs text-white/50">
               <span className="text-indigo-400">↑</span>{' '}
               No backend required — runs entirely in the browser
             </p>
@@ -147,7 +147,7 @@ const HomePage: React.FC = () => {
               {STATS.map((stat) => (
                 <div key={stat.label} className="pr-8 first:pl-0 last:pr-0 [&:not(:first-child)]:pl-8">
                   <p className="text-3xl font-black text-white">{stat.value}</p>
-                  <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+                  <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
                     {stat.label}
                   </p>
                 </div>
@@ -158,7 +158,7 @@ const HomePage: React.FC = () => {
           {/* Right — Pipeline card */}
           <div className="rounded-xl border border-white/10 bg-white/4 p-1">
             <div className="flex items-center justify-between rounded-lg border border-white/6 bg-black/40 px-4 py-2.5">
-              <span className="text-xs font-medium tracking-widest text-white/40">
+              <span className="text-xs font-medium tracking-widest text-white/60">
                 MODERATION PIPELINE
               </span>
               <span className="flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]" />
@@ -175,10 +175,10 @@ const HomePage: React.FC = () => {
                   <div className={`mt-0.5 ${step.color}`}>{step.icon}</div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-white/20">{step.index}</span>
+                      <span className="text-xs text-white/50">{step.index}</span>
                       <span className="text-sm font-semibold text-white">{step.title}</span>
                     </div>
-                    <p className="mt-0.5 text-xs text-white/40">{step.description}</p>
+                    <p className="mt-0.5 text-xs text-white/60">{step.description}</p>
                   </div>
                 </div>
               ))}

@@ -2,6 +2,7 @@ import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute from './components/Auth/ProtectedRoute';
+import RequiresAccount from './components/Auth/RequiresAccount';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import ConsolePage from './pages/ConsolePage';
@@ -36,16 +37,19 @@ const AppRoutes: React.FC = () => {
           {/* Audio file upload */}
           <Route path="upload" element={<UploadPage />} />
 
-          {/* Legacy sessions routes (kept for backward compat) */}
-          <Route path="sessions" element={<SessionsPage />} />
-          <Route path="sessions/:id" element={<SessionDetailPage />} />
+          {/* Saved data: a guest demo gets a "sign in" page instead */}
+          <Route element={<RequiresAccount />}>
+            {/* Legacy sessions routes (kept for backward compat) */}
+            <Route path="sessions" element={<SessionsPage />} />
+            <Route path="sessions/:id" element={<SessionDetailPage />} />
 
-          {/* History browser (new — backed by /history API with auth) */}
-          <Route path="history" element={<HistoryPage />} />
-          <Route path="history/:id" element={<HistoryDetailPage />} />
+            {/* History browser (backed by /history API with auth) */}
+            <Route path="history" element={<HistoryPage />} />
+            <Route path="history/:id" element={<HistoryDetailPage />} />
 
-          {/* Analytics */}
-          <Route path="analytics" element={<AnalyticsPage />} />
+            {/* Analytics */}
+            <Route path="analytics" element={<AnalyticsPage />} />
+          </Route>
 
           {/* Settings */}
           <Route path="settings" element={<SettingsPage />} />

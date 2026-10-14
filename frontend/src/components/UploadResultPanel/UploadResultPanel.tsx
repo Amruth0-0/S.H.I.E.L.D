@@ -29,7 +29,7 @@ function DecisionRow({ event }: { event: ModerationEvent }) {
   const hasRange = (event.endSec ?? 0) > 0;
   return (
     <li className="flex items-start gap-3 border-t border-white/5 py-2 first:border-t-0">
-      <span className="w-24 shrink-0 font-mono text-xs tabular-nums text-white/35">
+      <span className="w-24 shrink-0 font-mono text-xs tabular-nums text-white/60">
         {hasRange ? `${formatSeconds(event.startSec)}–${formatSeconds(event.endSec)}` : 'text'}
       </span>
       <span
@@ -41,9 +41,9 @@ function DecisionRow({ event }: { event: ModerationEvent }) {
         {event.transcript ? (
           `"${event.transcript}"`
         ) : (
-          <span className="text-white/30">(no transcript)</span>
+          <span className="text-white/50">(no transcript)</span>
         )}
-        {event.reason && <span className="block text-white/30">{event.reason}</span>}
+        {event.reason && <span className="block text-white/50">{event.reason}</span>}
       </span>
     </li>
   );
@@ -77,9 +77,9 @@ const UploadResultPanel: React.FC<UploadResultPanelProps> = ({ result }) => {
         <p className="text-xs leading-relaxed text-white/50">
           {result.reason || 'No decision was triggered for this file.'}
         </p>
-        {audioSummary && <p className="text-xs text-white/30">{audioSummary}</p>}
+        {audioSummary && <p className="text-xs text-white/50">{audioSummary}</p>}
         {(result.speechChunks ?? 0) === 0 && (result.chunksAnalyzed ?? 0) > 0 && (
-          <p className="text-xs text-white/30">
+          <p className="text-xs text-white/50">
             Check that the file contains audible speech and is not silent or very quiet.
           </p>
         )}
@@ -109,14 +109,14 @@ const UploadResultPanel: React.FC<UploadResultPanelProps> = ({ result }) => {
       {/* Transcript */}
       {result.transcript && (
         <div className="rounded-lg border border-white/6 bg-white/2 px-4 py-3">
-          <p className="mb-1 text-xs font-medium tracking-widest text-white/30">TRANSCRIPT</p>
+          <p className="mb-1 text-xs font-medium tracking-widest text-white/50">TRANSCRIPT</p>
           <p className="text-sm leading-relaxed text-white/80">"{result.transcript}"</p>
         </div>
       )}
 
       {/* Decision engine explanation */}
       {result.reason && <p className="text-xs leading-relaxed text-white/50">{result.reason}</p>}
-      {audioSummary && <p className="text-xs text-white/30">{audioSummary}</p>}
+      {audioSummary && <p className="text-xs text-white/50">{audioSummary}</p>}
 
       {/* Metrics grid — the most severe decision */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -142,7 +142,7 @@ const UploadResultPanel: React.FC<UploadResultPanelProps> = ({ result }) => {
 
       {/* Every decision */}
       <div>
-        <p className="mb-1 text-xs font-medium tracking-widest text-white/30">
+        <p className="mb-1 text-xs font-medium tracking-widest text-white/50">
           {events.length} DECISION{events.length === 1 ? '' : 'S'}
         </p>
         <ul aria-label="Moderation decisions">

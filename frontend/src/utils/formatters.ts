@@ -64,6 +64,27 @@ export const SEVERITY_BG: Record<Severity, string> = {
   mute: 'bg-red-500/15 border-red-500/30',
 };
 
+// ─── Action Colours ──────────────────────────────────────────────────────────
+// One colour per decision action, used by every page and chart.
+
+export const ACTION_HEX: Record<string, string> = {
+  allow: '#34d399',
+  warn: '#f59e0b',
+  mask: '#a855f7',
+  mute: '#ef4444',
+  flag: '#f97316',
+  flag_for_review: '#f97316',
+};
+
+export const ACTION_TEXT_COLORS: Record<string, string> = {
+  allow: 'text-emerald-400',
+  warn: 'text-amber-400',
+  mask: 'text-purple-400',
+  mute: 'text-red-400',
+  flag: 'text-orange-400',
+  flag_for_review: 'text-orange-400',
+};
+
 // ─── Emotion Helpers ──────────────────────────────────────────────────────────
 
 export const EMOTION_LABELS: Record<Emotion, string> = {

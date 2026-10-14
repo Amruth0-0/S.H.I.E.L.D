@@ -39,9 +39,9 @@ const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
       <div
         className={`flex flex-col items-center justify-center gap-3 rounded-xl border border-white/6 bg-white/2 py-10 ${className}`}
       >
-        <MessageSquare className="h-7 w-7 text-white/15" />
-        <p className="text-sm text-white/25">No transcript yet</p>
-        <p className="text-xs text-white/15">Start a moderation session to see utterances here.</p>
+        <MessageSquare className="h-7 w-7 text-white/50" />
+        <p className="text-sm text-white/50">No transcript yet</p>
+        <p className="text-xs text-white/50">Start a moderation session to see utterances here.</p>
       </div>
     );
   }
@@ -76,7 +76,7 @@ const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
           >
             {/* Header row */}
             <div className="flex items-center gap-3">
-              <time className="shrink-0 font-mono text-xs tabular-nums text-white/30">
+              <time className="shrink-0 font-mono text-xs tabular-nums text-white/50">
                 [{formatTimestamp(event.timestamp)}]
               </time>
 
@@ -94,7 +94,7 @@ const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
                     ? 'text-red-400'
                     : toxicityScore(event.toxicity) > 0.3
                       ? 'text-amber-400'
-                      : 'text-white/25'
+                      : 'text-white/50'
                 }`}
               >
                 {Math.round(toxicityScore(event.toxicity) * 100)}% toxic
@@ -122,14 +122,14 @@ const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
                 )}
               </p>
             ) : (
-              <p className="text-sm italic text-white/20">[audio only — no transcript]</p>
+              <p className="text-sm italic text-white/50">[audio only — no transcript]</p>
             )}
 
             {/* Metadata footer */}
-            <div className="flex items-center gap-3 text-xs text-white/20">
-              <span>Emotion: <span className="text-white/40">{event.emotion.emotion}</span></span>
+            <div className="flex items-center gap-3 text-xs text-white/50">
+              <span>Emotion: <span className="text-white/60">{event.emotion.emotion}</span></span>
               <span>·</span>
-              <span>Toxicity label: <span className="text-white/40">{event.toxicity.label.replace(/_/g, ' ')}</span></span>
+              <span>Toxicity label: <span className="text-white/60">{event.toxicity.label.replace(/_/g, ' ')}</span></span>
             </div>
           </div>
         );

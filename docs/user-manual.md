@@ -140,6 +140,7 @@ Full measurements: `.superpowers/context/results-and-limitations.md`.
 |---------|-----|
 | Settings shows a model as mock or with an error | Run `git lfs pull` and `scripts/fetch_models.sh`; restart the backend |
 | Console says *CONNECTION LOST* | The backend stopped answering after about 1.5 min of retries; start it and press **Retry** |
+| Backend will not start before a demo | On the login page, click **Try the demo**: a scripted conversation runs without backend, microphone or account |
 | No decisions while speaking | Watch **Input level** on the Console: the bar must pass the amber mark (−36 dB, the backend's speech level). *Too quiet to detect speech* = raise the mic gain (the AB13X headset needs about 190 %: `pactl set-source-volume <source> 190%`) and check the headset's inline mute. Calm speech is allowed by design |
 | Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
 | Upload rejected | Files must be ≤ 25 MB and ≤ 120 s, in WAV/FLAC/MP3 or raw 16 kHz PCM |

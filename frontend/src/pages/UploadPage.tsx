@@ -18,7 +18,7 @@ import type { AudioUploadResult } from '../types';
 function UploadGuide() {
   return (
     <div className="rounded-xl border border-white/6 bg-white/2 p-5">
-      <p className="mb-4 text-xs font-medium tracking-widest text-white/30">HOW IT WORKS</p>
+      <p className="mb-4 text-xs font-medium tracking-widest text-white/50">HOW IT WORKS</p>
       <div className="flex flex-col gap-3">
         {[
           {
@@ -46,7 +46,7 @@ function UploadGuide() {
             <div className="mt-0.5 shrink-0">{step.icon}</div>
             <div>
               <p className="text-xs font-semibold text-white/70">{step.title}</p>
-              <p className="text-xs text-white/35">{step.description}</p>
+              <p className="text-xs text-white/60">{step.description}</p>
             </div>
           </div>
         ))}
@@ -87,11 +87,11 @@ function DemoUploadPanel({
       <div className="flex items-center justify-between rounded-lg border border-white/8 bg-white/3 px-4 py-3.5">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5">
-            <Upload className="h-4 w-4 text-white/40" />
+            <Upload className="h-4 w-4 text-white/60" />
           </div>
           <div>
             <p className="text-sm font-semibold text-white/80">sample-voice-chat.wav</p>
-            <p className="text-xs text-white/30">Demo audio • ~12 seconds • 16 kHz mono</p>
+            <p className="text-xs text-white/50">Demo audio • ~12 seconds • 16 kHz mono</p>
           </div>
         </div>
         <button
@@ -105,7 +105,7 @@ function DemoUploadPanel({
         </button>
       </div>
 
-      <p className="text-center text-xs text-white/20">
+      <p className="text-center text-xs text-white/50">
         — or drop your own file when connected to the backend —
       </p>
     </div>
@@ -155,7 +155,7 @@ const UploadPage: React.FC = () => {
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-xs font-medium tracking-widest text-white/30">
+        <p className="mt-0.5 text-xs font-medium tracking-widest text-white/50">
           ANALYZE A PRE-RECORDED AUDIO FILE · WAV · MP3 · FLAC
         </p>
       </div>
@@ -201,7 +201,7 @@ const UploadPage: React.FC = () => {
           {/* Session notice — only when not in demo mode */}
           {!isDemoMode && !activeSession && !sessionLoading && (
             <div className="flex items-center justify-between rounded-lg border border-white/8 bg-white/3 px-4 py-3">
-              <p className="text-xs text-white/40">
+              <p className="text-xs text-white/60">
                 A session will be created automatically when you upload.
               </p>
               {sessionLoading && <Loader size="sm" />}
@@ -209,7 +209,7 @@ const UploadPage: React.FC = () => {
           )}
 
           {!isDemoMode && sessionLoading && (
-            <div className="flex items-center gap-2 text-xs text-white/30">
+            <div className="flex items-center gap-2 text-xs text-white/50">
               <Loader size="sm" label="Creating session…" />
             </div>
           )}
@@ -249,9 +249,9 @@ const UploadPage: React.FC = () => {
           {/* Session status */}
           {!isDemoMode && activeSession && (
             <div className="rounded-lg border border-white/6 bg-white/2 px-4 py-3">
-              <p className="mb-1 text-xs font-medium tracking-widest text-white/30">SESSION</p>
+              <p className="mb-1 text-xs font-medium tracking-widest text-white/50">SESSION</p>
               <p className="font-mono text-xs text-indigo-400">{activeSession.id.slice(0, 16)}…</p>
-              <p className="mt-0.5 text-xs text-white/25">
+              <p className="mt-0.5 text-xs text-white/50">
                 {activeSession.status === 'active' ? 'Live session' : 'Ended'} · results are saved to it
               </p>
             </div>
@@ -261,7 +261,7 @@ const UploadPage: React.FC = () => {
             <div className="rounded-lg border border-indigo-500/20 bg-indigo-950/15 px-4 py-3">
               <p className="mb-1 text-xs font-medium tracking-widest text-indigo-400/60">DEMO SESSION</p>
               <p className="font-mono text-xs text-indigo-400">{demoSessionId?.slice(0, 16) ?? 'demo'}…</p>
-              <p className="mt-0.5 text-xs text-white/25">Simulated — no real audio</p>
+              <p className="mt-0.5 text-xs text-white/50">Simulated — no real audio</p>
             </div>
           )}
         </div>

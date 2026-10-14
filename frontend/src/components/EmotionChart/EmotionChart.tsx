@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import {
   LineChart,
   Line,
@@ -19,9 +20,10 @@ interface EmotionChartProps {
 const EMOTIONS_TO_SHOW = ['angry', 'fear', 'sad', 'happy', 'neutral'] as const;
 
 const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
+  const reducedMotion = usePrefersReducedMotion();
   if (data.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-48 items-center justify-center text-sm text-slate-400">
         No emotion data yet
       </div>
     );
@@ -59,7 +61,7 @@ const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
           wrapperStyle={{ fontSize: '11px', color: '#94a3b8', paddingTop: '8px' }}
         />
         {EMOTIONS_TO_SHOW.map((emotion) => (
-          <Line
+          <Line isAnimationActive={!reducedMotion}
             key={emotion}
             type="monotone"
             dataKey={emotion}

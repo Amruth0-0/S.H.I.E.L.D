@@ -76,7 +76,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
         <div className="flex flex-col items-center gap-4">
           <Loader size="lg" />
           <div className="w-full max-w-xs">
-            <div className="mb-1 flex justify-between text-xs text-white/40">
+            <div className="mb-1 flex justify-between text-xs text-white/60">
               <span>Uploading…</span>
               <span className="tabular-nums">{progress}%</span>
             </div>
@@ -87,7 +87,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
               />
             </div>
           </div>
-          <p className="text-xs text-white/30">{selectedFile?.name}</p>
+          <p className="text-xs text-white/50">{selectedFile?.name}</p>
         </div>
       );
     }
@@ -97,7 +97,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
         <div className="flex flex-col items-center gap-3">
           <CheckCircle className="h-10 w-10 text-emerald-400" />
           <p className="text-sm font-semibold text-emerald-400">Upload Complete</p>
-          <p className="text-xs text-white/30">{selectedFile?.name}</p>
+          <p className="text-xs text-white/50">{selectedFile?.name}</p>
           <button
             id="upload-another-button"
             onClick={reset}
@@ -117,7 +117,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
           <File className="h-8 w-8 text-indigo-400" />
           <div className="text-center">
             <p className="text-sm font-semibold text-white">{selectedFile.name}</p>
-            <p className="text-xs text-white/30">{formatFileSize(selectedFile.size)}</p>
+            <p className="text-xs text-white/50">{formatFileSize(selectedFile.size)}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -131,7 +131,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
             <button
               onClick={reset}
               aria-label="Remove selected file"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 text-white/30 transition hover:border-white/20 hover:text-white/60"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 text-white/50 transition hover:border-white/20 hover:text-white/60"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -152,7 +152,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
         >
           <Upload
             className={`h-6 w-6 transition-colors ${
-              isDragOver ? 'text-indigo-400' : 'text-white/25'
+              isDragOver ? 'text-indigo-400' : 'text-white/50'
             }`}
           />
         </div>
@@ -160,7 +160,7 @@ const AudioUploader: React.FC<AudioUploaderProps> = ({
           <p className="text-sm font-medium text-white/70">
             {isDragOver ? 'Drop to analyze' : 'Drag & drop an audio file'}
           </p>
-          <p className="mt-0.5 text-xs text-white/30">WAV, MP3, FLAC — up to 25 MB, 2 min</p>
+          <p className="mt-0.5 text-xs text-white/50">WAV, MP3, FLAC — up to 25 MB, 2 min</p>
         </div>
         <button
           id="browse-file-button"

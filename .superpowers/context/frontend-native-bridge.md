@@ -293,7 +293,12 @@ On exit the previous inner size (kept in memory, never below 900×600) and the
 minimum are restored. A failed switch is shown under the button
 (`overlayErrorMessage`) and the window is put back into normal mode.
 
-CSS targeting: `[data-overlay="true"]` on the root AppLayout `<div>`.
+Layout: `setOverlayMode()` (same file) flips a small store; `AppLayout` then
+renders `components/OverlayView` instead of the navbar and page — the
+protection status, the last action and the last three utterances, sized for
+380×260. Capture keeps running (it is owned by `AudioStreamProvider`). The
+pre-overlay size is kept at module level because the toggle that enters
+overlay (navbar) is not the one that exits it (OverlayView).
 
 ---
 

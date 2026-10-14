@@ -6,6 +6,9 @@ import {
   enterOverlay,
   exitOverlay,
   overlayErrorMessage,
+  isOverlayMode,
+  setOverlayMode,
+  subscribeOverlayMode,
   type OverlayWindowApi,
   type WindowSize,
 } from '../overlayWindow';
@@ -73,5 +76,18 @@ describe('overlay window', () => {
       ),
     ).toMatch(/window permissions/);
     expect(overlayErrorMessage(new Error('boom'))).toMatch(/Could not switch overlay mode: boom/);
+  });
+});
+
+describe('overlay mode state', () => {
+  it('notifies subscribers so the layout can swap to the compact view', () => {
+    const seen: boolean[] = [];
+    const off = subscribeOverlayMode(() => seen.push(isOverlayMode()));
+    setOverlayMode(true);
+    setOverlayMode(false);
+    off();
+    setOverlayMode(true);
+    expect(seen).toEqual([true, false]);
+    setOverlayMode(false);
   });
 });

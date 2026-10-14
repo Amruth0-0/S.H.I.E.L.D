@@ -138,14 +138,34 @@ WebSocket state, session, capture and the delay-buffer settings.
 
 ---
 
+## Accessibility rules
+
+- Text contrast: on the black background use `text-white/50` or brighter
+  (about 5.3:1; `/40` is 3.7:1 and fails WCAG AA), and `text-slate-400` rather
+  than `slate-500/600`.
+- Motion: `index.css` stops CSS animation under `prefers-reduced-motion`;
+  charts pass `isAnimationActive={!usePrefersReducedMotion()}`.
+- Live regions: the Console feed is `role="log"`, its status line `role="status"`.
+- Emoji are never the only label (`role="img"` + `aria-label`); toggles use
+  `aria-pressed`; menus close on Escape and return focus.
+
+---
+
 ## Demo Mode
 
 Demo mode simulates the entire pipeline without a running backend.
 
 ### How to activate
 
+- On the login page, click **Try the demo — no backend or account needed**
+  (the expo fallback: works with the backend down), **or**
 - Click **Try Live Demo** on the home page, **or**
-- Go to `/settings` → Demo Controls → **Start Demo**
+- Go to `/settings` → Demo Mode → **Launch Demo**
+
+Without an account, History, Analytics and Sessions show a "sign in" page
+(`components/Auth/RequiresAccount.tsx`) instead of calling the API, and the
+Console's text analysis is off (it needs the real models). Demo Mode survives a
+reload of the window (`sessionStorage` key `shield_demo`); the script restarts.
 
 ### What it simulates
 
