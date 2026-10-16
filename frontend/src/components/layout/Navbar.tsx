@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
-  Shield, Terminal, BarChart2, History, Settings, Upload,
+  Terminal, BarChart2, History, Settings, Upload,
   FlaskConical, X, LayoutDashboard, LogOut, User, ChevronDown,
 } from 'lucide-react';
+import BrandLogo from '../BrandLogo';
 import OverlayToggle from '../OverlayToggle';
 import ConnectionStatusIndicator from '../ConnectionStatus';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
@@ -111,9 +112,7 @@ const Navbar: React.FC = () => {
         className="flex items-center gap-2 text-white no-underline"
         aria-label="S.H.I.E.L.D. home"
       >
-        <div className="flex h-6 w-6 items-center justify-center rounded bg-indigo-600">
-          <Shield className="h-3.5 w-3.5 text-white" />
-        </div>
+        <BrandLogo size="sm" className="rounded-md" />
         <span className="text-sm font-black tracking-widest text-white">S.H.I.E.L.D.</span>
         <span className="text-xs text-white/25">v0.1</span>
         <span className="text-xs text-white/15">·</span>
