@@ -86,12 +86,19 @@ const HomePage: React.FC = () => {
         <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 gap-12 px-8 py-14 lg:grid-cols-2 lg:items-center">
           {/* Left — Hero copy */}
           <div>
-            <h1 className="text-5xl font-black leading-[1.05] tracking-tight text-white lg:text-6xl">
-              Smart Harmful
+            <h1 className="text-5xl font-black leading-[1.1] tracking-tight text-white lg:text-6xl">
+              <span className="text-indigo-400">S</span>mart{' '}
+              <span className="text-indigo-400">S</span>ystem for
               <br />
-              Interaction Evaluation
+              <span className="text-indigo-400">H</span>armful{' '}
+              <span className="text-indigo-400">I</span>nteraction
               <br />
-              <span className="text-white/90">&amp; Live Detection.</span>
+              <span className="text-indigo-400">E</span>valuation{' '}
+              <span className="text-white/90">&amp;</span>
+              <br />
+              <span className="text-indigo-400">L</span>ive{' '}
+              <span className="text-indigo-400">D</span>etection
+              <span className="text-indigo-400">.</span>
             </h1>
 
             <p className="mt-6 max-w-md text-sm leading-relaxed text-white/50">

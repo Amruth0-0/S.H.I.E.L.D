@@ -122,3 +122,163 @@ input[type='range']::-moz-range-track {
     scroll-behavior: auto !important;
   }
 }
+
+/* ─── Startup Splash Screen ──────────────────────────────────────────────────
+   Full-screen loading/splash displayed on initial application load.
+   Driven by the StartupSplash component via CSS class toggles.
+───────────────────────────────────────────────────────────────────────────── */
+
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #000;
+  transition: opacity 500ms ease-out;
+}
+
+.splash-fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 2rem;
+  max-width: 360px;
+  width: 100%;
+}
+
+/* Logo */
+.splash-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-logo-img {
+  border-radius: 1rem;
+  box-shadow: 0 0 40px rgba(99, 102, 241, 0.25), 0 0 80px rgba(99, 102, 241, 0.1);
+}
+
+/* Logo entrance animation */
+.splash-logo-animate {
+  animation: splash-entrance 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes splash-entrance {
+  0% {
+    opacity: 0;
+    transform: scale(0.75);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+/* Title */
+.splash-title {
+  margin: 0.5rem 0 0;
+  font-size: 1.75rem;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: #fff;
+  opacity: 0;
+  animation: splash-text-fade 600ms ease-out 400ms forwards;
+}
+
+/* Tagline */
+.splash-tagline {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: rgba(255, 255, 255, 0.35);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  opacity: 0;
+  animation: splash-text-fade 600ms ease-out 700ms forwards;
+}
+
+/* Rotating status message */
+.splash-status {
+  margin: 0.25rem 0 0;
+  font-size: 0.6875rem;
+  font-family: var(--font-mono);
+  color: rgba(99, 102, 241, 0.7);
+  min-height: 1.25rem;
+  text-align: center;
+  transition: opacity 200ms ease;
+}
+
+@keyframes splash-text-fade {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Progress bar track */
+.splash-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 0.5rem;
+}
+
+/* Progress bar fill */
+.splash-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #6366f1, #818cf8);
+  border-radius: 2px;
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.5);
+  transition: width 100ms linear;
+}
+
+/* Percentage label */
+.splash-percentage {
+  font-size: 0.6875rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.25);
+  letter-spacing: 0.05em;
+}
+
+/* App entrance after splash */
+.app-fade-in {
+  animation: app-entrance 400ms ease-out forwards;
+}
+
+@keyframes app-entrance {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Reduced motion ──────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .splash-logo-animate {
+    animation: none;
+    opacity: 1;
+  }
+  .splash-title,
+  .splash-tagline {
+    animation: none;
+    opacity: 1;
+  }
+  .splash-progress-fill {
+    transition: none;
+  }
+  .splash-screen {
+    transition-duration: 0ms;
+  }
+  .app-fade-in {
+    animation: none;
+    opacity: 1;
+  }
+}
