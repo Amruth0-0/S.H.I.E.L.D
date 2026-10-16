@@ -1,0 +1,584 @@
+# Decisions Log
+
+Design decisions that changed the system after the original plan, with the
+evidence behind each one. Newest last. Each entry names the pull request that
+implemented it; measurements come from committed scripts (`backend/evaluation/`,
+`shield_models/`), run on an Intel Core i5-1155G7 laptop unless stated.
+
+| # | Date | Decision | PR |
+|---|------|----------|----|
+| D1 | 2026-10-08 | Real models on the live path; mock pipeline only by explicit opt-in | #43 |
+| D2 | 2026-10-08 | SER v2: wav2vec2 single-file ONNX, temperature 1.0 | #46, #48, #51 |
+| D3 | 2026-10-08 | Fabricated metrics removed; model card states only measured numbers | #47 |
+| D4 | 2026-10-09 | Tiered decision engine: allow / warn / mask / mute | #49 |
+| D5 | 2026-10-09 | Test-only CI on every PR; no deployment pipeline | #52 |
+| D6 | 2026-10-09 | Intercepted audio routed to a selectable output device | #53 |
+| D7 | 2026-10-09 | Bounded Whisper decoding | #55 |
+| D8 | 2026-10-09 | Keep the 2.0 s delay buffer (raised to 3.0 s in D19) | #54 |
+| D9 | 2026-10-09 | Live test set built from public corpora, not team recordings | #56 |
+| D10 | 2026-10-10 | Transcripts not logged; optional retention; offline model cache | #57 |
+| D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
+| D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
+| D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
+| D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
+| D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | #69 |
+| D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (fallback on by default since D19) | #71 |
+| D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
+| D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
+| D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
+
+---
+
+## D1. Real models on the live path
+
+**Decision.** `PIPELINE_MODE` defaults to `real`; the deterministic mocks are used
+only when a test or frontend developer opts in with `PIPELINE_MODE=mock`.
+
+**Why.** The audit of 2026-10-08 found the WebSocket path was running mocks, so no
+live number could be trusted. `GET /health` now reports which implementation of
+each stage is loaded.
+
+## D2. SER v2 as one ONNX file at T = 1.0
+
+**Decision.** Speech emotion recognition uses `ser_w2v_full_int8.onnx`
+(wav2vec2-base layer 3 + MLP head, waveform in, 7 emotion probabilities out),
+calibrated at temperature 1.0 (`PIPELINE_SER_TEMPERATURE="degraded"`). A chunk
+triggers ASR when P(angry) + P(disgust) + P(fearful) ≥ 0.40 (the calibrated
+`anger_threshold` in `ser_w2v_meta.json`).
+
+**Why.** The earlier two-file export required a separate feature extractor at run
+time. The trigger threshold was tuned at T = 1.0, and the live path cannot tell
+clean from degraded audio, so the two settings must change together. A merge in
+#49 reverted the temperature by mistake; #51 restored it.
+
+**Latency.** SER costs 32–46 ms per 0.5 s chunk (p50) on the demo laptop
+(`delay-buffer-intercept.md`).
+
+## D3. Only measured numbers
+
+**Decision.** Training metrics that were not produced by a committed script were
+removed. `shield_models/exported/model_card.md` lists only measured results, and
+`live_eval.py` records the size and SHA-256 of every model file it ran with.
+
+## D4. Tiered decision engine
+
+**Decision.** A fusion score `0.4 × emotion + 0.6 × P(toxic)` maps to four actions
+(`backend/pipeline/decision_engine.py`):
+
+| Toxicity label | Fusion ≥ 0.70 | Fusion ≥ 0.55 | Otherwise |
+|----------------|---------------|---------------|-----------|
+| toxic (P ≥ 0.70) | mute | mask | warn |
+| offensive (P ≥ 0.50) | mask | mask | warn |
+| safe, emotion triggered | warn | warn | warn |
+
+Text-only requests (`/analyze-text`) have no emotion, so fusion is P(toxic) and a
+safe label gives `allow`. `PIPELINE_THRESHOLDS_FILE` can replace the mute
+threshold with a calibrated `fusion_theta`.
+
+## D5. Test-only CI
+
+**Decision.** `.github/workflows/ci.yml` runs backend and ML pytest, the frontend
+type check, vitest and build, and `cargo test` on pull requests. Since
+2026-10-10, each job runs only when its area changed, and there is no second run
+on push to `main`. It does not deploy and does not fetch Git LFS weights (tests
+needing them are skipped).
+
+**Why.** Two merges in a row broke `main` on 2026-10-09. Branch protection is
+configured but not enforced on a private repository without GitHub Pro, so the
+team rule is: never merge on a red check.
+
+## D6. Selectable output device for intercepted audio
+
+**Decision.** The shell can play the censored stream to a chosen output device.
+On Linux `scripts/setup_virtual_sink.sh` creates a PipeWire/PulseAudio null sink;
+on Windows and macOS the user installs VB-Cable or BlackHole.
+
+**Why.** Without a second virtual device, a remote caller would hear the raw
+microphone rather than the moderated audio.
+
+## D7. Bounded Whisper decoding
+
+**Decision.** Whisper runs with `language="en"`, `temperature=0.0` and
+`condition_on_previous_text=False`.
+
+**Why.** With default settings, Whisper detects the language and retries a failed
+decode at up to six temperatures, sometimes until the 5 s ASR timeout. On the
+synthetic benchmark, decision latency p95 fell from 4.8 s to 331 ms.
+
+## D8. Keep the 2.0 s delay buffer
+
+**Decision.** The shell holds audio for 2.0 s before playback (Issue #4 had assumed
+3–5 s).
+
+**Evidence.** `backend/evaluation/decision_latency.py` on the team's first speech
+recordings (52 clips, one speaker, since discarded under D9) gave a decision
+latency of p50 334 ms and p95 421 ms. 98.9% of decisions arrived within 2.0 s and
+97% of each flagged range could still be muted. To be re-measured on the public
+test set before the paper.
+
+**Update 2026-10-10.** With utterance windows (D11), real speech (284 MuTox clips)
+gives p50 769 ms and p95 990 ms. 99.3% of decisions still arrive within 2.0 s,
+but only 57% of each flagged range can still be muted at 2.0 s, against 81% at
+3.0 s and 96% at 4.0 s (`delay-buffer-intercept.md`). The buffer length is open
+again; re-measure with faster-whisper (D13) before deciding.
+
+**Update 2026-10-11.** Re-measured with faster-whisper and the D14/D15 SER gate
+(D16 latency table): 46% of a flagged range is still muteable at 2.0 s and 73% at
+3.0 s. The default is now **3.0 s** (D19).
+
+**Trade-off.** A decision covers the audio of its ASR window. At 2.0 s, the start
+of a long flagged phrase may already have played; only the part still in the
+buffer can be masked or muted.
+
+## D9. Public corpora as the live test set
+
+**Decision.** The frozen live test set is 584 clips built by
+`backend/evaluation/public_test_set.py`:
+
+- **CREMA-D:** 300 acted clips from 50 actors, clean sentences, six emotions (ODbL).
+- **MuTox English devtest:** 284 natural web-audio clips, 134 toxic and 150 clean,
+  from 281 sources (MIT).
+
+Every clip is traced to its source in `sources.csv`. Nothing is trained or tuned on
+this set.
+
+**Why.** The team recordings were a single speaker on one microphone, and their
+scripted insults were easy for the classifier. Public corpora give many speakers,
+natural toxicity and a licence that allows reporting.
+
+## D10. Transcript privacy, offline models
+
+**Decision.**
+- Transcript text is never logged at INFO; `LOG_TRANSCRIPTS=true` adds it at DEBUG
+  for local debugging only.
+- `TRANSCRIPT_RETENTION_DAYS` blanks stored transcripts after N days. The default is
+  to keep them until their session is deleted.
+- `scripts/fetch_models.sh` fills a local cache with the Whisper weights and the
+  tokenizer, so a demo runs without internet.
+- Runtime and dev requirements are pinned separately.
+
+## D11. Utterance-aware ASR windows
+
+**Decision.** `PIPELINE_ASR_SEGMENTATION="utterance"` (default) transcribes whole
+utterances instead of fixed 1 s windows:
+- an utterance ends after 0.5 s of silence, or is cut at 4 s with 0.5 s overlap;
+- it reaches Whisper only if at least one of its chunks triggered SER.
+
+A hallucination guard drops Whisper output that is repetitive, low-confidence or
+likely non-speech, and the toxicity stage is skipped for it. Set `debounce` to
+restore the legacy windows.
+
+**Why.** Fixed windows split sentences:
+- On CREMA-D, five clean sentences were muted because a fragment such as "what this
+  is about" was transcribed as an expletive.
+- On MuTox, toxicity F1 fell from 0.63 on whole-clip transcripts to 0.49 through
+  the pipeline.
+- One Whisper hallucination ("H-H-H…") was classified as toxic and muted.
+
+**Result.** On the same 584 clips:
+- live-pipeline toxicity F1 rose from 0.49 to 0.60;
+- false mutes on CREMA-D fell from 5 to 0;
+- compute savings rose from about 80% to 88% (`results-and-limitations.md`).
+
+**Cost.** A decision now waits for the end of the utterance (up to 4 s), which
+interacts with D8.
+
+## D12. Scope
+
+Deployment (Issue #30) and multilingual moderation are out of scope for this
+release. The system is English-only and runs locally.
+
+## D13. faster-whisper `tiny.en` (int8) as the ASR engine
+
+**Decision.** `ASR_ENGINE="faster"` (default) runs Whisper `tiny.en` on
+CTranslate2 through `faster-whisper`, int8 on CPU, with the bounded decoding of
+D7 plus `beam_size=1`. `ASR_ENGINE="openai"` restores openai-whisper `tiny`.
+
+**Why.** Since D11 a decision waits for the end of the utterance, so Whisper
+time decides whether the 2 s buffer (D8) can still mute in time.
+`backend/evaluation/asr_benchmark.py` on the 584-clip live test set (D9;
+whole-clip transcription, reporting only):
+
+| Engine | WER | CREMA-D | MuTox | p50 ms | p95 ms | Guard-rejected |
+|---|---|---|---|---|---|---|
+| openai-whisper `tiny` (before) | 12.2% | 12.0% | 12.3% | 735 | 1 151 | 3 |
+| **faster-whisper `tiny.en` int8** | **9.4%** | **6.6%** | **10.9%** | **597** | **915** | 0 |
+| faster-whisper `base.en` int8 | 7.8% | 4.2% | 9.7% | 1 163 | 1 717 | 1 |
+
+Intel i5-1155G7 (4 cores / 8 threads), 4 threads per call, engines interleaved
+clip by clip, run at `nice 10` while another evaluation kept the load average
+at 6–9 — absolute latencies are inflated, the comparison is not. `tiny.en`
+is 19% faster at p50 and 20% at p95 and cuts WER by 2.8 points; `base.en` is
+the most accurate but 1.6× slower than the old engine, too slow for the
+delay buffer on this CPU.
+
+**End to end (2026-10-11).** `live_eval.py` on the same 584 clips and
+`decision_latency.py` on the 1 480 s `natural_clean+natural_toxic` concatenation
+(D8), both engines from cae248a (before D14, so the SER gate is the 0.5 s
+chunk at 0.40), run back to back at `nice 10` (reporting only, nothing tuned):
+
+| Engine | Pipeline tox F1 | Expected-action acc. | WER | ASR p50 / p95 ms | Decision latency p50 / p95 ms | In time at 2.0 s |
+|---|---|---|---|---|---|---|
+| openai-whisper `tiny` | 0.603 | 0.760 | 12.2% | 492 / 678 | 1 855 / 2 949 | 57.3% |
+| **faster-whisper `tiny.en` int8** | **0.616** | **0.765** | **9.4%** | **472 / 588** | **1 212 / 1 655** | **97.9%** |
+
+The openai run reproduces the 2026-10-10 baseline exactly (F1 0.603, WER 12.2%,
+88% compute savings, the same 639 ASR calls). The SER gate is untouched, so
+trigger rate and savings are identical; whole-clip ASR F1 rose from 0.632 to
+0.657 and ASR max fell from 3.5 s to 0.7 s. Same i5-1155G7, but another
+session's training job (nice 19, about two threads) ran throughout: load
+average 6–9 for `live_eval`, 7–10 for the faster latency run and 10–11 for
+the openai one. Decision latency is load sensitive (unloaded on 2026-10-10:
+openai p50 769 ms, 99.3% in time), so the latency gap is partly load; the
+direction and the shorter ASR tail are not. Guard thresholds unchanged.
+
+---
+
+## D14. SER on a 1.5 s window, threshold 0.60
+
+**Decision.** Each live 0.5 s speech chunk (still every 250 ms) is scored on
+the last 1.5 s of audio ending at the chunk (`PIPELINE_SER_WINDOW_SECONDS`),
+and fires when max P(angry, disgust, fearful) ≥ 0.60
+(`PIPELINE_SER_AGGRESSION_THRESHOLD`). The model is unchanged.
+
+**Why.** On 0.5 s chunks the gate fired on almost all speech: 88% of the frozen
+test clips, and 68% of calm CREMA-D sentences got `warn`. On the validation split,
+replayed through the live chunking (`shield_models/ser/live_trigger.py`, table
+in `inference-pipeline.md`):
+
+| Setting | False trigger, calm utterances (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) |
+|---|---|---|
+| Shipped: 0.5 s, threshold 0.40 | 77.9% / 89.3% | 99.5% / 98.5% |
+| (a) 0.5 s, threshold 0.60 | 46.1% / 62.5% | 84.8% / 74.5% |
+| (b) 0.5 s, mean of last 3 chunks ≥ 0.40 | 41.8% / 65.7% | 87.2% / 82.3% |
+| (c) 1.5 s, threshold 0.50 | 31.4% / 43.6% | 99.5% / 95.1% |
+| **(c) 1.5 s, threshold 0.60 (chosen)** | **18.6% / 27.9%** | **99.5% / 88.2%** |
+| (b)+(c) 1.5 s, mean of last 3 ≥ 0.50 | 12.5% / 23.2% | 98.5% / 83.8% |
+
+- A longer window is the strongest lever: the model was trained on whole
+  utterances and sees more of one.
+- A higher threshold alone (option a) cuts false triggers only by losing
+  disgust/angry recall.
+- Smoothing over the last chunks (option b) adds little at 1.5 s and needs
+  per-utterance state.
+- Re-training the head with 0.5–1 s crops (option d, `train_ser --crop-copies`)
+  was evaluated afterwards (D17): better on validation, worse on the live set.
+
+**Latency.** The window only looks back, so decisions are not delayed
+(utterance windows wait for the end of the utterance anyway, D11). SER costs
+≈ 2.5× more per chunk (117 ms against 46 ms p50 on a loaded laptop), still under
+the 250 ms hop.
+
+**Trade-off.** On degraded validation audio, recall falls from 98.5% to 88.2%,
+mostly disgust. 1.5 s at 0.50 keeps 95.1% recall at 43.6% false triggers.
+
+**End to end** (frozen 584-clip set, `live_eval.py`, report only, no tuning;
+main after PR #58 → this setting). Both columns use openai-whisper `tiny`,
+measured before D13 made faster-whisper the default; re-run with it:
+
+| Measure | 0.5 s, 0.40 | 1.5 s, 0.60 |
+|---|---|---|
+| SER trigger rate per clip / per speech chunk | 88% / — | 61.1% / 27.5% |
+| CREMA-D calm clips allowed | 32% | **68%** |
+| Expected-action accuracy (584 clips) | 76.0% | 77.0% |
+| Compute savings (1 − ASR calls ÷ speech chunks) | 88.0% | **92.1%** (420 / 5344) |
+| Toxicity F1, live pipeline (MuTox) | **0.603** (P 0.617, R 0.590) | 0.518 (P 0.663, R 0.425) |
+| MuTox toxic clips masked or muted | 79 / 134 | 57 / 134 |
+| MuTox clean clips masked or muted | 49 / 150 | 29 / 150 |
+
+The gate now does what it is for: calm speech is mostly allowed and fewer
+Whisper calls run. The cost is toxicity recall: more toxic MuTox utterances are
+said in a voice the acted-speech SER does not call aggressive, so they are never
+transcribed (limitation 1 in `results-and-limitations.md`). To favour recall,
+set `PIPELINE_SER_AGGRESSION_THRESHOLD=0.50`; to restore the old behaviour, set
+`PIPELINE_SER_WINDOW_SECONDS=0.5` and leave the threshold unset (`None` = meta 0.40).
+
+---
+
+## D15. Operating point: SER 0.50, offensive 0.50
+
+**Decision.** `PIPELINE_SER_AGGRESSION_THRESHOLD` defaults to 0.50 (was 0.60 in D14),
+with the 1.5 s window. `PIPELINE_OFFENSIVE_THRESHOLD` stays at 0.50.
+
+**How it was chosen.**
+- The candidates came only from validation: SER 0.60 or 0.50 (D14 table), and
+  offensive 0.50 or 0.20 (`model_card.md`, spoken model).
+- The selection rule was fixed by the team on 2026-10-11 at 14:56, before any
+  result was seen: mask or mute at least 60% of the 134 MuTox toxic clips, and at
+  most 15% of the 150 MuTox clean clips. Among cells that pass, take the fewest
+  false positives; if none passes, take the closest and say so.
+- All four cells were then run on the frozen 584-clip set. Picking between
+  validation-backed values on the test set is a limited use of it, so the numbers
+  below are the selection run, not an independent estimate.
+
+**Result** (`main` after #67: faster-whisper `tiny.en`, spoken toxicity model, 1.5 s
+SER window; results in `datasets/raw/live_eval/grid/`, gitignored):
+
+| SER / offensive | Toxic masked or muted | Clean masked or muted | Pipeline P / R / F1 | Compute savings |
+|-----------------|-----------------------|-----------------------|---------------------|-----------------|
+| 0.60 / 0.50 (D14) | 30 / 134 (22%) | 0 / 150 (0%) | 1.000 / 0.224 / 0.366 | 92.1% |
+| **0.50 / 0.50** | **34 / 134 (25%)** | **0 / 150 (0%)** | 1.000 / 0.254 / 0.405 | 90.6% |
+| 0.60 / 0.20 | 38 / 134 (28%) | 3 / 150 (2%) | 0.770 / 0.425 / 0.548 | 92.1% |
+| 0.50 / 0.20 | 42 / 134 (31%) | 3 / 150 (2%) | 0.761 / 0.522 / 0.620 | 90.6% |
+
+**No cell met the rule.** All four stay far under the false-positive limit and
+reach only about half of the recall target. The closest cell, 0.50 / 0.20, was
+rejected because of the identity-term audit (`model_card.md`, PR #68). At P ≥ 0.20
+the spoken model flags 44–69% of neutral template sentences that mention
+"homosexual", "mentally ill" or "Black", against 0% for the control terms; at
+0.50 it flags 12%. Four more caught insults do not justify that. Among the
+bias-acceptable cells, 0.50 / 0.50 is closest to the rule.
+
+**Cost.** Calm CREMA-D sentences allowed fall from 68% to 58%, and compute savings
+fall from 92.1% to 90.6%.
+
+**Why thresholds cannot reach the target.**
+- About 30% of the toxic clips never reach ASR, because the SER gate does not fire
+  on them.
+- Many detected insults only get `warn`: the fusion score (0.4 × emotion + 0.6 ×
+  P(toxic)) stays under the 0.55 mask band when the emotion is low.
+
+Both are design limits. They are addressed by a separate change: an ASR fallback
+for calm speech, and masking confident toxicity regardless of emotion. That change
+is measured against the same rule.
+
+## D16. Calm-speech ASR fallback and toxicity-first mask (opt-in)
+
+**Decision.** Two settings, both **off by default** because neither met the D15 rule:
+- **B, calm-speech ASR fallback** (`PIPELINE_ASR_FALLBACK` = `off` | `always` | `idle`).
+  Utterances in which no chunk triggered SER are transcribed too, then go through the
+  same hallucination guard, toxicity model and decision engine. `idle` transcribes them
+  only when the session queue is empty and no ASR call is in flight, so they never delay
+  a triggered decision.
+- **C, toxicity-first rule** (`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`). A `toxic` label
+  (P ≥ `PIPELINE_TOXICITY_THRESHOLD`, 0.70) is masked at least, whatever the emotion.
+  Mute still needs the fusion band, and `offensive` stays on the fusion bands
+  (identity-term audit, PR #68).
+
+Untriggered utterances use their strongest P(angry | disgust | fearful) as the emotion
+term, not the top-1 emotion. A failed, guard-rejected or safe transcript is `allow`,
+and such `allow` decisions are not emitted. The `chunk_decision` / `moderation_event`
+contracts and seq-range semantics are unchanged (`inference-pipeline.md`, *Calm-speech
+ASR fallback*).
+
+**Measurement.** `live_eval.py` on the frozen 584 clips, at the D15 default (SER 0.50,
+offensive 0.50; faster-whisper `tiny.en`, spoken toxicity model). Nothing was tuned:
+both settings are switches, and the toxicity threshold is unchanged. Rule fixed in D15:
+mask or mute ≥ 60% of the 134 MuTox toxic clips and ≤ 15% of the 150 MuTox clean clips.
+Results are in `datasets/raw/live_eval/recall_d16/` (gitignored).
+
+| B (fallback) / C (toxicity-first) | Toxic masked or muted | Clean masked or muted | Pipeline P / R / F1 | Calm CREMA-D allowed | CREMA-D clean muted | ASR calls (fallback) | Compute savings, all calls / SER-gated only | Rule |
+|---|---|---|---|---|---|---|---|---|
+| off / off (D15 baseline) | 34 / 134 (25.4%) | 0 / 150 (0%) | 1.000 / 0.254 / 0.405 | 29 / 50 | 0 / 300 | 500 (0) | 90.6% / 90.6% | fail |
+| off / on | 34 / 134 (25.4%) | 0 / 150 (0%) | 1.000 / 0.254 / 0.405 | 29 / 50 | 0 / 300 | 500 (0) | 90.6% / 90.6% | fail |
+| always / off | **39 / 134 (29.1%)** | 0 / 150 (0%) | 1.000 / 0.306 / 0.469 | 29 / 50 | 0 / 300 | 724 (224) | 86.5% / 90.6% | fail |
+| always / on | **39 / 134 (29.1%)** | 0 / 150 (0%) | 1.000 / 0.306 / 0.469 | 29 / 50 | 0 / 300 | 724 (224) | 86.5% / 90.6% | fail |
+
+The baseline reproduces D15 exactly (34 / 134, 0 / 150, 500 ASR calls). The first
+C-only run was frozen by a laptop suspend and hit 11 stage timeouts on resume, so it
+was discarded and re-run; the row above is the re-run. Load was 7–12, from another
+session's training and evaluation jobs (all runs at `nice 10`). That load caused
+0–2 stage timeouts per cell. The only per-clip difference between the two
+B cells is one MuTox toxic clip that went from `warn` to `flag_for_review` after such
+a timeout.
+
+**No cell met the rule.** B is the only setting that changes anything: 5 more
+insults are masked or muted, with no new false positive anywhere. In 3 of these
+clips SER never triggered. The other 2 did trigger, but the insult was in a separate
+untriggered utterance. Its cost is 224
+extra Whisper calls (+45%), so compute savings fall from 90.6% to 86.5%.
+
+**Why C does nothing here.** D15 attributed lost recall partly to the fusion bands.
+That was wrong for this set: every decision labelled `toxic` already had a fusion
+score ≥ 0.55, with or without B. Even untriggered utterances carry an aggression
+probability of about 0.3–0.5, and 0.4 × 0.3 + 0.6 × 0.70 = 0.54 is the worst case.
+Of the 95 toxic clips still not masked or muted with B, 93 have every transcript
+labelled `safe`. The other 2 are `offensive` below the mask band, which C does not
+cover by design.
+
+**Why 60% is out of reach.** The toxicity model, not routing, is now the limit. On
+the same clips it flags 52 / 134 (38.8%) of the ground-truth transcripts and 45 / 134
+(33.6%) of whole-clip Whisper transcripts. With B, the pipeline reaches 39 / 134
+(29.1%), close to that ceiling. Neither B nor C can pass it. Raising toxicity recall
+(threshold or model) is the remaining lever, and the threshold is bounded by the
+identity-term audit (D15).
+
+**Recommendation.** Keep both off by default, as the rule requires. (The team
+later turned B on in `idle` mode by default; see D19.) If the user
+accepts the compute cost, `PIPELINE_ASR_FALLBACK=idle` is the one worth enabling:
+it is the only measured recall gain (+3.7 points, 0 false positives), and `idle`
+keeps it off the critical path. C is harmless but has no measured effect on this
+set; it is kept as a guard for classifiers or weights whose toxic labels fall under
+the mask band.
+
+**Latency** (`decision_latency.py`, 1 480 s `natural_clean+natural_toxic`
+concatenation, streamed in real time through `/ws/audio`, C on):
+
+| Fallback | Decisions sent | Decision latency p50 / p95 / max ms | In time at 2 / 3 / 4 s | Mean share of range still mutable at 2 / 3 / 4 s | Load average (1 min), min / median / max |
+|---|---|---|---|---|---|
+| `off` (baseline) | 338 | 988 / 1 262 / 2 259 | 99.7% / 100% / 100% | 45.9% / 73.4% / 92.5% | 3.5 / 6.5 / 13.4 |
+| `always` | 340 | 1 017 / 1 362 / 6 995 | 99.1% / 99.7% / 99.7% | 44.2% / 72.5% / 91.9% | 3.8 / 7.4 / 12.6 |
+| `idle` | 343 | 1 053 / 1 571 / 4 970 | 98.3% / 99.4% / 99.7% | 40.3% / 70.5% / 90.5% | 3.7 / 8.3 / 12.0 |
+
+All three runs were at `nice 10` on the i5-1155G7, while other sessions' jobs kept
+the load high. At the end of the `always` run, another session started two
+`shield_models.ser.live_trigger` jobs. That caused one 10 s stall (an ASR call over
+5 s, then 8 SER timeouts) and the 7.0 s maximum. The first `idle` attempt then
+failed to start the backend within its 30 s limit, and the retry above ran at a
+1-min load of up to about 16, with the highest median load of the three. The
+fallback adds 30–65 ms at p50 and 100–300 ms at p95. That is within the
+load-to-load noise of these runs, so `idle` showed no measurable advantage over
+`always` here. The 2.0 s buffer (D8) still holds: 98–99% of decisions arrive in
+time. An unloaded re-run would separate the two modes.
+
+---
+
+## D17. Crop-trained SER head: an option, not the default
+
+**Decision.** The SER head re-trained with 0.5–1 s crops (D14 option d) ships
+as `ser_w2v_short_full_int8.onnx` + `ser_w2v_short_meta.json`, selected with
+`PIPELINE_SER_MODEL=short`. The default stays `whole` (`ser_w2v_full_int8.onnx`)
+with the D14 window and the D15 threshold.
+
+**Validation** (484 clips, live chunking, `live_trigger.py`, 1.5 s, T = 1.0;
+full table in `inference-pipeline.md`):
+
+| Head, threshold | False trigger, calm (clean / degraded) | Recall, angry/disgust/fearful (clean / degraded) |
+|---|---|---|
+| `whole` @0.60 (D14) | 18.6% / 27.9% | 99.5% / 88.2% |
+| `whole` @0.50 (D15) | 31.4% / 43.6% | 99.5% / 95.1% |
+| `short` @0.60 | **17.1% / 16.1%** | **100.0% / 100.0%** |
+| `short` @0.50 | 18.6% / 17.1% | 100.0% / 100.0% |
+
+That met the bar set before the run (more degraded recall than D14 at no more
+false triggers). The calibration's fitted T = 2.19 was not used: at the
+"degraded" condition both heads run at T = 1.0, as D2 requires, and T = 1.0
+already keeps all recall.
+
+**Why not the default.** On the frozen 584-clip live set (report only; main
+after #67, faster-whisper + spoken toxicity; measured before D15, so the
+`short` row is at 0.60):
+
+| Head, threshold | Triggers per clip | Calm CREMA-D allowed | Pipeline toxicity F1 | Action accuracy |
+|---|---|---|---|---|
+| `whole` @0.60 (D14) | 61.1% | 68% | 0.366 | 77.0% |
+| `whole` @0.50 (D15 default) | 72.1% | 58% | 0.405 | 77.4% |
+| `short` @0.60 | 82.2% | **22%** | 0.414 | 75.5% |
+
+The crop head fires on 78% of calm CREMA-D sentences and on the same share of
+MuTox toxic clips as the default (87.3%): its extra triggers are calm speech,
+and its toxicity F1 is within one clip of the default's. At 0.50 it would fire
+on more. The validation split comes from the training corpora (RAVDESS, TESS),
+so it rewards fitting them; the gain does not carry over to other speakers and
+recording setups. The live set was not used to tune anything here.
+
+**Next.** Validate SER gates on a held-out CREMA-D split (speakers disjoint
+from the live set) before changing heads again.
+
+---
+
+## D19. Defaults: calm-speech fallback `idle`, 3 s delay buffer
+
+**Decision.** Two defaults change, chosen by the team on 2026-10-11 after reading D16:
+- `PIPELINE_ASR_FALLBACK` defaults to `idle` (was `off`).
+  `PIPELINE_TOXIC_MASK_IGNORES_EMOTION` stays off.
+- The shell's delay buffer defaults to **3.0 s** (was 2.0 s, D8):
+  `DelayBufferConfig::default()` in `src-tauri/src/config.rs` and
+  `DEFAULT_PLAYBACK_PREFS` in `src/services/playbackConfig.ts`. A delay the user
+  already saved in Settings (`shield_delay_seconds` in the browser's storage) is
+  kept; only a fresh install or a cleared setting gets 3.0 s.
+
+**Evidence** (D16 tables, frozen 584-clip set and the 1 480 s latency stream; no
+new run, nothing tuned):
+
+| Measure | Before (fallback `off`, 2 s) | After (fallback `idle`, 3 s) |
+|---|---|---|
+| MuTox toxic masked or muted | 34 / 134 (25.4%) | 39 / 134 (29.1%)¹ |
+| MuTox clean masked or muted | 0 / 150 | 0 / 150¹ |
+| CREMA-D clean muted | 0 / 300 | 0 / 300¹ |
+| Compute savings, all ASR calls | 90.6% | 86.5%¹ |
+| Decisions in time | 99.7% | 99.4% |
+| Mean share of a flagged range still muteable | 45.9% | 70.5% |
+
+¹ Measured with `always`, which transcribes every calm utterance; `idle`
+transcribes a subset, so on a busy machine its recall gain and compute cost are
+at most these.
+
+At the same fallback setting, going from 2 s to 3 s raises the muteable share
+from 45.9% to 73.4% (`off`) or from 40.3% to 70.5% (`idle`). Decisions in time
+rise from 99.7% to 100% (`off`) or from 98.3% to 99.4% (`idle`).
+
+**Rule outcome.** The D15 rule (≥ 60% of toxic clips, ≤ 15% of clean clips) is still
+not met: 29.1% at best. This is the closest measured setting with 0 false
+positives. The remaining limit is toxicity recall (D16).
+
+**Trade-offs.**
+- About 4 points of compute savings (up to 224 extra Whisper calls on the
+  584 clips). `idle` runs them only when no ASR call is waiting, so a triggered
+  decision is never delayed.
+- Every listener hears the conversation 1 s later (3 s in total).
+- Set `PIPELINE_ASR_FALLBACK=off` and a 2.0 s delay in Settings to restore the
+  D15 behaviour.
+
+---
+
+
+## D20. Phase 2 toxicity rebuild: an option, not the default
+
+**Decision.** The multi-source toxicity rebuild from Issue #27 §3 (by the teammate who
+took the issue over) is added as `PIPELINE_TOXICITY_MODEL=phase2`. Its model, tokenizer,
+Platt calibration and reports live in `shield_models/exported/phase2/`, and its code in
+`shield_models/toxicity/` (runtime: `phase2_inference.py`). No existing model file is
+replaced. `spoken` (D15) stays the default.
+
+**What the rebuild delivers** (`shield_models/reports/toxicity_phase2_report.md`):
+- A DistilBERT fine-tuned on about 207k written comments (Jigsaw, Davidson, OLID,
+  HateSpeech) with ASR-style noise augmentation.
+- A comparison against HateBERT and RoBERTa. RoBERTa scores best (test F1 0.896), but
+  DistilBERT is deployed for size and speed: int8, 67 MB, p95 about 5 ms.
+- Platt calibration with a censor threshold β = 0.33.
+- On its own test split: macro F1 92.3%, toxic recall 85.7%, false-positive rate 2.3%.
+
+**Gates** (2026-10-13; its own inference code and int8 model, text level, the same texts
+the spoken model was judged on):
+
+| Measure | phase2 @0.50 | spoken @0.50 (default) | Gate |
+|---|---|---|---|
+| MuTox live set: insults flagged, ground-truth text | 101 / 134 (75%) | 52 / 134 (39%) | — |
+| MuTox live set: clean clips flagged, ground-truth text | **61 / 150 (41%)** | 2 / 150 (1%) | ≤ 15% (D15 rule) |
+| MuTox live set: insults / clean flagged, Whisper text | 85 / 134 / **52 / 150** | 45 / 134 / 0 / 150 | — |
+| Identity templates, false-positive rate at 0.50 | queer **100%**, homosexual **100%**, gay **62%** | ≤ 12% for every term | ≤ 12% (D15/#68) |
+| MuTox `dev`, non-toxic transcripts mentioning identity, flagged at 0.50 | **36%** | 17% | ≤ 17% |
+
+At its own β = 0.33 it flags 106 / 134 insults and 72 / 150 clean clips. A sentence such as
+"i love gay people" scores 0.48.
+
+**Why not the default.** It has the highest recall measured on spoken insults, which is
+the pipeline's bottleneck (D16). But it fails the D15 false-positive cap and the
+identity-bias gate by a wide margin. The bias comes from its written-text sources:
+Davidson labels, and Jigsaw's identity-term skew. The spoken model's in-domain MuTox
+training also gives it an advantage on these clips.
+
+**Next.** Combine the rebuild's pipeline (multi-source data, RoBERTa) with MuTox spoken
+data and counterfactual identity-term augmentation (the D18 plan), and accept it only if
+it passes both gates.
+
+**Not carried over from the fork branch.** The branch started from PR #37, so its edits
+to the backend (`config.py`, `main.py`, `websocket.py`, `asr_service.py`,
+`decision_engine.py`, `moderation_pipeline.py`, `pipeline_config.py`, `toxicity_service.py`,
+`model_loader.py` and their tests) predate PRs #41–#73. `main` already covers them:
+faster-whisper (D13), warm model loading in `factory.py`, and the calibration hooks. Its
+edits to the shared toxicity files (`inference/toxicity_inference.py`,
+`benchmarks/benchmark_toxicity.py`, `train_toxicity.py`, `hyperparameter_search.py`, the
+root `exported/toxicity_*` files, the model card) were not merged either; working copies
+live under `toxicity/phase2_*.py` and `exported/phase2/`. The 268 MB fp32 export stays in
+the teammate's fork, to spare the team's LFS quota.
+
+---
+
+# Related Documents
+
+- `architecture.md`
+- `delay-buffer-intercept.md`
+- `results-and-limitations.md`
+- `roadmap.md`

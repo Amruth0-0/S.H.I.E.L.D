@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
-from app.logger import logger
+from app.logger import enable_transcript_debug_logging, install_token_redaction, logger
 from app.websocket import router as websocket_router
 from routes.health import router as health_router
 from routes.status import router as status_router
@@ -10,6 +10,7 @@ from routes.moderation import router as moderation_router
 from auth.routes import router as auth_router
 from history.routes import router as history_router
 from analytics.routes import router as analytics_router
+from sessions.routes import router as sessions_router
 
 from contextlib import asynccontextmanager
 
@@ -28,6 +29,9 @@ async def lifespan(app: FastAPI):
         logger.warning("[Config] DEBUG mode enabled — insecure defaults are permitted. Do not use in production.")
     if settings.static_ws_token_enabled:
         logger.warning("[Config] ALLOW_STATIC_WS_TOKEN enabled — /ws/audio accepts the shared static secret.")
+    if settings.LOG_TRANSCRIPTS:
+        enable_transcript_debug_logging()
+        logger.warning("[Config] LOG_TRANSCRIPTS enabled — transcript text is written to the log at DEBUG level.")
 
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION}...")
     logger.info(
@@ -47,6 +51,9 @@ async def lifespan(app: FastAPI):
     from db.session import init_db
     await init_db()
     logger.info(f"[DB] Persistence layer ready — {settings.async_database_url.split('?')[0]}")
+
+    from db.retention import purge_expired_transcripts_on_startup
+    await purge_expired_transcripts_on_startup()
 
     # Load moderation models up front so the first session does not pay the
     # cost and GET /health reports real readiness from the start.
@@ -71,13 +78,24 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# The /ws/audio JWT travels as ?token=; keep it out of uvicorn's request logs.
+install_token_redaction()
+
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
-    """Reject requests whose declared Content-Length exceeds MAX_REQUEST_BODY_BYTES."""
+    """Reject requests whose declared Content-Length exceeds the route's body cap.
+
+    Audio uploads (POST /sessions/{id}/analyze) use MAX_UPLOAD_BYTES; the route
+    also enforces it while streaming the body. Everything else uses
+    MAX_REQUEST_BODY_BYTES.
+    """
+    path = request.url.path
+    is_upload = path.startswith("/sessions/") and path.endswith("/analyze")
+    limit = settings.MAX_UPLOAD_BYTES if is_upload else settings.MAX_REQUEST_BODY_BYTES
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
-            too_large = int(content_length) > settings.MAX_REQUEST_BODY_BYTES
+            too_large = int(content_length) > limit
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
         if too_large:
@@ -102,3 +120,4 @@ app.include_router(moderation_router)
 app.include_router(auth_router)
 app.include_router(history_router)
 app.include_router(analytics_router)
+app.include_router(sessions_router)

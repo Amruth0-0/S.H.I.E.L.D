@@ -1,82 +1,44 @@
 # ──────────────────────────────────────────────
-# S.H.I.E.L.D. Backend — Python Dependencies
+# S.H.I.E.L.D. Backend — runtime dependencies
 # ──────────────────────────────────────────────
+# Pinned to the versions the backend is tested with (Python 3.12).
+# Tests, notebooks and training extras live in requirements-dev.txt.
+#
+# CPU-only torch (much smaller than the default CUDA build):
+#   pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
 
 # Web framework
-fastapi>=0.110.0
-uvicorn[standard]>=0.28.0
-pydantic>=2.6.0
-pydantic-settings>=2.2.0
+fastapi==0.141.1
+uvicorn[standard]==0.52.3
+pydantic==2.13.4
+pydantic-settings==2.15.0
+websockets==17.0.1
 
-# Testing
-pytest>=8.0.0
-pytest-asyncio>=0.23.0
-httpx>=0.27.0
-websockets>=12.0
+# Inference runtime
+onnxruntime==1.29.0        # SER + toxicity ONNX models (shield_models/inference)
+torch==2.14.0              # required by openai-whisper
+openai-whisper==20250625   # ASR (WhisperASRService, ASR_ENGINE=openai)
+faster-whisper==1.2.1      # ASR on CTranslate2 (FasterWhisperASRService, ASR_ENGINE=faster)
+transformers==5.16.1       # DistilBERT tokenizer for the toxicity model
 
-# ──────────────────────────────────────────────
-# Machine Learning — Core
-# ──────────────────────────────────────────────
+# Audio & scientific computing
+librosa==1.0.0
+soundfile==0.14.0
+numpy==2.5.2
+scipy==1.18.1
 
-# Deep learning
-onnxruntime>=1.17.0   # SER v2 head + toxicity classifier (shield_models/inference)
-torch>=2.1.0
-torchaudio>=2.1.0
+# Analytics & reporting (shield_analytics)
+pandas==3.0.5
+matplotlib==3.11.1
 
-# Audio processing
-librosa>=0.10.1
-soundfile>=0.12.1
+# Persistence
+sqlalchemy[asyncio]==2.1.2
+aiosqlite==0.22.1
+asyncpg==0.31.0
+alembic==1.20.0
+greenlet==3.5.6
 
-# Scientific computing
-numpy>=1.26.0
-scipy>=1.11.0
-scikit-learn>=1.3.0
-
-# Data manipulation
-pandas>=2.1.0
-
-# NLP / Transformers
-transformers>=4.36.0
-
-# ──────────────────────────────────────────────
-# Visualization & Notebooks
-# ──────────────────────────────────────────────
-
-matplotlib>=3.8.0
-seaborn>=0.13.0
-jupyterlab>=4.0.0
-wordcloud>=1.9.0
-
-# ──────────────────────────────────────────────
-# Utilities
-# ──────────────────────────────────────────────
-
-tqdm>=4.66.0
-nltk>=3.8.0
-
-# ──────────────────────────────────────────────
-# Speech-to-Text (ASR)
-# ──────────────────────────────────────────────
-
-# Real Whisper ASR integration (used by WhisperASRService).
-# MockASRService does not require this — safe to omit in test environments.
-openai-whisper>=20231117
-
-# ──────────────────────────────────────────────
-# Persistence & Database
-# ──────────────────────────────────────────────
-
-sqlalchemy[asyncio]>=2.0.0
-aiosqlite>=0.19.0
-asyncpg>=0.29.0
-alembic>=1.13.0
-greenlet>=3.0.0
-
-# ──────────────────────────────────────────────
-# Authentication & Security
-# ──────────────────────────────────────────────
-
-pyjwt>=2.8.0
-passlib[bcrypt]>=1.7.4
-bcrypt>=4.0.0
-
+# Authentication
+pyjwt==2.15.1
+passlib[bcrypt]==1.7.4
+bcrypt==5.0.0

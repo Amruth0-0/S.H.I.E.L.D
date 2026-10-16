@@ -12,23 +12,30 @@
  *
  * Expected Tauri commands (defined in the native shell):
  *   - request_audio_permission(source: AudioSource) → NativePermissionState
- *   - start_audio_capture(source: AudioSource)       → void
+ *   - start_audio_capture(source: AudioSource, outputDevice?: string) → void
  *   - stop_audio_capture()                           → void
  *   - get_audio_devices()                            → string[]
+ *   - get_output_devices()                           → string[]
  *   - register_moderation_decision / set_playback_config — see
  *     chunkDecisionBridge.ts and playbackConfig.ts
  *
  * Expected Tauri events emitted by the native shell:
  *   - audio_chunk   → AudioChunkPayload
- *   - capture_error → { code: NativeAudioErrorCode, message: string }
+ *   - capture_error   → { code: NativeAudioErrorCode, message: string }
+ *   - capture_warning → { code: NativeAudioWarningCode, message: string }
+ *
+ * A start failure rejects start_audio_capture with "<code>: <message>"
+ * (see audioDeviceGuidance.parseNativeError).
  */
 
 import type {
   AudioSource,
   NativeAudioError,
   NativeAudioErrorCode,
+  NativeAudioWarning,
   NativePermissionState,
 } from '../types';
+import { parseNativeError } from './audioDeviceGuidance';
 
 // ─── Tauri Detection ─────────────────────────────────────────────────────────
 
@@ -73,14 +80,17 @@ export interface AudioChunkPayload {
 
 type ChunkCallback = (chunk: AudioChunkPayload) => void;
 type ErrorCallback = (error: NativeAudioError) => void;
+type WarningCallback = (warning: NativeAudioWarning) => void;
 
 // ─── NativeAudioBridge Class ─────────────────────────────────────────────────
 
 class NativeAudioBridge {
   private _unlistenChunk: UnlistenFn | null = null;
   private _unlistenError: UnlistenFn | null = null;
+  private _unlistenWarning: UnlistenFn | null = null;
   private _onChunk: ChunkCallback | null = null;
   private _onError: ErrorCallback | null = null;
+  private _onWarning: WarningCallback | null = null;
   private _isCapturing = false;
 
   // ─── Permission ────────────────────────────────────────────────────────────
@@ -111,11 +121,17 @@ class NativeAudioBridge {
    *
    * Registers IPC event listeners for audio_chunk and capture_error, then
    * invokes the start_audio_capture Tauri command.
+   *
+   * `outputDevice` names where intercepted audio is played (see
+   * getOutputDevices); omitted or blank = the system default output.
+   * `onWarning` receives non-fatal fallbacks (capture keeps running).
    */
   async startCapture(
     source: AudioSource,
     onChunk: ChunkCallback,
     onError: ErrorCallback,
+    outputDevice?: string,
+    onWarning?: WarningCallback,
   ): Promise<void> {
     if (!isTauri()) {
       onError({
@@ -133,6 +149,7 @@ class NativeAudioBridge {
 
     this._onChunk = onChunk;
     this._onError = onError;
+    this._onWarning = onWarning ?? null;
 
     try {
       // Subscribe to native events first, then start capture
@@ -146,14 +163,17 @@ class NativeAudioBridge {
         ({ code, message }) => this._onError?.({ code, message }),
       );
 
-      await tauriInvoke('start_audio_capture', { source });
+      this._unlistenWarning = await tauriListen<NativeAudioWarning>(
+        'capture_warning',
+        ({ code, message }) => this._onWarning?.({ code, message }),
+      );
+
+      await tauriInvoke('start_audio_capture', { source, outputDevice: outputDevice || null });
       this._isCapturing = true;
-    } catch (_err) {
+    } catch (err) {
       this._cleanup();
-      onError({
-        code: 'capture_failed',
-        message: 'Failed to start native audio capture. Check that the audio driver is installed.',
-      });
+      // The shell rejects with "<code>: <actionable message>".
+      onError(parseNativeError(err));
     }
   }
 
@@ -186,6 +206,19 @@ class NativeAudioBridge {
     }
   }
 
+  /**
+   * Returns available audio output device names (where intercepted audio
+   * can be played). Returns an empty array in browser-dev mode.
+   */
+  async getOutputDevices(): Promise<string[]> {
+    if (!isTauri()) return [];
+    try {
+      return await tauriInvoke<string[]>('get_output_devices');
+    } catch {
+      return [];
+    }
+  }
+
   get isCapturing(): boolean {
     return this._isCapturing;
   }
@@ -195,10 +228,13 @@ class NativeAudioBridge {
   private _cleanup(): void {
     this._unlistenChunk?.();
     this._unlistenError?.();
+    this._unlistenWarning?.();
     this._unlistenChunk = null;
     this._unlistenError = null;
+    this._unlistenWarning = null;
     this._onChunk = null;
     this._onError = null;
+    this._onWarning = null;
     this._isCapturing = false;
   }
 }

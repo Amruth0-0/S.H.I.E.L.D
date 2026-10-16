@@ -34,10 +34,18 @@ Authentication & ownership
 - A connection is rejected (policy violation, before accept) when the id is
   already live on another connection or its DB row belongs to another user.
 - The session row is created/verified synchronously before accept so the
-  ownership check cannot race; final stats are persisted fire-and-forget.
+  ownership check cannot race.
 - Binary frames larger than MAX_WS_FRAME_BYTES (close 1009) or with an odd
   byte length (not 16-bit PCM, close 1003) end the connection.
 - /ws (generic control channel) requires the same token.
+
+Disconnect cleanup
+──────────────────
+- On disconnect the worker is stopped (pending jobs discarded, an in-flight
+  decision write completes) and the final stats are written, each in its own
+  task waited on with a shielded, bounded wait.  A client disconnect can cancel
+  the endpoint task, but never splits a DB transaction (no decision without its
+  audit entry, no SQLite write lock left held) and never hangs the endpoint.
 """
 
 import asyncio
@@ -45,6 +53,7 @@ import re
 import struct
 import time
 
+import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 from typing import Optional
 from app.config import settings
@@ -52,7 +61,7 @@ from app.logger import logger
 from app.session_manager import session_manager
 from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
-from app.inference_worker import InferenceJob, SessionInferenceWorker
+from app.inference_worker import InferenceJob, SessionInferenceWorker, asr_context_seconds
 from app.vad import vad_detector
 from auth.jwt_handler import verify_websocket_token
 from pipeline.decision_engine import ModerationDecision
@@ -65,6 +74,8 @@ router = APIRouter()
 
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WS_1009_MESSAGE_TOO_BIG = 1009
+# Upper bound on waiting for the final session-stats write during cleanup.
+_SESSION_CLOSE_TIMEOUT_S = 10.0
 
 
 @router.websocket("/ws")
@@ -151,7 +162,7 @@ async def _persist_session_close(
     speech_chunks: int,
     dropped_chunks: int,
 ) -> None:
-    """Persist session final stats and audit log — called as fire-and-forget background task."""
+    """Persist session final stats and audit log; failures are logged, not raised."""
     try:
         from db.session import AsyncSessionLocal
         from db import crud as db_crud
@@ -183,18 +194,23 @@ async def _persist_session_close(
         logger.error(f"[WS] Failed to persist session end stats for '{session_id}': {exc}")
 
 
-async def _persist_decision(session_id: str, decision: ModerationDecision) -> None:
-    """Persist a moderation decision + audit entry; failures are logged, not raised."""
+async def _persist_decision(session_id: str, decision: ModerationDecision) -> Optional[int]:
+    """Persist a moderation decision + audit entry and return the Decision row id.
+
+    Failures are logged, not raised (returns None).
+    """
     try:
         from db.session import AsyncSessionLocal
         from db import crud as db_crud
         async with AsyncSessionLocal() as db:
             if await db_crud.get_session_record(db, session_id) is None:
                 await db_crud.create_session_record(db, session_id=session_id)
-            await db_crud.persist_moderation_event(db, decision)
+            decision_row, _ = await db_crud.persist_moderation_event(db, decision)
             await db.commit()
+            return decision_row.id
     except Exception as exc:
         logger.error(f"[WS] Failed to persist decision for '{session_id}': {exc}")
+        return None
 
 
 @router.websocket("/ws/audio/{session_id}")
@@ -264,7 +280,8 @@ async def websocket_audio_endpoint(
         await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Moderation models unavailable")
         return
 
-    buffer = RollingAudioBuffer(session_id=session_id)
+    asr_window_seconds = asr_context_seconds()
+    buffer = RollingAudioBuffer(session_id=session_id, history_seconds=asr_window_seconds)
     chunker = AudioChunker(session_id=session_id)
 
     # Starlette sends must not interleave between the receive loop and the worker.
@@ -280,11 +297,11 @@ async def websocket_audio_endpoint(
         except Exception as exc:  # client gone mid-inference
             logger.debug(f"[WS] Could not deliver {message.get('type')} to '{session_id}': {exc}")
 
-    async def persist(decision: ModerationDecision) -> None:
+    async def persist(decision: ModerationDecision) -> Optional[int]:
         # The session row was claimed synchronously before accept().
-        await _persist_decision(session_id, decision)
+        return await _persist_decision(session_id, decision)
 
-    asr_window_bytes = int(settings.PIPELINE_ASR_WINDOW_SECONDS * settings.SAMPLE_RATE) * settings.bytes_per_sample
+    asr_window_bytes = int(asr_window_seconds * settings.SAMPLE_RATE) * settings.bytes_per_sample
     worker = SessionInferenceWorker(
         session_id=session_id,
         pipeline=runtime.pipeline,
@@ -293,8 +310,6 @@ async def websocket_audio_endpoint(
         count=lambda name: session_manager.increment(session, name),
         queue_size=settings.PIPELINE_INFERENCE_QUEUE_SIZE,
         stale_after_s=settings.PIPELINE_STALE_CHUNK_SECONDS,
-        min_new_asr_bytes=int(settings.PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS * settings.SAMPLE_RATE)
-        * settings.bytes_per_sample,
         sample_rate=settings.SAMPLE_RATE,
     )
     worker.start()
@@ -379,10 +394,10 @@ async def websocket_audio_endpoint(
 
                 # 8. Apply Voice Activity Detection (VAD)
                 is_speech, speech_ratio = vad_detector.is_speech_chunk(chunk["pcm_data"])
+                end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
 
                 if is_speech:
                     session_manager.increment(session, "speech_chunks")
-                    end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
                     window, window_start = buffer.recent_audio(end_byte, asr_window_bytes)
                     worker.submit(InferenceJob(
                         chunk_id=chunk["chunk_id"],
@@ -411,6 +426,21 @@ async def websocket_audio_endpoint(
                         "status": "forwarded_to_inference"
                     })
                 else:
+                    # Lets the utterance segmenter close a window on silence.
+                    worker.submit_silence(InferenceJob(
+                        chunk_id=chunk["chunk_id"],
+                        chunk_index=session.chunks_produced - 1,
+                        pcm=b"",
+                        start_ms=chunk["start_ms"],
+                        end_ms=chunk["end_ms"],
+                        end_byte=end_byte,
+                        window=b"",
+                        window_start_byte=end_byte,
+                        enqueued_at=time.monotonic(),
+                        start_chunk_idx=chunk["start_chunk_idx"],
+                        end_chunk_idx=chunk["end_chunk_idx"],
+                        is_speech=False,
+                    ))
                     await send_json({
                         "type": "chunk_filtered",
                         "chunk_id": chunk["chunk_id"],
@@ -427,14 +457,20 @@ async def websocket_audio_endpoint(
     except Exception as e:
         logger.error(f"Error in WebSocket streaming loop [session_id='{session_id}']: {e}")
     finally:
-        await worker.stop()
-        buffer.clear()
-        # Persist final session statistics (fire-and-forget — does not block cleanup)
-        asyncio.create_task(_persist_session_close(
-            session_id=session_id,
-            bytes_received=session.bytes_received,
-            chunks_produced=session.chunks_produced,
-            speech_chunks=session.speech_chunks,
-            dropped_chunks=session.dropped_chunks,
-        ))
-        session_manager.remove_session(session_id, session)
+        # A disconnect may cancel this task (repeatedly, under anyio), so every
+        # DB write below runs in its own task and is waited on shielded and
+        # bounded: cancellation never splits a transaction, and never hangs here.
+        try:
+            await worker.stop()
+            buffer.clear()
+            close_task = asyncio.ensure_future(_persist_session_close(
+                session_id=session_id,
+                bytes_received=session.bytes_received,
+                chunks_produced=session.chunks_produced,
+                speech_chunks=session.speech_chunks,
+                dropped_chunks=session.dropped_chunks,
+            ))
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({close_task}, timeout=_SESSION_CLOSE_TIMEOUT_S)
+        finally:
+            session_manager.remove_session(session_id, session)

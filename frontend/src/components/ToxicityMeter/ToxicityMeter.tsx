@@ -13,10 +13,10 @@ const ToxicityMeter: React.FC<ToxicityMeterProps> = ({ confidence, label }) => {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-slate-400">{label ?? 'Toxicity'}</span>
-        <span className="text-xs font-medium text-slate-300">{formatPercent(confidence)}</span>
+        <span className="text-xs text-white/60">{label ?? 'Toxicity'}</span>
+        <span className="text-xs font-medium text-white/70">{formatPercent(confidence)}</span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-700">
+      <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
         <div
           className={`h-full rounded-full transition-all duration-500 ${barColor}`}
           style={{ width: `${pct}%` }}

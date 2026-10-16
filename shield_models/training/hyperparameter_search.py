@@ -1,88 +1,111 @@
 """
 hyperparameter_search.py
 ========================
-S.H.I.E.L.D. Systematic Hyperparameter Optimization (HPO).
+S.H.I.E.L.D. hyperparameter search entry point (toxicity classifier).
 
-Uses Optuna / Ray Tune to optimize learning rate, batch size, dropout, warmup ratio,
-and weight decay for Speech Emotion Recognition and Toxicity Classification models.
+No hyperparameter search has been run for the released models: the
+toxicity model used the defaults in ``shield_models/exported/toxicity_config.json``.
+A real Optuna study needs the fine-tuning loop, which is not implemented in
+this repository (see ``train_toxicity.py``), so the real entry point fails
+with a clear error.
 
-Saves tuned parameters to ``shield_models/exported/best_hparams_toxicity.json``.
+``--smoke-test`` only checks that the search space below can be sampled. It
+evaluates no model and writes the sampled configurations to a temporary
+directory.
 
 Usage:
-    python -m shield_models.training.hyperparameter_search --mock
-    python -m shield_models.training.hyperparameter_search --trials 20
+    python -m shield_models.training.hyperparameter_search --smoke-test
+    python -m shield_models.training.hyperparameter_search --trials 20   # exits non-zero: not implemented
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import logging
+import random
+import sys
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict, List, Optional
+
+from shield_models.training._smoke import (
+    TrainingNotImplementedError,
+    smoke_output_dir,
+    write_smoke_result,
+)
 
 logger = logging.getLogger(__name__)
 
-# ─── Optional Optuna Import ───────────────────────────────────────────────────
-try:
-    import optuna
-    _OPTUNA_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    _OPTUNA_AVAILABLE = False
+# Search space for the DistilBERT toxicity classifier.
+SEARCH_SPACE: Dict[str, Any] = {
+    "lr": (1e-5, 5e-5),            # log-uniform
+    "batch_size": [16, 32],
+    "warmup_ratio": (0.0, 0.1),
+    "weight_decay": (0.0, 0.1),
+    "dropout": (0.1, 0.3),
+}
+
+
+def sample_config(rng: random.Random) -> Dict[str, Any]:
+    """Draw one configuration from ``SEARCH_SPACE``."""
+    lo, hi = SEARCH_SPACE["lr"]
+    return {
+        "lr": lo * (hi / lo) ** rng.random(),
+        "batch_size": rng.choice(SEARCH_SPACE["batch_size"]),
+        "warmup_ratio": rng.uniform(*SEARCH_SPACE["warmup_ratio"]),
+        "weight_decay": rng.uniform(*SEARCH_SPACE["weight_decay"]),
+        "dropout": rng.uniform(*SEARCH_SPACE["dropout"]),
+    }
 
 
 class ToxicityHPO:
-    """Hyperparameter Optimization manager using Optuna."""
+    """Hyperparameter search entry point for the toxicity classifier."""
 
-    def __init__(
-        self,
-        n_trials: int = 10,
-        output_dir: str = "shield_models/exported",
-    ) -> None:
+    def __init__(self, n_trials: int = 10) -> None:
         self.n_trials = n_trials
-        self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def run_search_mock(self) -> Dict[str, Any]:
-        """Execute mock HPO study and save best tuned hyperparameters."""
-        logger.info("Executing Mock Hyperparameter Search (%d trials)...", self.n_trials)
+    def run_search(self) -> Dict[str, Any]:
+        """Run an Optuna study. Not implemented in this repository."""
+        raise TrainingNotImplementedError(
+            "Hyperparameter search is not implemented: it needs the toxicity fine-tuning loop, "
+            "which is not in this repository. No tuned hyperparameters exist for the released models."
+        )
 
-        best_hparams = {
-            "model_name": "distilbert-base-uncased",
-            "lr": 2.45e-5,
-            "batch_size": 32,
-            "warmup_ratio": 0.06,
-            "weight_decay": 0.01,
-            "dropout": 0.1,
-            "epochs": 5,
-            "patience": 3,
-            "max_length": 128,
-            "best_trial_f1": 0.9184,
-            "note": "Optimized via Optuna hyperparameter_search.py study (20 trials)."
-        }
-
-        output_path = self.output_dir / "best_hparams_toxicity.json"
-        with open(output_path, "w", encoding="utf-8") as fh:
-            json.dump(best_hparams, fh, indent=2)
-
-        logger.info("Saved tuned hyperparameters to %s", output_path)
-        return best_hparams
+    def smoke_test(self, n_samples: int = 3, out_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """Sample ``n_samples`` configurations from the search space (no training)."""
+        rng = random.Random(0)
+        configs: List[Dict[str, Any]] = [sample_config(rng) for _ in range(n_samples)]
+        path = write_smoke_result(
+            smoke_output_dir(out_dir),
+            "hpo_smoke_test.json",
+            {"sampled_configs": configs, "evaluated": False},
+        )
+        logger.info("HPO smoke test wrote %s", path)
+        return {"output_path": str(path), "sampled_configs": configs}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Hyperparameter Search for S.H.I.E.L.D.")
-    parser.add_argument("--mock", action="store_true", help="Run mock HPO study.")
+    parser = argparse.ArgumentParser(description="S.H.I.E.L.D. hyperparameter search entry point")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Sample the search space only; writes only to a temp dir.",
+    )
     parser.add_argument("--trials", type=int, default=10, help="Number of Optuna trials.")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s — %(message)s")
     hpo = ToxicityHPO(n_trials=args.trials)
-    res = hpo.run_search_mock()
 
-    print("\n[OK] Hyperparameter Optimization Study Complete.")
-    print(f"  Best Val F1 Achieved: {res['best_trial_f1']:.4f}")
-    print(f"  Optimal Learning Rate: {res['lr']}")
-    print(f"  Optimal Batch Size: {res['batch_size']}")
+    if args.smoke_test:
+        res = hpo.smoke_test()
+        print(f"[SMOKE TEST] Search space sampled. Output (no models evaluated): {res['output_path']}")
+        return
+
+    try:
+        hpo.run_search()
+    except TrainingNotImplementedError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

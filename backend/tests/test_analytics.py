@@ -262,6 +262,40 @@ class TestSessionSummaryAggregator:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# Stored action names: the decision engine writes "flag_for_review"
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestStoredFlagForReview:
+
+    def setup_method(self):
+        self.engine, self.db_url, self._tmp = _make_temp_db()
+        _populate_db(self.engine, num_sessions=1, decisions_per_session=1)  # one "allow"
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE decisions SET action = 'flag_for_review'"))
+            self.decision_id = conn.execute(text("SELECT id FROM decisions")).scalar_one()
+
+    def teardown_method(self):
+        self.engine.dispose()
+        _cleanup(self._tmp)
+
+    def test_session_summary_counts_it_as_flag(self):
+        row = SessionSummaryAggregator(self.db_url).summarize_session("sess_000")
+        assert row["action_flag"] == 1
+
+    def test_trends_count_it_as_flag(self):
+        totals = TrendAggregator(self.db_url).action_totals()
+        assert totals.set_index("action").loc["flag", "count"] == 1
+        daily = TrendAggregator(self.db_url).daily_action_counts()
+        assert daily.loc[daily["action"] == "flag", "count"].sum() == 1
+
+    def test_review_of_it_is_a_false_positive(self):
+        tracker = FPFNTracker(self.db_url)
+        tracker.mark_review(decision_id=self.decision_id, reviewer="alice",
+                            is_correct=False, correct_action="allow")
+        assert tracker.compute_rates()["fp"] == 1
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # FPFNTracker tests
 # ═══════════════════════════════════════════════════════════════════════════════
 

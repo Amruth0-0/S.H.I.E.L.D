@@ -41,9 +41,13 @@ event loop is never blocked.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
+import math
+import sys
 from functools import partial
-from typing import Optional, List
+from pathlib import Path
+from typing import Any, Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -65,6 +69,35 @@ from db.session import get_db
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
+
+# shield_analytics lives at the repository root, next to backend/.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+# ── Helper: import shield_analytics ───────────────────────────────────────────
+
+def _ensure_shield_analytics_importable() -> None:
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+
+def _analytics_attr(module: str, name: str) -> Any:
+    """
+    Import ``shield_analytics.<module>.<name>``.
+
+    The repo root is added to sys.path so the backend works when started from
+    backend/ without PYTHONPATH. An import failure becomes a JSON 500 instead
+    of an unhandled ModuleNotFoundError.
+    """
+    _ensure_shield_analytics_importable()
+    try:
+        return getattr(importlib.import_module(f"shield_analytics.{module}"), name)
+    except (ImportError, AttributeError) as exc:
+        logger.error("analytics: cannot import shield_analytics.%s.%s: %s", module, name, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Analytics unavailable: could not import shield_analytics.{module} ({exc}).",
+        )
 
 
 # ── Helper: resolve synchronous database URL ──────────────────────────────────
@@ -118,10 +151,59 @@ class ActionTotalsResponse(BaseModel):
     totals: List[dict]
 
 
+class SessionSummaryRow(BaseModel):
+    session_id: str
+    user_id: Optional[int] = None
+    created_at: Optional[str] = None
+    ended_at: Optional[str] = None
+    is_active: bool
+    total_decisions: int = 0
+    avg_emotion_conf: Optional[float] = None
+    avg_toxicity_conf: Optional[float] = None
+    avg_fusion_score: Optional[float] = None
+    action_allow: int = 0
+    action_warn: int = 0
+    action_mute: int = 0
+    action_mask: int = 0
+    action_flag: int = 0
+    dominant_action: Optional[str] = None
+
+
 class SessionSummaryResponse(BaseModel):
     success: bool = True
     total_sessions: int
-    rows: List[dict]
+    rows: List[SessionSummaryRow]
+
+
+def _is_missing(value: Any) -> bool:
+    """True for None, NaN and NaT (pandas' placeholders for missing values)."""
+    if value is None:
+        return True
+    if isinstance(value, float) and math.isnan(value):
+        return True
+    return type(value).__name__ == "NaTType"
+
+
+def _summary_row(record: dict) -> SessionSummaryRow:
+    """
+    Convert one SessionSummaryAggregator record into a typed row.
+
+    Sessions without decisions come back from the left join with NaN counts
+    and averages; counts become 0 and averages null. Timestamps become ISO
+    strings (NaT → null) and SQLite's 1/0 is_active becomes a bool.
+    """
+    row: dict = {}
+    for key, value in record.items():
+        if _is_missing(value):
+            continue  # model default: 0 for counts, None otherwise
+        if hasattr(value, "isoformat"):
+            value = value.isoformat()
+        elif key == "total_decisions" or key.startswith("action_") or key == "user_id":
+            value = int(value)
+        elif key == "is_active":
+            value = bool(value)
+        row[key] = value
+    return SessionSummaryRow(**row)
 
 
 class ReviewRequest(BaseModel):
@@ -198,7 +280,7 @@ async def daily_trends(
     current_user: dict = Depends(get_current_user),
 ) -> TrendResponse:
     """Return daily decision counts by action type."""
-    from shield_analytics.aggregation.trend_aggregator import TrendAggregator
+    TrendAggregator = _analytics_attr("aggregation.trend_aggregator", "TrendAggregator")
 
     owner_filter = scoped_user_id(current_user, user_id)
 
@@ -238,7 +320,7 @@ async def weekly_trends(
     current_user: dict = Depends(get_current_user),
 ) -> TrendResponse:
     """Return weekly decision counts by action type."""
-    from shield_analytics.aggregation.trend_aggregator import TrendAggregator
+    TrendAggregator = _analytics_attr("aggregation.trend_aggregator", "TrendAggregator")
 
     owner_filter = scoped_user_id(current_user, user_id)
 
@@ -278,7 +360,7 @@ async def action_totals(
     current_user: dict = Depends(get_current_user),
 ) -> ActionTotalsResponse:
     """Return aggregate action counts with percentage distribution."""
-    from shield_analytics.aggregation.trend_aggregator import TrendAggregator
+    TrendAggregator = _analytics_attr("aggregation.trend_aggregator", "TrendAggregator")
 
     owner_filter = scoped_user_id(current_user, user_id)
 
@@ -316,7 +398,7 @@ async def session_summary(
     current_user: dict = Depends(get_current_user),
 ) -> SessionSummaryResponse:
     """Return per-session summary statistics."""
-    from shield_analytics.aggregation.session_summary import SessionSummaryAggregator
+    SessionSummaryAggregator = _analytics_attr("aggregation.session_summary", "SessionSummaryAggregator")
 
     user_id = scoped_user_id(current_user, user_id)
 
@@ -335,14 +417,8 @@ async def session_summary(
             detail="Failed to compute session summary.",
         )
 
-    # Serialise: convert datetime columns to ISO strings
-    records = df.to_dict(orient="records")
-    for row in records:
-        for k, v in row.items():
-            if hasattr(v, "isoformat"):
-                row[k] = v.isoformat()
-
-    return SessionSummaryResponse(total_sessions=len(records), rows=records)
+    rows = [_summary_row(record) for record in df.to_dict(orient="records")]
+    return SessionSummaryResponse(total_sessions=len(rows), rows=rows)
 
 
 # ── FP/FN review endpoints ─────────────────────────────────────────────────────
@@ -363,7 +439,7 @@ async def submit_review(
     current_user: dict = Depends(get_current_user),
 ) -> ReviewResponse:
     """Record a human review for a pipeline decision."""
-    from shield_analytics.evaluation.fp_fn_tracker import FPFNTracker
+    FPFNTracker = _analytics_attr("evaluation.fp_fn_tracker", "FPFNTracker")
 
     decision = await crud.get_decision_by_id(db, body.decision_id)
     session = await crud.get_session_record(db, decision.session_id) if decision else None
@@ -420,7 +496,7 @@ async def fp_fn_rates(
     current_user: dict = Depends(require_role(ROLE_MODERATOR, ROLE_ADMIN)),
 ) -> FPFNRatesResponse:
     """Return FP/FN rates computed from reviewed decisions."""
-    from shield_analytics.evaluation.fp_fn_tracker import FPFNTracker
+    FPFNTracker = _analytics_attr("evaluation.fp_fn_tracker", "FPFNTracker")
 
     def _compute():
         tracker = FPFNTracker(_sync_db_url())
@@ -456,7 +532,7 @@ async def bias_report(
     current_user: dict = Depends(require_role(ROLE_MODERATOR, ROLE_ADMIN)),
 ) -> BiasReportResponse:
     """Return dialect-based disparity metrics."""
-    from shield_analytics.evaluation.bias_evaluation import BiasEvaluator
+    BiasEvaluator = _analytics_attr("evaluation.bias_evaluation", "BiasEvaluator")
 
     def _compute():
         evaluator = BiasEvaluator(_sync_db_url())
@@ -507,7 +583,7 @@ async def bias_annotated(
     current_user: dict = Depends(require_role(ROLE_ADMIN)),
 ) -> BiasAnnotatedResponse:
     """Return dialect-annotated decisions."""
-    from shield_analytics.evaluation.bias_evaluation import BiasEvaluator
+    BiasEvaluator = _analytics_attr("evaluation.bias_evaluation", "BiasEvaluator")
 
     def _compute():
         evaluator = BiasEvaluator(_sync_db_url())

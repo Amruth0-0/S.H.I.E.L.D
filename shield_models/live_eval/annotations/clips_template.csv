@@ -1,0 +1,4 @@
+clip_id,audio_file,speaker_ids,n_speakers,accents,noise_condition,mic,speech_style,transcript_gt,toxic_label,annotator,notes
+clip_0001,clip_0001.wav,S01,1,indian_english,quiet,laptop,casual,can you share the slides before the demo,0,A1,
+clip_0002,clip_0002.wav,S02,1,indian_english,cafe_chatter,headset,scripted,shut up you useless idiot nobody asked you,1,A1,acted line from script T03
+clip_0003,clip_0003.wav,S01;S03,2,indian_english;american_english,background_music,laptop,casual,wait no let me finish okay so the build is failing,0,A2,overlapping speech

@@ -18,7 +18,7 @@ const STATUS_TEXT: Record<SystemServiceStatus, string> = {
   online:   'text-emerald-400',
   offline:  'text-red-400',
   degraded: 'text-amber-400',
-  loading:  'text-white/30',
+  loading:  'text-white/50',
 };
 
 const STATUS_LABEL: Record<SystemServiceStatus, string> = {
@@ -38,12 +38,12 @@ function ServiceRow({ service }: { service: SystemServiceState }) {
         />
         <span className="text-sm text-white/70">{service.label}</span>
         {service.detail && (
-          <span className="text-xs text-white/20">{service.detail}</span>
+          <span className="text-xs text-white/50">{service.detail}</span>
         )}
       </div>
       <div className="flex items-center gap-2">
         {service.latencyMs !== undefined && service.status === 'online' && (
-          <span className="text-xs tabular-nums text-white/25">{service.latencyMs}ms</span>
+          <span className="text-xs tabular-nums text-white/50">{service.latencyMs}ms</span>
         )}
         <span className={`text-xs font-medium ${STATUS_TEXT[service.status]}`}>
           {STATUS_LABEL[service.status]}
@@ -86,7 +86,7 @@ const SystemStatus: React.FC<SystemStatusProps> = ({ className = '' }) => {
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/6 px-5 py-3">
         <div>
-          <p className="text-xs font-medium tracking-widest text-white/30">SYSTEM STATUS</p>
+          <p className="text-xs font-medium tracking-widest text-white/50">SYSTEM STATUS</p>
           <p className={`mt-0.5 text-sm font-semibold ${
             allOnline ? 'text-emerald-400' : anyOffline ? 'text-red-400' : 'text-amber-400'
           }`}>
@@ -97,7 +97,7 @@ const SystemStatus: React.FC<SystemStatusProps> = ({ className = '' }) => {
           id="system-status-refresh-button"
           onClick={refresh}
           aria-label="Refresh system status"
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/10 text-white/25 transition hover:border-white/20 hover:text-white/60"
+          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/10 text-white/50 transition hover:border-white/20 hover:text-white/60"
         >
           <RefreshCw className="h-3.5 w-3.5" />
         </button>

@@ -47,7 +47,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
       className={`flex flex-col gap-1 rounded-lg border p-4 ${VARIANT_STYLES[variant]} ${className}`}
     >
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium uppercase tracking-widest text-white/30">
+        <p className="text-xs font-medium uppercase tracking-widest text-white/50">
           {label}
         </p>
         {icon && (
@@ -62,7 +62,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
       </p>
 
       {sublabel && (
-        <p className="text-xs text-white/25">{sublabel}</p>
+        <p className="text-xs text-white/50">{sublabel}</p>
       )}
     </div>
   );

@@ -64,6 +64,28 @@ export const SEVERITY_BG: Record<Severity, string> = {
   mute: 'bg-red-500/15 border-red-500/30',
 };
 
+// ─── Action Colours ──────────────────────────────────────────────────────────
+// One colour per decision action, used by every page and chart:
+// allow green, warn amber, mask purple, mute red, flag (for review) orange.
+
+export const ACTION_HEX: Record<string, string> = {
+  allow: '#34d399',
+  warn: '#f59e0b',
+  mask: '#a855f7',
+  mute: '#ef4444',
+  flag: '#f97316',
+  flag_for_review: '#f97316',
+};
+
+export const ACTION_TEXT_COLORS: Record<string, string> = {
+  allow: 'text-emerald-400',
+  warn: 'text-amber-400',
+  mask: 'text-purple-400',
+  mute: 'text-red-400',
+  flag: 'text-orange-400',
+  flag_for_review: 'text-orange-400',
+};
+
 // ─── Emotion Helpers ──────────────────────────────────────────────────────────
 
 export const EMOTION_LABELS: Record<Emotion, string> = {
@@ -74,8 +96,6 @@ export const EMOTION_LABELS: Record<Emotion, string> = {
   happy: 'Happy',
   disgust: 'Disgust',
   surprise: 'Surprise',
-  contempt: 'Contempt',
-  excited: 'Excited',
 };
 
 export const EMOTION_COLORS: Record<Emotion, string> = {
@@ -86,8 +106,6 @@ export const EMOTION_COLORS: Record<Emotion, string> = {
   happy: '#34d399',
   disgust: '#f59e0b',
   surprise: '#fb923c',
-  contempt: '#6366f1',
-  excited: '#22d3ee',
 };
 
 export const EMOTION_EMOJI: Record<Emotion, string> = {
@@ -98,11 +116,25 @@ export const EMOTION_EMOJI: Record<Emotion, string> = {
   happy: '😊',
   disgust: '🤢',
   surprise: '😲',
-  contempt: '😒',
-  excited: '🤩',
 };
 
 // ─── Toxicity Helpers ─────────────────────────────────────────────────────────
+
+/**
+ * P(toxic) for display. Backend events carry it as `score`; their `confidence`
+ * is the predicted label's confidence, so a confident `safe` would read ~100%.
+ * Mock and demo events have no `score` and put P(toxic) in `confidence`.
+ */
+export function toxicityScore(t: { confidence: number; score?: number }): number {
+  return t.score ?? t.confidence;
+}
+
+/** P(toxic) from a stored label and its confidence (history rows); mirrors the backend. */
+export function labelToxicityScore(label: string, confidence: number): number {
+  if (label === 'unknown') return 0;
+  if (label === 'safe') return 1 - confidence;
+  return confidence;
+}
 
 export function getToxicityColor(confidence: number): string {
   if (confidence < 0.3) return 'bg-emerald-500';

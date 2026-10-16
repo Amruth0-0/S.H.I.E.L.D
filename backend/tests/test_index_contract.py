@@ -92,13 +92,18 @@ def _stream(client: TestClient, token: str, session_id: str, seqs, offending: in
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # The range assertions below pin the legacy debounce windows; utterance
+    # windows are covered by test_utterance_range_covers_whole_utterance.
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     pipeline = ModerationPipeline(
         ser=AmplitudeSER(),
         asr=MockASRService(forced_transcript="you're dead"),
         toxicity=MockToxicityInference(forced_label="threat", forced_confidence=0.95),
         engine=DecisionEngine(),
-        config=PipelineConfig(),
+        # AmplitudeSER fires on the offending slot itself; pin SER to the 0.5 s
+        # chunk so only the chunks containing that slot trigger.
+        config=PipelineConfig(ser_window_seconds=0.5),
     )
     previous = factory._runtime
     runtime = factory.build_mock_runtime()
@@ -136,6 +141,22 @@ def test_decisions_name_offending_slot_across_reconnect(client, ws_token):
     second = _stream(client, ws_token, "idx_contract_b", range(8, 16), offending=12)
     assert _windows(second) == [(s, s + 1) for s in range(8, 15)]
     assert _muted(second) == [(8, 12)]
+
+
+def test_utterance_range_covers_whole_utterance(client, monkeypatch, ws_token):
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "utterance")
+    url = f"/ws/audio/idx_contract_utt?token={ws_token}"
+    with client.websocket_connect(url) as ws:
+        assert ws.receive_json()["type"] == "connection_established"
+        # Speech in slots 40..47 (offending slot 43), then 1 s of silence.
+        for seq in range(40, 48):
+            ws.send_bytes(_frame(seq, seq == 43))
+        for seq in range(48, 52):
+            ws.send_bytes(struct.pack("<I", seq) + bytes(FRAME_SAMPLES * 2))
+        msgs = _drain(ws)
+    # One ASR call for the whole utterance; its range is every slot transcribed
+    # (chunk (47, 48) is half speech, so VAD counts it: the utterance ends at 48).
+    assert _muted(msgs) == [(40, 48)]
 
 
 def test_seq_gap_is_counted_and_not_straddled(client, monkeypatch, ws_token):

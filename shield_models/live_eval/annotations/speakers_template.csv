@@ -1,0 +1,4 @@
+speaker_id,accent,first_language,consent_form_id,consent_date,consent_scope
+S01,indian_english,kannada,CF-2026-001,2026-10-14,record+evaluate+publish_aggregates
+S02,indian_english,hindi,CF-2026-002,2026-10-14,record+evaluate+publish_aggregates
+S03,american_english,english,CF-2026-003,2026-10-14,record+evaluate

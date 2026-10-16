@@ -22,7 +22,9 @@ If you are new to the project, read the files in the following order:
 8. `datasets.md`
 9. `deployment.md`
 10. `roadmap.md`
-11. `glossary.md`
+11. `decisions.md`
+12. `results-and-limitations.md`
+13. `glossary.md`
 
 ---
 
@@ -85,6 +87,18 @@ Describes the deployment architecture, runtime components, and expected producti
 ## roadmap.md
 
 Provides the project's planned milestones and future enhancements.
+
+---
+
+## decisions.md
+
+Records design decisions that changed the original plan, with the evidence and the pull request behind each.
+
+---
+
+## results-and-limitations.md
+
+Measured results of the full pipeline on the frozen live test set, and the limitations to state in the paper.
 
 ---
 

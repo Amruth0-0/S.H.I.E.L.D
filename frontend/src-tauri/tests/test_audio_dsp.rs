@@ -80,3 +80,27 @@ fn feedback_guard_blocks_default_output_monitor_only() {
     assert!(!feedback_loop_risk("microphone", "Built-in Mic"));
     assert!(!feedback_loop_risk("system_audio", "Built-in Mic"));
 }
+
+#[test]
+fn explicit_non_default_output_cannot_loop() {
+    use routing::playback_would_loop;
+    // Default output + a regular monitor = loop; a chosen non-default output does not.
+    assert!(playback_would_loop("system_audio", "Monitor of Built-in Speakers", true));
+    assert!(!playback_would_loop("system_audio", "Monitor of Built-in Speakers", false));
+    // The shield_in monitor never loops, wherever playback goes.
+    assert!(!playback_would_loop("system_audio", "Monitor of shield_in", true));
+    assert!(!playback_would_loop("microphone", "Built-in Mic", true));
+}
+
+#[test]
+fn output_device_is_picked_by_exact_name() {
+    use routing::pick_output_device;
+    let names: Vec<String> = ["Built-in Speakers", "shield_out", "HDMI"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(pick_output_device(&names, "shield_out"), Some(1));
+    assert_eq!(pick_output_device(&names, "  shield_out "), Some(1));
+    assert_eq!(pick_output_device(&names, "shield"), None); // no partial matches
+    assert_eq!(pick_output_device(&names, ""), None);
+}

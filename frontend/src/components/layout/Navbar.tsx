@@ -34,14 +34,26 @@ function UserMenu() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    // Escape closes the menu and returns focus to its button.
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && open) {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
     document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
 
   const handleLogout = () => {
     setOpen(false);
@@ -55,8 +67,10 @@ function UserMenu() {
     <div ref={ref} className="relative">
       <button
         id="user-menu-button"
+        ref={buttonRef}
         onClick={() => setOpen((v) => !v)}
         aria-label="User menu"
+        aria-haspopup="menu"
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/4 px-2.5 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/80"
       >
@@ -73,7 +87,7 @@ function UserMenu() {
         >
           <div className="border-b border-white/6 px-3 py-2">
             <p className="text-xs font-semibold text-white">{user.username}</p>
-            <p className="text-[10px] font-medium uppercase tracking-wider text-white/30">{user.role}</p>
+            <p className="text-[10px] font-medium uppercase tracking-wider text-white/50">{user.role}</p>
           </div>
           <button
             id="logout-button"
@@ -93,7 +107,8 @@ function UserMenu() {
 // ── Navbar ────────────────────────────────────────────────────────────────────
 
 const Navbar: React.FC = () => {
-  const { isOnline, latencyMs, isChecking } = useHealthCheck();
+  const { isOnline, latencyMs, isChecking, modelsReady } = useHealthCheck();
+  const modelsDown = isOnline && modelsReady === false;
   const { isDemoMode, stopDemo } = useDemoContext();
   const { connectionStatus: wsStatus } = useWebSocket();
   const { status: authStatus } = useAuth();
@@ -105,7 +120,7 @@ const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-black px-5">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-black px-5">
       {/* Brand */}
       <Link
         to="/"
@@ -114,9 +129,7 @@ const Navbar: React.FC = () => {
       >
         <BrandLogo size="sm" className="rounded-md" />
         <span className="text-sm font-black tracking-widest text-white">S.H.I.E.L.D.</span>
-        <span className="text-xs text-white/25">v0.1</span>
-        <span className="text-xs text-white/15">·</span>
-        <span className="text-xs font-medium tracking-widest text-white/35">SECOPS</span>
+        <span className="hidden text-xs text-white/50 xl:inline">v0.1</span>
 
         {isDemoMode && (
           <span className="ml-1 flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold tracking-widest text-indigo-400">
@@ -133,16 +146,18 @@ const Navbar: React.FC = () => {
             <li key={item.to}>
               <NavLink
                 to={item.to}
+                title={item.label}
                 className={({ isActive }) =>
                   `flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
                     isActive
                       ? 'bg-indigo-600 text-white'
-                      : 'text-white/45 hover:bg-white/6 hover:text-white/80'
+                      : 'text-white/60 hover:bg-white/6 hover:text-white/80'
                   }`
                 }
               >
                 {item.icon}
-                {item.label}
+                {/* Icons only below 1280 px: the full bar is ~1060 px wide (window minimum 900). */}
+                <span className="sr-only xl:not-sr-only">{item.label}</span>
               </NavLink>
             </li>
           ))}
@@ -173,11 +188,22 @@ const Navbar: React.FC = () => {
               ? 'Demo mode — no backend required'
               : isChecking
                 ? 'Checking backend…'
-                : isOnline
-                  ? `Backend online${latencyMs != null ? ` · ${latencyMs}ms` : ''}`
-                  : 'Backend unreachable'
+                : modelsDown
+                  ? 'Backend online, but its models are not loaded'
+                  : isOnline
+                    ? `Backend online${latencyMs != null ? ` · ${latencyMs}ms` : ''}`
+                    : 'Backend unreachable'
           }
-          aria-label={isDemoMode ? 'Demo mode active' : isOnline ? 'Backend online' : 'Backend offline'}
+          aria-label={
+            isDemoMode
+              ? 'Demo mode active'
+              : modelsDown
+                ? 'Backend online, models not loaded'
+                : isOnline
+                  ? 'Backend online'
+                  : 'Backend offline'
+          }
+          role="img"
           className="flex items-center gap-1.5"
         >
           <span
@@ -186,14 +212,16 @@ const Navbar: React.FC = () => {
                 ? 'status-dot-live bg-indigo-400'
                 : isChecking
                   ? 'animate-pulse bg-white/20'
-                  : isOnline
-                    ? 'status-dot-live bg-emerald-400'
-                    : 'bg-red-500'
+                  : modelsDown
+                    ? 'bg-amber-400'
+                    : isOnline
+                      ? 'status-dot-live bg-emerald-400'
+                      : 'bg-red-500'
             }`}
             aria-hidden="true"
           />
           {latencyMs != null && isOnline && !isDemoMode && (
-            <span className="hidden text-xs tabular-nums text-white/20 lg:block">{latencyMs}ms</span>
+            <span className="hidden text-xs tabular-nums text-white/50 lg:block">{latencyMs}ms</span>
           )}
           {isDemoMode && (
             <span className="hidden text-xs tabular-nums text-indigo-400/50 lg:block">demo</span>
@@ -202,8 +230,17 @@ const Navbar: React.FC = () => {
 
         <OverlayToggle />
 
-        {/* User menu — only when authenticated */}
-        {authStatus === 'authenticated' && <UserMenu />}
+        {/* User menu — only when authenticated; a guest demo gets "Sign in" */}
+        {authStatus === 'authenticated' ? (
+          <UserMenu />
+        ) : (
+          <Link
+            to="/login"
+            className="rounded-md border border-white/10 px-2.5 py-1 text-xs font-medium text-white/70 transition hover:border-white/25 hover:text-white"
+          >
+            Sign in
+          </Link>
+        )}
       </div>
     </header>
   );

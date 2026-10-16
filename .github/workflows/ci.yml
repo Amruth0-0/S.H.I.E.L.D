@@ -1,0 +1,164 @@
+# Test-only CI: runs on pull requests only (merges into main are tested by the
+# PR run first, so there is no second run on push). It builds and deploys
+# nothing (deployment, issue #30, is out of scope).
+#
+# Each job runs only when the PR touches its part of the repository (see the
+# `changes` job); a docs-only PR runs nothing heavy. Editing this workflow runs
+# every job. "Run workflow" on the Actions tab (workflow_dispatch) also runs all.
+#
+# Model weights live in Git LFS (~540 MB) and are NOT downloaded here: the free
+# LFS bandwidth (1 GB/month) would run out within a few runs. Tests that need
+# real weights skip themselves (ModelUnavailableError / SHIELD_REAL_MODEL_TESTS);
+# run those locally after `git lfs pull`.
+
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+
+      - name: Match changed paths
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            files=".github/workflows/ci.yml"   # manual run: everything
+          else
+            files=$(git diff --name-only "$BASE_SHA"...HEAD)
+          fi
+          printf '%s\n' "$files"
+          # has PATTERN [EXCLUDE]: true if any changed file matches PATTERN
+          # (and not EXCLUDE), or if this workflow itself changed.
+          has() {
+            local hits
+            hits=$(grep -E "$1" <<<"$files" | grep -Ev "${2:-^$}" || true)
+            if [ -n "$hits" ] || grep -qx '.github/workflows/ci.yml' <<<"$files"; then
+              echo true
+            else
+              echo false
+            fi
+          }
+          {
+            echo "python=$(has '^(backend|shield_models|shield_analytics)/')"
+            echo "frontend=$(has '^frontend/' '^frontend/src-tauri/')"
+            echo "native=$(has '^frontend/src-tauri/')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  python:
+    name: Backend + ML tests (pytest)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HF_HUB_OFFLINE: "1"   # never download Hugging Face models in CI
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu   # CPU-only torch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Backend tests
+        working-directory: backend
+        env:
+          PYTHONPATH: "..:."
+        run: python -m pytest -q -rs
+
+      - name: shield_models tests
+        env:
+          PYTHONPATH: "."
+        run: python -m pytest shield_models/tests -q -rs
+
+  frontend:
+    name: Frontend (tsc, vitest, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - name: Type-check
+        run: npx tsc -b
+      - name: Unit tests
+        run: npx vitest run
+      - name: Production build
+        run: npx vite build
+
+  native-shell:
+    name: Native shell (cargo test)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: System libraries for Tauri + cpal
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libsoup-3.0-dev libasound2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      # tauri::generate_context! needs frontendDist (../dist) to exist at compile time.
+      - name: Placeholder frontend build output
+        run: mkdir -p frontend/dist && echo '<!doctype html>' > frontend/dist/index.html
+
+      - name: cargo test
+        working-directory: frontend/src-tauri
+        run: cargo test --locked

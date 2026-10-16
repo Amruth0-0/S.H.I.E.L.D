@@ -14,8 +14,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsService } from '../services/websocket.service';
 import { isTauri } from '../services/nativeAudioBridge';
 import { useNativeAudio } from './useNativeAudio';
-import { PcmFramer } from '../services/pcmFramer';
-import type { AudioSource } from '../types';
+import { PcmFramer, SEQ_HEADER_BYTES } from '../services/pcmFramer';
+import { pcm16Rms, publishLevel, resetLevel } from '../services/inputLevel';
+import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../types';
 
 type AudioStreamStatus = 'idle' | 'requesting' | 'streaming' | 'paused' | 'error';
 
@@ -24,6 +25,10 @@ export interface UseAudioStreamReturn {
   isStreaming: boolean;
   audioSource: AudioSource;
   error: string | null;
+  /** Structured native-shell error (Tauri only), for code-specific guidance. */
+  nativeError: NativeAudioError | null;
+  /** Non-fatal native-shell fallback (Tauri only); capture keeps running. */
+  warning: NativeAudioWarning | null;
   startStreaming: (source?: AudioSource) => Promise<void>;
   pauseStreaming: () => void;
   stopStreaming: () => void;
@@ -48,6 +53,8 @@ export function useAudioStream(): UseAudioStreamReturn {
       isStreaming: nativeAudio.isCapturing,
       audioSource: nativeAudio.audioSource,
       error: nativeAudio.nativeError?.message ?? null,
+      nativeError: nativeAudio.nativeError,
+      warning: nativeAudio.nativeWarning,
       startStreaming: async (source: AudioSource = 'microphone') => {
         let perm = nativeAudio.permissionState;
         if (perm !== 'granted') {
@@ -106,6 +113,7 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
       // while the socket is down still consume a seq, so the backend sees
       // the gap as dropped frames, exactly like the native path.
       const framer = new PcmFramer(ctx.sampleRate, (frame) => {
+        publishLevel(pcm16Rms(new Uint8Array(frame, SEQ_HEADER_BYTES)));
         if (wsService.status === 'connected') wsService.sendBinary(frame);
       });
 
@@ -124,11 +132,7 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
 
       setStatus('streaming');
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        setError('Microphone permission denied. Please allow access and try again.');
-      } else {
-        setError('Failed to start audio capture.');
-      }
+      setError(browserCaptureErrorMessage(err));
       setStatus('error');
     }
   }, [status]);
@@ -147,6 +151,7 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     contextRef.current = null;
     streamRef.current = null;
+    resetLevel();
     setStatus('idle');
   }, []);
 
@@ -159,8 +164,28 @@ function useBrowserAudioStream(): UseAudioStreamReturn {
     isStreaming: status === 'streaming',
     audioSource: 'microphone',
     error,
+    nativeError: null,
+    warning: null,
     startStreaming,
     pauseStreaming,
     stopStreaming,
   };
+}
+
+/** Actionable text for a getUserMedia / AudioContext failure in the browser fallback. */
+export function browserCaptureErrorMessage(err: unknown): string {
+  const name = err instanceof DOMException || err instanceof Error ? err.name : '';
+  switch (name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Microphone permission denied. Click the lock icon in the address bar, allow the microphone, then press Start again.';
+    case 'NotFoundError':
+    case 'OverconstrainedError':
+      return 'No microphone was found. Plug one in (or enable it in your OS sound settings), then press Start again.';
+    case 'NotReadableError':
+    case 'AbortError':
+      return 'The microphone is busy or blocked by the OS. Close other apps using it, then press Start again.';
+    default:
+      return 'Could not start microphone capture in the browser. Use the desktop app (npm run tauri:dev) for native capture.';
+  }
 }

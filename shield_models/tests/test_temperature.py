@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from shield_models.inference import EXPORTED_DIR, ModelUnavailableError
-from shield_models.inference.ser_inference import DEFAULT_META_PATH, SERInference
+from shield_models.inference.ser_inference import WHOLE_META_PATH, SERInference
 from shield_models.inference.toxicity_inference import ToxicityInference
 
 
@@ -29,14 +29,14 @@ def _write_thresholds(path: Path, **overrides):
 
 
 def _ser_with_temperature(tmp_path: Path, temperature: float) -> SERInference:
-    meta = json.loads(DEFAULT_META_PATH.read_text())
-    meta["temperature"] = {"clean": temperature}
+    meta = json.loads(WHOLE_META_PATH.read_text())
+    meta["temperature"] = {"degraded": temperature}
     meta_path = tmp_path / "ser_meta.json"
     meta_path.write_text(json.dumps(meta))
     try:
-        return SERInference(meta_path=meta_path, feature_extractor=lambda w, sr: None)
+        return SERInference(meta_path=meta_path)
     except ModelUnavailableError as exc:
-        pytest.skip(f"SER head unavailable: {exc}")
+        pytest.skip(f"SER model unavailable: {exc}")
 
 
 def _toxicity(thresholds_path: Path) -> ToxicityInference:
@@ -47,12 +47,16 @@ def _toxicity(thresholds_path: Path) -> ToxicityInference:
 
 
 def test_ser_uses_calibrated_temperature_from_metadata():
-    meta = json.loads(DEFAULT_META_PATH.read_text())
+    meta = json.loads(WHOLE_META_PATH.read_text())
     try:
-        ser = SERInference(feature_extractor=lambda w, sr: None)
+        ser = SERInference()
     except ModelUnavailableError as exc:
-        pytest.skip(f"SER head unavailable: {exc}")
-    assert ser.temperature == pytest.approx(meta["temperature"]["clean"])
+        pytest.skip(f"SER model unavailable: {exc}")
+    assert ser.temperature == pytest.approx(meta["temperature"][meta["anger_threshold_condition"]])
+    clean = SERInference(temperature_condition="clean")
+    assert clean.temperature == pytest.approx(meta["temperature"]["clean"])
+    with pytest.raises(ValueError, match="Unknown temperature condition"):
+        SERInference(temperature_condition="studio")
 
 
 def test_ser_t1_is_identity(tmp_path):

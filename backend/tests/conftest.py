@@ -12,7 +12,8 @@ Runs before any test module imports ``app``:
 - ``DATABASE_URL`` defaults to a throwaway SQLite file, so a bare ``pytest``
   works.  The schema is reset once per session — but only against a temp or
   in-memory database; anything else aborts, protecting real databases.
-- ``DEBUG`` is enabled so the insecure default secrets are tolerated in tests.
+- ``DEBUG`` is enabled and test-only secrets are set, so neither the built-in
+  defaults nor a developer's ``backend/.env`` secrets affect the tests.
 - The repo root is put on ``sys.path`` so analytics routes can import
   ``shield_analytics``.
 - The login rate limiter is reset between tests so lockout tests cannot leak.
@@ -34,6 +35,10 @@ if _REPO_ROOT not in sys.path:
 
 os.environ.setdefault("PIPELINE_MODE", "mock")
 os.environ.setdefault("DEBUG", "true")
+# Environment variables beat backend/.env, so a developer's .env (e.g. a fresh
+# copy of .env.example with empty secrets) cannot break token signing in tests.
+os.environ.setdefault("JWT_SECRET_KEY", "pytest-only-jwt-secret-key-not-for-production")
+os.environ.setdefault("AUTH_SECRET_TOKEN", "pytest-only-auth-secret-token")
 if "DATABASE_URL" not in os.environ:
     _db_dir = tempfile.mkdtemp(prefix="shield-tests-")
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{Path(_db_dir) / 'test.db'}"

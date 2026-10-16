@@ -1,207 +1,114 @@
-# S.H.I.E.L.D. Streaming Backend Infrastructure
+# S.H.I.E.L.D. Backend
 
-FastAPI-based real-time audio streaming backend for **S.H.I.E.L.D. (Smart Harmful Interaction Evaluation and Live Detection)**.
+FastAPI backend for **S.H.I.E.L.D. (Smart Harmful Interaction Evaluation and Live Detection)**.
 
-This backend receives live audio streams over WebSockets, maintains a rolling PCM audio buffer, splits audio into 500ms chunks with 250ms overlap, applies Voice Activity Detection (VAD) to filter silent frames, and forwards speech chunks to the machine learning inference pipeline.
+It receives 16 kHz 16-bit mono PCM over WebSockets, chunks it (500 ms windows, 250 ms
+step), filters silence with VAD, and runs the moderation pipeline per session:
+SER (ONNX) → Whisper ASR → DistilBERT toxicity (ONNX) → decision engine. Decisions
+go back to the native shell (`chunk_decision`) and the dashboard (`moderation_event`)
+and are persisted with SQLAlchemy (SQLite by default).
 
----
-
-## 🚀 Features
-
-- **FastAPI Core**: Low-latency REST endpoints & WebSocket server with OpenAPI/Swagger docs (`/docs`).
-- **WebSocket Streaming Ingress**: Accepts raw 16kHz 16-bit mono PCM binary frames directly from client/native shell (`cpal` capture via Tauri IPC).
-- **Session Authentication**: Token-based authentication on WebSocket connections.
-- **Rolling Audio Buffer**: Memory-efficient rolling PCM window; dropped frames are counted from gaps in the shell `seq` header (`dropped_chunks`).
-- **Audio Chunker Engine**: Splits continuous PCM into 500ms windows stepping forward by 250ms with timestamp tracking.
-- **Voice Activity Detection**: Integrated WebRTC VAD (with energy RMS fallback) to filter silent audio before ML processing.
-- **System Monitoring**: `/health`, `/status`, and `/sessions` REST endpoints for session statistics and uptime tracking.
+**First-time setup** (venv, `scripts/fetch_models.sh`, `.env`, running the app) is
+in the root [README → Getting Started](../README.md#getting-started-clean-checkout).
+Pipeline details: [`PIPELINE_MAP.md`](../PIPELINE_MAP.md) and
+[`.superpowers/context/architecture.md`](../.superpowers/context/architecture.md).
 
 ---
 
-## 📁 Directory Structure
+## Layout
 
 ```text
 backend/
-├── app/
-│   ├── __init__.py
-│   ├── main.py                # FastAPI application entrypoint & middleware
-│   ├── config.py              # Pydantic settings & audio contract
-│   ├── logger.py              # Structured logging helper
-│   ├── session_manager.py     # Session registry & metrics tracking
-│   ├── audio_buffer.py        # Rolling PCM buffer
-│   ├── chunk_processor.py     # 500ms/250ms overlap audio chunker
-│   ├── vad.py                 # WebRTC VAD + RMS energy fallback
-│   └── websocket.py           # Real-time WebSocket audio streaming endpoint
-│
-├── routes/
-│   ├── health.py              # GET /health
-│   └── status.py              # GET /status, GET /sessions
-│
-├── tests/
-│   ├── __init__.py
-│   └── test_streaming.py      # Automated pytest test suite
-│
-├── requirements.txt           # Python dependencies
-└── README.md                  # Documentation
+├── app/            FastAPI entrypoint (main.py), settings (config.py), logging,
+│                   WebSocket audio stream, chunker, VAD, per-session inference worker
+├── pipeline/       moderation pipeline, SER / ASR / toxicity adapters, decision engine,
+│                   factory (builds the real or mock runtime, reports /health readiness)
+├── auth/           JWT, password hashing, roles, login rate limiting, /auth routes
+├── db/             SQLAlchemy models, CRUD, async session, transcript retention
+├── routes/         /health, /status, /sessions (live), /moderation
+├── sessions/       /sessions/{id}/analyze (audio file upload)
+├── history/        /history (stored sessions and decisions)
+├── analytics/      /analytics (summaries, trends, FP/FN, bias)
+├── evaluation/     offline latency / intercept evaluation scripts
+├── alembic/        migrations (PostgreSQL); SQLite tables are created at startup
+├── docs/           retention_and_auth_policy.md
+├── tests/          pytest suite
+├── requirements.txt       pinned runtime dependencies
+└── requirements-dev.txt   tests, training and notebook extras
 ```
 
 ---
 
-## 🛠️ Requirements & Setup
-
-### Prerequisites
-- Python 3.11+
-- virtualenv or conda
-
-### Installation
+## Running
 
 ```bash
-# Navigate to backend directory
 cd backend
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
+cp .env.example .env            # then set JWT_SECRET_KEY / AUTH_SECRET_TOKEN
+HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
----
+`GET /health` reports whether each model loaded (`"ready": true`) and the decision
+settings in effect (`pipeline.config`). Swagger UI is at
+`/docs`. Set `PIPELINE_MODE=mock` to run with deterministic mock models.
 
-## ⚙️ Configuration (.env)
+## Configuration
 
-Configuration parameters can be customized via environment variables or a `.env` file:
+All settings are environment variables (or `backend/.env`), defined in
+[`app/config.py`](app/config.py) and documented in [`.env.example`](.env.example).
+The ones most often changed:
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `HOST` | `0.0.0.0` | Bind host address |
-| `PORT` | `8000` | Bind port number |
-| `AUTH_SECRET_TOKEN` | `shield_secret` | WebSocket secret authentication token |
-| `SAMPLE_RATE` | `16000` | Audio sample rate (16 kHz) |
-| `CHANNELS` | `1` | Audio channels (Mono) |
-| `SAMPLE_WIDTH` | `2` | Bytes per sample (16-bit PCM = 2) |
-| `CHUNK_DURATION_MS` | `500` | Chunk window length (ms) |
-| `CHUNK_OVERLAP_MS` | `250` | Overlap window length (ms) |
-| `VAD_MODE` | `3` | WebRTC VAD aggressiveness (0-3) |
-| `VAD_SILENCE_THRESHOLD` | `0.1` | Minimum speech frame ratio threshold |
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DEBUG` | `false` | Allows the built-in default secrets (development only) |
+| `JWT_SECRET_KEY`, `AUTH_SECRET_TOKEN` | — | Required outside `DEBUG` |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./shield.db` | SQLite file or PostgreSQL URL |
+| `PIPELINE_MODE` | `real` | `real` models or `mock` |
+| `WHISPER_MODEL_SIZE` | `tiny` | Whisper model |
+| `SHIELD_MODELS_CACHE_DIR` | `<repo>/models_cache` | Offline model cache from `scripts/fetch_models.sh` |
+| `LOG_TRANSCRIPTS` | `false` | Also log transcript text at DEBUG (INFO logs only length + hash) |
+| `TRANSCRIPT_RETENTION_DAYS` | unset (off) | Blank stored transcripts older than N days |
+| `CORS_ORIGINS` | Vite + Tauri origins | Allowed browser origins |
 
----
+Models: the SER and toxicity ONNX files come from Git LFS; the Whisper weights and
+the DistilBERT tokenizer are read from the model cache when present and downloaded
+on first use otherwise. With the cache filled, `HF_HUB_OFFLINE=1` keeps the backend
+fully offline.
 
-## 🏃 Running the Server
+Privacy and auth rules (roles, retention, what is stored, what is logged):
+[`docs/retention_and_auth_policy.md`](docs/retention_and_auth_policy.md).
+
+## API overview
+
+| Area | Endpoints |
+|------|-----------|
+| Health | `GET /health`, `GET /status` (public) |
+| Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh` |
+| Live sessions | `POST /sessions`, `GET /sessions`, `GET`/`DELETE /sessions/{id}` |
+| Streaming | `WS /ws/audio/{session_id}?token=<JWT>` (binary PCM frames with a `seq` header), `WS /ws` (dashboard events) |
+| Moderation | `POST /moderation/audio`, `GET /moderation/{session_id}`, `POST /sessions/{id}/analyze` (file upload) |
+| History | `GET /history/sessions`, `GET`/`DELETE /history/sessions/{id}`, `GET /history/sessions/{id}/decisions` |
+| Analytics | `/analytics/…` (summaries, trends, FP/FN review, bias) |
+
+Request/response schemas are in the OpenAPI docs (`/docs`); WebSocket message types
+are described in [`PIPELINE_MAP.md`](../PIPELINE_MAP.md).
+
+## Tests
 
 ```bash
-# Development mode with hot reload
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+cd backend
+PYTHONPATH=..:. venv/bin/python -m pytest -q
 ```
 
-Interactive API documentation is available at:
-- **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
+`tests/conftest.py` forces `PIPELINE_MODE=mock`, `DEBUG=true` and a throwaway SQLite
+database. Tests needing real model weights skip when they are absent;
+`SHIELD_REAL_MODEL_TESTS=1` runs the fully real smoke test.
 
----
-
-## 🔌 API Endpoints
-
-### REST APIs
-
-#### `GET /health`
-Returns service uptime and readiness.
-```json
-{
-  "status": "ok",
-  "service": "S.H.I.E.L.D. Backend",
-  "version": "0.1.0",
-  "timestamp": 1723161000.0
-}
-```
-
-#### `GET /status`
-Returns system status and streaming metrics.
-```json
-{
-  "status": "operational",
-  "service": "S.H.I.E.L.D. Backend",
-  "audio_config": {
-    "sample_rate": 16000,
-    "channels": 1,
-    "chunk_duration_ms": 500,
-    "overlap_ms": 250
-  },
-  "metrics": {
-    "active_sessions_count": 1,
-    "total_bytes_received": 64000,
-    "total_chunks_produced": 7,
-    "total_speech_chunks": 5,
-    "total_dropped_chunks": 0
-  }
-}
-```
-
-#### `GET /sessions`
-Returns detailed statistics for all active streaming sessions.
-
----
-
-### WebSocket API
-
-#### `ws://localhost:8000/ws/audio/{session_id}?token=shield_secret`
-
-Stream raw 16kHz 16-bit mono binary PCM audio frames over WebSocket.
-
-##### Server Responses
-
-1. **Connection Established**:
-```json
-{
-  "type": "connection_established",
-  "session_id": "session_123",
-  "sample_rate": 16000,
-  "chunk_duration_ms": 500,
-  "overlap_ms": 250
-}
-```
-
-2. **Non-Silent Chunk Ready for ML Inference**:
-```json
-{
-  "type": "chunk_processed",
-  "chunk_id": "session_123_000001",
-  "session_id": "session_123",
-  "start_ms": 0.0,
-  "end_ms": 500.0,
-  "start_chunk_idx": 0,
-  "end_chunk_idx": 1,
-  "is_speech": true,
-  "speech_ratio": 0.84,
-  "status": "forwarded_to_inference"
-}
-```
-
-   Decisions arrive later, from the per-session inference worker, as
-   `chunk_decision` (backend action + inclusive absolute shell-seq range, for
-   the native shell's intercept) followed by `moderation_event` (dashboard).
-
-3. **Silent Chunk Filtered by VAD**:
-```json
-{
-  "type": "chunk_filtered",
-  "chunk_id": "session_123_000002",
-  "session_id": "session_123",
-  "start_ms": 250.0,
-  "end_ms": 750.0,
-  "is_speech": false,
-  "speech_ratio": 0.02,
-  "reason": "silence_vad"
-}
-```
-
----
-
-## 🧪 Running Tests
-
-Run the automated pytest suite:
+## Maintenance
 
 ```bash
-pytest tests/test_streaming.py -v
+# Blank transcripts older than TRANSCRIPT_RETENTION_DAYS (also runs at startup)
+PYTHONPATH=..:. venv/bin/python -m db.retention
+
+# PostgreSQL schema migrations
+venv/bin/alembic upgrade head
 ```

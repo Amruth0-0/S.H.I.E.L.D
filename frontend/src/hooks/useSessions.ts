@@ -7,8 +7,12 @@ import type { Session } from '../types';
  *
  * Manages session CRUD operations via the REST API.
  * Exposes the active session and a list of all sessions.
+ *
+ * The list is loaded only while `enabled` (the user is signed in): loading
+ * it before sign-in only produces a 401 that would linger as a stale
+ * "Session expired" error after a successful login.
  */
-export function useSessions() {
+export function useSessions(enabled = true) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -24,14 +28,10 @@ export function useSessions() {
     setIsLoading(false);
 
     if (result.success) {
-      const rawData = result.data as any;
-      const sessionsList: Session[] = Array.isArray(rawData)
-        ? rawData
-        : Array.isArray(rawData?.sessions)
-          ? rawData.sessions
-          : [];
+      // sessionApi normalises GET /sessions ({ count, sessions }) to Session[].
+      const sessionsList = result.data;
       setSessions(sessionsList);
-      const active = sessionsList.find((s) => s.status === 'active' || (s as any).is_active) ?? null;
+      const active = sessionsList.find((s) => s.status === 'active') ?? null;
       setActiveSession(active);
     } else {
       setError(result.error.message);
@@ -39,12 +39,19 @@ export function useSessions() {
   }, []);
 
   useEffect(() => {
-    fetchSessions();
-  }, [fetchSessions]);
+    if (enabled) {
+      void fetchSessions();
+    } else {
+      setSessions([]);
+      setActiveSession(null);
+      setError(null);
+    }
+  }, [enabled, fetchSessions]);
 
   // ─── Start session ────────────────────────────────────────────────────────
 
-  const startSession = useCallback(async () => {
+  /** Resolves true when the session exists; on failure `error` says why. */
+  const startSession = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
     setError(null);
 
@@ -54,9 +61,10 @@ export function useSessions() {
     if (result.success) {
       setActiveSession(result.data);
       setSessions((prev) => [result.data, ...prev]);
-    } else {
-      setError(result.error.message);
+      return true;
     }
+    setError(`Could not start a session: ${result.error.message}`);
+    return false;
   }, []);
 
   // ─── End session ──────────────────────────────────────────────────────────

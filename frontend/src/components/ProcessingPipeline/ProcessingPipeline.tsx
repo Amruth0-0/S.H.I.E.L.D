@@ -78,7 +78,7 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
 }) => {
   if (currentStage === 'idle') {
     return (
-      <div className="flex items-center gap-2 px-1 py-2 text-xs text-white/20">
+      <div className="flex items-center gap-2 px-1 py-2 text-xs text-white/50">
         <span className="h-1.5 w-1.5 rounded-full bg-white/10" />
         Pipeline idle — awaiting audio
       </div>
@@ -86,7 +86,12 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
   }
 
   return (
-    <div className={`flex items-center gap-0 ${compact ? '' : 'px-1 py-2'}`} role="status" aria-label="Processing pipeline">
+    <div
+      // Wraps rather than scrolls: the Console column is 420 px and clipped the last stages.
+      className={`flex flex-wrap items-center gap-y-1 ${compact ? '' : 'px-1 py-2'}`}
+      role="status"
+      aria-label="Processing pipeline"
+    >
       {STAGES.map((stage, idx) => {
         const stageStatus = getStageStatus(stage.id, currentStage);
         const isActive = stageStatus === 'active';
@@ -101,7 +106,7 @@ const ProcessingPipeline: React.FC<ProcessingPipelineProps> = ({
                   ? 'bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30'
                   : isDone
                     ? 'text-emerald-500'
-                    : 'text-white/15'
+                    : 'text-white/50'
               }`}
               title={stage.label}
             >

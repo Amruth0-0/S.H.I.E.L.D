@@ -27,6 +27,9 @@ export const setSessionExpiredHandler = (fn: () => void): void => { _onExpired =
 
 // ── Error class ───────────────────────────────────────────────────────────────
 
+/** Shown when the backend cannot be reached at all (status 0). */
+export const UNREACHABLE_MESSAGE = `Backend unreachable at ${BASE}. Start the FastAPI server and try again.`;
+
 export class ApiError extends Error {
   public readonly status: number;
 
@@ -37,15 +40,35 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * User-facing message for a failed request: FastAPI's `detail` (a string, or
+ * a list of validation errors for 422) when present, else a status-specific
+ * hint. `body` is the parsed JSON body, or undefined for a non-JSON body.
+ */
+export function errorMessageFor(status: number, body?: unknown): string {
+  const b = body as { detail?: unknown; message?: unknown } | undefined;
+  const detail = b?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((d) => (typeof d?.msg === 'string' ? d.msg : JSON.stringify(d)))
+      .join('; ');
+  }
+  if (typeof b?.message === 'string' && b.message) return b.message;
+  if (status === 401) return 'Session expired. Please sign in again.';
+  if (status === 403) return 'You do not have permission to do that.';
+  if (status === 404) return 'Not found.';
+  if (status === 413) return 'Upload too large.';
+  if (status >= 500) return `Server error (HTTP ${status}). Check the backend log for details.`;
+  return `Request failed (HTTP ${status}).`;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
-  let msg = res.statusText || `HTTP ${res.status}`;
+  let body: unknown;
   try {
-    const body = await res.json();
-    if (typeof body?.detail === 'string') msg = body.detail;
-    else if (typeof body?.detail === 'object') msg = JSON.stringify(body.detail);
-    else if (typeof body?.message === 'string') msg = body.message;
-  } catch { /* non-JSON body */ }
-  return new ApiError(res.status, msg);
+    body = await res.json();
+  } catch { /* non-JSON body, e.g. a bare 500 */ }
+  return new ApiError(res.status, errorMessageFor(res.status, body));
 }
 
 // ── Refresh logic ─────────────────────────────────────────────────────────────
@@ -131,8 +154,14 @@ export async function apiFetch(
 ): Promise<Response> {
   const auth = opts.auth ?? true;
 
-  const send = () =>
-    fetch(`${BASE}${path}`, { ...init, headers: buildHeaders(init, auth) });
+  const send = async () => {
+    try {
+      return await fetch(`${BASE}${path}`, { ...init, headers: buildHeaders(init, auth) });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      throw new ApiError(0, UNREACHABLE_MESSAGE);
+    }
+  };
 
   let res = await send();
 

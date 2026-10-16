@@ -108,30 +108,19 @@ input[type='range']::-moz-range-track {
   background: transparent;
 }
 
-/* ─── Overlay mode ────────────────────────────────────────────────────────────
-   Applied when data-overlay="true" on the root AppLayout div.
-   Hides chrome to maximize live-console real estate during an active call.
-─────────────────────────────────────────────────────────────────────────────── */
 
-[data-overlay="true"] header {
-  /* Collapse navbar to a minimal drag region */
-  height: 2rem;
-  padding-inline: 0.5rem;
-}
-
-[data-overlay="true"] header nav,
-[data-overlay="true"] header span {
-  display: none;
-}
-
-[data-overlay="true"] #main-content {
-  /* Tighter spacing inside overlay window */
-  font-size: 0.75rem;
-}
-
-[data-overlay="true"] .risk-banner-toxicity,
-[data-overlay="true"] .risk-banner-action {
-  font-size: 0.875rem;
+/* ─── Reduced motion ──────────────────────────────────────────────────────────
+   Users who ask the OS for less motion get no looping pulses, waveforms or
+   smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ─── Startup Splash Screen ──────────────────────────────────────────────────

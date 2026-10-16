@@ -1,0 +1,16 @@
+{
+  "base_model": "distilbert-base-uncased",
+  "max_length": 64,
+  "labels": {
+    "0": "non_toxic",
+    "1": "toxic"
+  },
+  "calibration": {
+    "method": "platt",
+    "a": 0.6752602766621776,
+    "b": -0.6042815077568748
+  },
+  "censor_threshold": 0.33,
+  "source_run": "shield_models/runs/final",
+  "fusion_toxic_threshold": 0.438
+}

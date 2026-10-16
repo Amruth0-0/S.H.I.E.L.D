@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import {
   LineChart,
   Line,
@@ -10,18 +11,20 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import type { EmotionChartPoint } from '../../types';
-import { EMOTION_COLORS } from '../../utils/formatters';
+import { EMOTION_COLORS, EMOTION_LABELS } from '../../utils/formatters';
 
 interface EmotionChartProps {
   data: EmotionChartPoint[];
 }
 
-const EMOTIONS_TO_SHOW = ['angry', 'fear', 'sad', 'happy', 'neutral'] as const;
+// Every SER class; each utterance is one dot at its dominant emotion's confidence.
+const EMOTIONS_TO_SHOW = ['angry', 'disgust', 'fear', 'sad', 'surprise', 'happy', 'neutral'] as const;
 
 const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
+  const reducedMotion = usePrefersReducedMotion();
   if (data.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-48 items-center justify-center text-sm text-slate-400">
         No emotion data yet
       </div>
     );
@@ -52,21 +55,25 @@ const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
             fontSize: '12px',
             color: '#e2e8f0',
           }}
-          formatter={(value) => [`${Math.round(Number(value) * 100)}%`]}
+          formatter={(value, name) => [`${Math.round(Number(value) * 100)}% confidence`, name]}
 
         />
         <Legend
           wrapperStyle={{ fontSize: '11px', color: '#94a3b8', paddingTop: '8px' }}
         />
         {EMOTIONS_TO_SHOW.map((emotion) => (
+          // Dots only: there is no emotion "between" two utterances, so no line
+          // (a smoothed line drew peaks and dips that never happened).
           <Line
+            isAnimationActive={!reducedMotion}
             key={emotion}
-            type="monotone"
             dataKey={emotion}
-            stroke={EMOTION_COLORS[emotion]}
-            strokeWidth={2}
-            dot={false}
-            activeDot={{ r: 4 }}
+            name={EMOTION_LABELS[emotion]}
+            stroke="none"
+            dot={{ r: 4, fill: EMOTION_COLORS[emotion], strokeWidth: 0 }}
+            activeDot={{ r: 5 }}
+            connectNulls={false}
+            legendType="circle"
           />
         ))}
       </LineChart>

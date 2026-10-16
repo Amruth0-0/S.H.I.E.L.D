@@ -24,7 +24,7 @@ Native Shell (Rust / cpal)
   ┌─────────────────────────────────────────────┐
   │              DelayBuffer                    │
   │  Ring buffer holding configurable           │
-  │  delay window (default 2.0 s)               │
+  │  delay window (default 3.0 s)               │
   │                                             │
   │  write_cursor ──► chunks[] ──► read_cursor  │
   └──────────────────┬──────────────────────────┘
@@ -84,9 +84,9 @@ Configurable parameters for the delay buffer.
 | `sample_rate` | `16 000` | Hz |
 | `fade_samples` | `128` | Samples for linear fade at splice boundaries |
 
-The default 2.0 s was chosen to cover the p99 pipeline latency (~800–1 000 ms) with a 2× safety margin.  It should be validated against real measurements.  At runtime it is set from the Settings page via `set_playback_config` (see Configuration).
+The default is 3.0 s (`decisions.md` D19; 2.0 s before that, D8). With utterance windows a decision covers up to 4 s of speech, so a longer hold leaves more of each flagged range still muteable: 73% at 3.0 s against 46% at 2.0 s (D16).  At runtime it is set from the Settings page via `set_playback_config` (see Configuration).
 
-Note: a chunk is released on the push that brings `buffered_bytes` to `delay_bytes`, so the effective hold is `delay_seconds − 250 ms` (7 slots at the 2.0 s default).
+Note: a chunk is released on the push that brings `buffered_bytes` to `delay_bytes`, so the effective hold is `delay_seconds − 250 ms` (11 slots at the 3.0 s default).
 
 ## `delay_buffer.rs`
 
@@ -153,6 +153,26 @@ CLI script to parse `[LATENCY]` log lines and compute p50/p95/p99 distributions.
 - Recommends a buffer length: `min(3 000, max(1 500, p99_total_ms × 1.2))`
 - Produces a formatted ASCII report for the research paper.
 
+## `evaluation/decision_latency.py`
+
+End-to-end benchmark for choosing the buffer length. It starts the backend
+in-process (throwaway SQLite DB, random secrets, real models), streams a clip
+through `/ws/audio` exactly as the shell does (seq-headed 250 ms frames, real
+time) and times each `chunk_decision` from the end of its last slot. Unlike
+`latency_analysis.py` (model time from logs), this includes queueing in the
+inference worker.
+
+```bash
+cd backend
+PYTHONPATH=..:. venv/bin/python -m evaluation.decision_latency --wav clip.wav --output latency.json
+PYTHONPATH=..:. venv/bin/python -m evaluation.decision_latency --synthetic 90   # hardware smoke test
+```
+
+Per buffer length it reports the share of decisions arriving while their last
+slot is still buffered ("in time") and the average share of each flagged range
+still muteable, and names the smallest buffer with at least 95% in time. Only
+clips that trigger the emotion model produce decisions.
+
 ## `evaluation/intercept_evaluation.py`
 
 CLI script to evaluate intercept effectiveness from a JSONL events file.
@@ -203,9 +223,71 @@ invoke('register_moderation_decision', {
 
 Compare 1.5 s / 2.0 s / 2.5 s buffer lengths against the same test session to produce a latency/accuracy trade-off table.  The `intercept_evaluation.py` script generates this table automatically.
 
+### First measurement (2026-10-09, synthetic input)
+
+`decision_latency.py --synthetic 90` (1 s quiet + 90 s loud noise) on an Intel
+Core i5-1155G7 laptop (8 CPUs), current `main`:
+
+| Measure | Value |
+|---------|-------|
+| Decisions | 45 |
+| Decision latency p50 / p95 / max | 784 / 4 792 / 5 314 ms |
+| Whisper p50 / max (from `[LATENCY]`) | 683 / 5 000 ms (the ASR timeout) |
+| SER per 0.5 s chunk, p50 | 32–46 ms |
+| In time at 2.0 s / 3.0 s / 5.0 s | 71% / 89% / 93% |
+| Range still muteable at 2.0 s | 49% |
+
+The tail comes from Whisper, called with default settings: it detects the
+language and, when a decode fails its quality checks, retries at up to six
+temperatures, sometimes until the 5 s timeout. With bounded decoding
+(`language="en"`, `temperature=0`) the same run gave p50 280 ms, p95 331 ms,
+100% in time even at 1.5 s, and 90% of each range muteable at 2.0 s.
+
+These numbers are not for the paper: noise produces empty transcripts, so the
+toxicity stage cost almost nothing. Re-run with recorded speech (Phase 2) on the
+demo laptop before choosing the buffer length.
+`python -m evaluation.live_eval --concat-for-latency DIR` builds that speech
+clip from the live test set (`inference-pipeline.md` → Live Evaluation).
+
+### Real speech with utterance windows (2026-10-10)
+
+`decision_latency.py --buffers 2 3 4 5` on the 284 MuTox clips (natural toxic and
+clean web speech) joined with 1 s gaps, about 25 minutes streamed in real time.
+`main` at PR #62: utterance windows (D11), openai-whisper `tiny`, Jigsaw toxicity.
+Same laptop; the other evaluation jobs held their heavy work during the run.
+Raw report: `datasets/raw/live_eval/latency_utterance/latency.json` (gitignored).
+
+| Measure | Value |
+|---------|-------|
+| Decisions | 428 |
+| Decision latency p50 / p95 / max (end of flagged audio → decision at the shell) | 769 / 990 / 3 603 ms |
+| Pipeline model time p50 / p95 | 351 / 536 ms |
+
+| Buffer | Decisions in time | Average share of the flagged range still muteable |
+|--------|-------------------|---------------------------------------------------|
+| 2.0 s | 99.3% | 56.6% |
+| 3.0 s | 99.5% | 80.6% |
+| 4.0 s | 100% | 96.1% |
+| 5.0 s | 100% | 99.8% |
+
+Almost every decision still arrives within 2 s. But a decision now covers a whole
+utterance (up to 4 s), and the start of that utterance has often already played.
+At 2.0 s only about half of each flagged range can still be muted; on the team's
+recordings with fixed 1 s windows it was 97%. Choosing between 2 s and 3 s is
+therefore a real trade-off between delay and how much of an insult is heard (D8).
+faster-whisper `tiny.en` (D13) cut ASR time by about 20% after this run.
+
+### faster-whisper and the 1.5 s SER gate (2026-10-11)
+
+Re-measured in `decisions.md` D16 on the 1 480 s concatenation (heavy background
+load). The share still muteable rises from 45.9% at 2.0 s to 73.4% at 3.0 s
+(fallback `off`) and from 40.3% to 70.5% (fallback `idle`); decisions in time go
+from 99.7% to 100% and from 98.3% to 99.4%. The default buffer is now **3.0 s**
+(D19). A delay already saved in Settings is kept.
+
 ## Perceived Delay Acceptability
 
-A 2 s delay falls within the range used by broadcast television (7 s) and is below the threshold that makes conversation feel artificial.  Per [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114), one-way delay up to 150 ms is preferred; up to 400 ms is acceptable for most applications.  For moderation (not conversation quality), a 2 s delay is an acceptable trade-off and is documented as such.
+A 2–3 s delay falls within the range used by broadcast television (7 s) and is below the threshold that makes conversation feel artificial.  Per [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114), one-way delay up to 150 ms is preferred; up to 400 ms is acceptable for most applications.  For moderation (not conversation quality), a 3 s delay is an acceptable trade-off and is documented as such.
 
 ---
 
@@ -215,7 +297,7 @@ Runtime settings come from the Settings page (`src/services/playbackConfig.ts`),
 
 | Setting | IPC field | Default | Effect |
 |---------|-----------|---------|--------|
-| Delay window | `delaySeconds` (0.25–10) | `2.0` | Hold time; changing it flushes held audio |
+| Delay window | `delaySeconds` (0.25–10) | `3.0` (D19; a saved value is kept) | Hold time; changing it flushes held audio |
 | Enable intercept buffer | `interceptEnabled` | `true` | `false` = zero delay, decisions ignored (post-hoc) |
 | Flagged segment action | `substitutionMode` | `silence` | What `mask` plays (`silence` / `beep`); `mute` is always silence |
 

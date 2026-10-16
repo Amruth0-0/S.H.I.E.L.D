@@ -27,6 +27,12 @@ describe('playbackConfig', () => {
     expect(loadPlaybackPrefs()).toEqual(prefs);
   });
 
+  it('defaults to a 3 s delay but keeps a saved one (D19)', () => {
+    expect(loadPlaybackPrefs().delaySeconds).toBe(3.0);
+    localStorage.setItem('shield_delay_seconds', '2');
+    expect(loadPlaybackPrefs().delaySeconds).toBe(2);
+  });
+
   it('sends set_playback_config to the native shell', async () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     await expect(

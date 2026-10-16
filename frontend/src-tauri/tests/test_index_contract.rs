@@ -147,7 +147,8 @@ fn playback_config_controls_substitution_and_bypass() {
     });
     capture(&mut pb, &mut released);
     pb.register_range(0, 0, "mask", 1.0, 0.0);
-    for _ in 0..8 {
+    // Fill the default 3 s hold (12 slots) so slot 0 is released.
+    for _ in 0..11 {
         capture(&mut pb, &mut released);
     }
     assert_eq!(silenced(&released), vec![0]);

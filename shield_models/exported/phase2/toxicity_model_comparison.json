@@ -1,0 +1,118 @@
+{
+  "selection_rule": "best validation score among INT8 models with P95 < 80 ms",
+  "recommended": "compare_roberta",
+  "models": {
+    "compare_distilbert": {
+      "model": "distilbert-base-uncased",
+      "n_parameters": 66955010,
+      "n_train": 6000,
+      "train_seconds": 479.7241390999998,
+      "best_epoch": 1,
+      "val_selection_score": 0.8651897254806649,
+      "val_f1_macro": {
+        "clean": 0.8662314809302876,
+        "asr_noisy": 0.8641479700310422
+      },
+      "test_f1_macro": {
+        "clean": 0.8736299123682999,
+        "asr_noisy": 0.8706128306339751
+      },
+      "test_accuracy": {
+        "clean": 0.9212939921791682,
+        "asr_noisy": 0.9201919658727338
+      },
+      "size_mb": {
+        "fp32": 267.94,
+        "int8": 67.36
+      },
+      "latency_single_snippet": {
+        "fp32": {
+          "p50_ms": 7.800835500120229,
+          "p95_ms": 11.958519050017458,
+          "p99_ms": 12.327971339673235
+        },
+        "int8": {
+          "p50_ms": 3.50563350025368,
+          "p95_ms": 5.201958550128438,
+          "p99_ms": 5.70120262993896
+        }
+      },
+      "int8_meets_latency_target": true
+    },
+    "compare_hatebert": {
+      "model": "GroNLP/hateBERT",
+      "n_parameters": 109483778,
+      "n_train": 6000,
+      "train_seconds": 942.1460763109999,
+      "best_epoch": 1,
+      "val_selection_score": 0.8717137403807191,
+      "val_f1_macro": {
+        "clean": 0.8716746925296468,
+        "asr_noisy": 0.8717527882317916
+      },
+      "test_f1_macro": {
+        "clean": 0.8752730171091632,
+        "asr_noisy": 0.8733800610059395
+      },
+      "test_accuracy": {
+        "clean": 0.9234624955563455,
+        "asr_noisy": 0.9236757909704941
+      },
+      "size_mb": {
+        "fp32": 438.22,
+        "int8": 110.35
+      },
+      "latency_single_snippet": {
+        "fp32": {
+          "p50_ms": 15.33930849996068,
+          "p95_ms": 22.796756149887187,
+          "p99_ms": 22.92653683995922
+        },
+        "int8": {
+          "p50_ms": 7.5142225000490726,
+          "p95_ms": 11.075934349833005,
+          "p99_ms": 11.907335479800166
+        }
+      },
+      "int8_meets_latency_target": true
+    },
+    "compare_roberta": {
+      "model": "roberta-base",
+      "n_parameters": 124647170,
+      "n_train": 6000,
+      "train_seconds": 969.688520463,
+      "best_epoch": 1,
+      "val_selection_score": 0.8869933947461517,
+      "val_f1_macro": {
+        "clean": 0.8906111286849866,
+        "asr_noisy": 0.8833756608073167
+      },
+      "test_f1_macro": {
+        "clean": 0.8960078497456777,
+        "asr_noisy": 0.8895953756682335
+      },
+      "test_accuracy": {
+        "clean": 0.9381443298969072,
+        "asr_noisy": 0.9346605047991469
+      },
+      "size_mb": {
+        "fp32": 498.88,
+        "int8": 125.53
+      },
+      "latency_single_snippet": {
+        "fp32": {
+          "p50_ms": 15.20363300005556,
+          "p95_ms": 23.299735850127945,
+          "p99_ms": 23.880937190097026
+        },
+        "int8": {
+          "p50_ms": 7.531077500061656,
+          "p95_ms": 11.41134940012307,
+          "p99_ms": 11.678579880099278
+        }
+      },
+      "int8_meets_latency_target": true
+    }
+  },
+  "latency_threads": 4
+}

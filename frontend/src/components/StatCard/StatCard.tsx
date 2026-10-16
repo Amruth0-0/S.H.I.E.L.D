@@ -21,7 +21,7 @@ const TREND_ICONS = {
 const TREND_COLORS = {
   up: 'text-emerald-400',
   down: 'text-red-400',
-  flat: 'text-slate-400',
+  flat: 'text-white/60',
 };
 
 const StatCard: React.FC<StatCardProps> = ({
@@ -36,16 +36,16 @@ const StatCard: React.FC<StatCardProps> = ({
   const TrendIcon = trend ? TREND_ICONS[trend] : null;
 
   return (
-    <div className="rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 backdrop-blur-sm">
+    <div className="rounded-xl border border-white/8 bg-white/3 p-5 backdrop-blur-sm">
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-sm text-slate-400">{label}</p>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-slate-100">{value}</p>
+          <p className="text-sm text-white/60">{label}</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums text-white">{value}</p>
           {description && (
-            <p className="mt-1 text-xs text-slate-500">{description}</p>
+            <p className="mt-1 text-xs text-white/60">{description}</p>
           )}
         </div>
-        <div className={`rounded-lg bg-slate-700/50 p-2.5 ${iconColor}`}>
+        <div className={`rounded-lg bg-white/6 p-2.5 ${iconColor}`}>
           <Icon className="h-5 w-5" />
         </div>
       </div>

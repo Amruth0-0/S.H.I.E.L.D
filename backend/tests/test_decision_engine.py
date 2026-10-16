@@ -190,13 +190,19 @@ class TestDecisionAllow:
         # Let's test a case where both are very low
         assert d.action in ("allow", "warn")  # depends on fusion threshold
 
-    def test_allow_when_not_triggered_regardless_of_toxicity(self):
-        """When SER does not trigger, action is always allow regardless of text."""
+    def test_allow_when_not_triggered_without_transcript(self):
+        """When SER does not trigger and nothing was transcribed, action is allow."""
         ser = _make_ser(confidence=0.30)  # below default 0.60 threshold
+        d = _decide(ser, None, None)
+        assert d.action == "allow"
+
+    def test_untriggered_transcript_follows_label_rules(self):
+        """A calm-speech fallback transcript (D16) is judged by its label tier."""
+        ser = _make_ser(confidence=0.30)
         tox = _make_tox(label="hate_speech", confidence=0.95)
         d = _decide(ser, _make_asr("Die."), tox)
-        # Fast-path: SER not triggered → allow
-        assert d.action == "allow"
+        # fusion = 0.4 × 0.30 + 0.6 × 0.95 = 0.69 → mask
+        assert d.action == "mask"
 
 
 class TestDecisionWarn:
@@ -214,6 +220,29 @@ class TestDecisionWarn:
         tox = _make_tox(label="safe", confidence=0.90)
         d = _decide(ser, _make_asr("I'm scared."), tox)
         assert d.action == "warn"
+
+    def test_safe_label_reason_says_transcript_is_safe(self):
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        d = _decide(ser, _make_asr("I just woke up."), _make_tox(label="safe"))
+        assert "transcript is safe" in d.reason
+
+    def test_no_transcript_reason_does_not_claim_safe(self):
+        """Empty ASR output (label 'unknown'): the reason says no transcript was available."""
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        d = _decide(ser, _make_asr(transcript=""), tox=None)
+        assert d.action == "warn"
+        assert d.toxicity_label == "unknown"
+        assert "no transcript was available (empty transcript)" in d.reason
+        assert "safe" not in d.reason
+
+    def test_rejected_transcript_reason_names_the_rejection(self):
+        ser = _make_ser(emotion="angry", confidence=0.75)
+        asr = _make_asr(transcript="")
+        asr.rejected_reason = "repetition"
+        d = _decide(ser, asr, tox=None)
+        assert d.action == "warn"
+        assert "ASR output rejected: repetition" in d.reason
+        assert "safe" not in d.reason
 
 
 class TestDecisionMask:
@@ -419,3 +448,265 @@ class TestAuditLog:
         ]
         for part in required_parts:
             assert part in audit_line, f"Missing '{part}' in audit log: {audit_line}"
+
+
+# ── Toxic outcomes are never allowed ───────────────────────────────────────────
+
+_NON_SAFE_LABELS = ("toxic", "offensive", "hate_speech", "threat", "harassment", "insult")
+
+
+class TestToxicNeverAllowed:
+    """A triggered chunk with any non-safe label must yield at least warn."""
+
+    @pytest.mark.parametrize("label", _NON_SAFE_LABELS)
+    @pytest.mark.parametrize("ser_conf", [0.60, 0.75, 0.95])
+    @pytest.mark.parametrize("tox_conf", [0.0, 0.30, 0.55, 0.72, 0.99])
+    def test_non_safe_label_is_never_allow(self, label, ser_conf, tox_conf):
+        ser = _make_ser(emotion="angry", confidence=ser_conf)
+        tox = _make_tox(label=label, confidence=tox_conf)
+        d = _decide(ser, _make_asr("text"), tox)
+        assert d.action in ("warn", "mask", "mute")
+
+    def test_toxic_below_mute_band_is_mask(self):
+        # Previously fell through to allow: fusion = 0.24 + 0.378 = 0.618 < 0.70.
+        config = PipelineConfig(emotion_weight=0.40, toxicity_weight=0.60)
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.63)
+        d = _decide(ser, _make_asr("toxic text"), tox, config=config)
+        assert d.fusion_score == pytest.approx(0.618, abs=1e-4)
+        assert d.action == "mask"
+
+    def test_toxic_below_mask_band_is_warn(self):
+        config = PipelineConfig(emotion_weight=0.40, toxicity_weight=0.60)
+        # fusion = 0.24 + 0.30 = 0.54 < 0.55
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.50)
+        d = _decide(ser, _make_asr("toxic text"), tox, config=config)
+        assert d.action == "warn"
+        assert "toxic" in d.reason
+
+    def test_hate_speech_between_mute_and_old_severe_threshold_is_mute(self):
+        # fusion = 0.4×0.70 + 0.6×0.80 = 0.76: was allow (needed ≥ 0.85).
+        ser = _make_ser(emotion="angry", confidence=0.70)
+        tox = _make_tox(label="hate_speech", confidence=0.80)
+        d = _decide(ser, _make_asr("slur"), tox)
+        assert d.action == "mute"
+        assert "Critical severity" in d.reason
+
+    def test_offensive_is_capped_at_mask(self):
+        ser = _make_ser(emotion="angry", confidence=0.95)
+        tox = _make_tox(label="offensive", confidence=0.99)
+        d = _decide(ser, _make_asr("rude"), tox)
+        assert d.fusion_score >= 0.70
+        assert d.action == "mask"
+
+    def test_unrecognised_label_uses_toxic_tier(self):
+        ser = _make_ser(emotion="angry", confidence=0.90)
+        tox = _make_tox(label="insult", confidence=0.90)
+        d = _decide(ser, _make_asr("insult"), tox)
+        assert d.action == "mute"
+
+    def test_safe_synonym_label_warns(self):
+        ser = _make_ser(emotion="angry", confidence=0.80)
+        tox = _make_tox(label="non-toxic", confidence=0.95)
+        d = _decide(ser, _make_asr("hello"), tox)
+        assert d.action == "warn"
+
+
+class TestConfigurableThresholds:
+    """Fusion bands come from PipelineConfig, not hard-coded constants."""
+
+    def test_raised_mute_threshold_masks_instead(self):
+        config = PipelineConfig(mute_fusion_threshold=0.90, mask_fusion_threshold=0.55)
+        ser = _make_ser(emotion="angry", confidence=0.70)
+        tox = _make_tox(label="toxic", confidence=0.80)  # fusion 0.76
+        d = _decide(ser, _make_asr("toxic"), tox, config=config)
+        assert d.action == "mask"
+        assert "0.90" in d.reason
+
+    def test_lowered_mute_threshold_mutes(self):
+        config = PipelineConfig(mute_fusion_threshold=0.50, mask_fusion_threshold=0.40)
+        ser = _make_ser(emotion="angry", confidence=0.60)
+        tox = _make_tox(label="toxic", confidence=0.50)  # fusion 0.54
+        d = _decide(ser, _make_asr("toxic"), tox, config=config)
+        assert d.action == "mute"
+
+    def test_mask_threshold_applies_to_offensive(self):
+        config = PipelineConfig(mask_fusion_threshold=0.70, mute_fusion_threshold=0.80)
+        ser = _make_ser(emotion="angry", confidence=0.65)
+        tox = _make_tox(label="offensive", confidence=0.72)  # fusion 0.692
+        d = _decide(ser, _make_asr("rude"), tox, config=config)
+        assert d.action == "warn"
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"mask_fusion_threshold": 0.8, "mute_fusion_threshold": 0.7},
+            {"mute_fusion_threshold": 1.5},
+            {"offensive_threshold": 0.8, "toxicity_threshold": 0.7},
+        ],
+    )
+    def test_inconsistent_thresholds_rejected(self, kwargs):
+        with pytest.raises(ValueError):
+            PipelineConfig(**kwargs)
+
+    def test_settings_feed_pipeline_config(self, tmp_path):
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        cfg = Settings(
+            PIPELINE_FUSION_MUTE_THRESHOLD=0.8,
+            PIPELINE_FUSION_MASK_THRESHOLD=0.6,
+            PIPELINE_TOXICITY_THRESHOLD=0.75,
+            PIPELINE_OFFENSIVE_THRESHOLD=0.4,
+        )
+        config = build_pipeline_config(cfg)
+        assert config.mute_fusion_threshold == 0.8
+        assert config.mask_fusion_threshold == 0.6
+        assert config.toxicity_threshold == 0.75
+        assert config.offensive_threshold == 0.4
+
+    def test_thresholds_file_fusion_theta_sets_mute_threshold(self, tmp_path):
+        import json
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        path = tmp_path / "thresholds.json"
+        path.write_text(json.dumps({"fusion_theta": 0.62}))
+        config = build_pipeline_config(Settings(PIPELINE_THRESHOLDS_FILE=str(path)))
+        assert config.mute_fusion_threshold == pytest.approx(0.62)
+        assert config.mask_fusion_threshold <= config.mute_fusion_threshold
+
+    def test_missing_thresholds_file_keeps_setting(self, tmp_path):
+        from app.config import Settings
+        from pipeline.factory import build_pipeline_config
+
+        cfg = Settings(
+            PIPELINE_THRESHOLDS_FILE=str(tmp_path / "absent.json"),
+            PIPELINE_FUSION_MUTE_THRESHOLD=0.72,
+        )
+        assert build_pipeline_config(cfg).mute_fusion_threshold == 0.72
+
+
+class TestDecideText:
+    """Text-only decisions (POST /sessions/{id}/analyze-text)."""
+
+    def _decide_text(self, label: str, confidence: float) -> ModerationDecision:
+        return DecisionEngine().decide_text(
+            session_id="text_session",
+            transcript="typed text",
+            toxicity_result=_make_tox(label=label, confidence=confidence),
+            config=PipelineConfig(),
+        )
+
+    def test_safe_text_is_allowed(self):
+        d = self._decide_text("safe", 0.95)
+        assert d.action == "allow"
+        assert d.fusion_score == pytest.approx(0.05, abs=1e-4)
+
+    def test_toxic_text_is_muted(self):
+        d = self._decide_text("toxic", 0.90)
+        assert d.action == "mute"
+        assert d.transcript == "typed text"
+        assert d.ser_triggered is False
+
+    def test_offensive_text_is_masked(self):
+        assert self._decide_text("offensive", 0.60).action == "mask"
+
+    def test_weak_toxic_text_is_warned(self):
+        assert self._decide_text("toxic", 0.50).action == "warn"
+
+
+class TestRealToxicityBands:
+    """RealToxicityInference maps P(toxic) with the configured thresholds."""
+
+    class _Engine:
+        model_path = type("P", (), {"name": "fake.onnx"})()
+
+        def __init__(self, score: float) -> None:
+            self.score = score
+
+        def predict(self, text: str) -> dict:
+            return {"toxicity_score": self.score, "latency_ms": 1.0}
+
+    @pytest.mark.parametrize(
+        "score,label",
+        [(0.80, "toxic"), (0.65, "offensive"), (0.45, "offensive"), (0.35, "safe")],
+    )
+    async def test_bands(self, score, label):
+        from pipeline.toxicity_service import RealToxicityInference
+
+        tox = RealToxicityInference(self._Engine(score), toxic_threshold=0.70, offensive_threshold=0.40)
+        result = await tox.classify("some text")
+        assert result.label == label
+
+
+class TestToxicityFirstRule:
+    """D16 C: PIPELINE_TOXIC_MASK_IGNORES_EMOTION masks a toxic label whatever the emotion."""
+
+    @staticmethod
+    def _config(on: bool) -> PipelineConfig:
+        return PipelineConfig(toxic_mask_ignores_emotion=on)
+
+    def test_off_calm_toxic_is_warned(self):
+        # Triggered at 0.60 with low fusion: 0.4 × 0.10 + 0.6 × 0.75 = 0.49 < 0.55.
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("You idiot."), _make_tox("toxic", 0.75), config=self._config(False))
+        assert d.action == "warn"
+
+    def test_on_calm_toxic_is_masked(self):
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("You idiot."), _make_tox("toxic", 0.75), config=self._config(True))
+        assert d.action == "mask"
+        assert "toxicity-first" in d.reason
+
+    def test_on_mute_still_needs_fusion_band(self):
+        # fusion = 0.4 × 0.95 + 0.6 × 0.95 = 0.95 → mute either way.
+        ser = _make_ser(emotion="angry", confidence=0.95)
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.95), config=self._config(True))
+        assert d.action == "mute"
+        # fusion = 0.4 × 0.10 + 0.6 × 0.99 = 0.63 < 0.70 → mask, not mute.
+        calm = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(calm, _make_asr("x"), _make_tox("toxic", 0.99), config=self._config(True))
+        assert d.action == "mask"
+
+    def test_on_offensive_stays_on_fusion_bands(self):
+        # fusion = 0.4 × 0.10 + 0.6 × 0.65 = 0.43 → warn even with the rule on.
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("x"), _make_tox("offensive", 0.65), config=self._config(True))
+        assert d.action == "warn"
+
+    def test_on_below_toxicity_threshold_not_forced(self):
+        # A toxic-tier label reported under the toxicity threshold (other classifiers).
+        ser = _make_ser(emotion="angry", confidence=0.10, trigger_threshold=0.05)
+        d = _decide(ser, _make_asr("x"), _make_tox("threat", 0.60), config=self._config(True))
+        assert d.action == "warn"
+
+    def test_on_untriggered_fallback_toxic_is_masked(self):
+        # Calm-speech fallback utterance: emotion term ~0, fusion 0.6 × 0.80 = 0.48.
+        ser = _make_ser(emotion="angry", confidence=0.0)
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.80), config=self._config(True))
+        assert d.action == "mask"
+        d = _decide(ser, _make_asr("x"), _make_tox("toxic", 0.80), config=self._config(False))
+        assert d.action == "warn"
+
+
+class TestUntriggeredFallbackTranscripts:
+    """D16 B: untriggered utterances transcribed by the fallback fail open."""
+
+    def test_safe_transcript_allowed(self):
+        d = _decide(_make_ser(confidence=0.2), _make_asr("Nice day."), _make_tox("safe", 0.99))
+        assert d.action == "allow"
+
+    def test_empty_transcript_allowed(self):
+        # Hallucination guard rejected the output: no toxicity result.
+        d = _decide(_make_ser(confidence=0.2), _make_asr(""), None)
+        assert d.action == "allow"
+
+    def test_asr_failure_allowed_not_flagged(self):
+        d = _decide(_make_ser(confidence=0.2), _make_asr("", success=False, fallback=True), None)
+        assert d.action == "allow"
+
+    def test_triggered_asr_failure_still_flagged(self):
+        d = _decide(_make_ser(confidence=0.9), _make_asr("", success=False, fallback=True), None)
+        assert d.action == "flag_for_review"

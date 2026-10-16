@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import { DemoProvider } from './context/DemoContext';
 import { SessionProvider } from './context/SessionContext';
 import { ModerationProvider } from './context/ModerationContext';
+import { AudioStreamProvider } from './context/AudioStreamContext';
 import StartupSplash from './components/StartupSplash';
 import AppRoutes from './routes';
 
@@ -29,7 +30,9 @@ const App: React.FC = () => {
             <DemoProvider>
               <SessionProvider>
                 <ModerationProvider>
-                  <AppRoutes />
+                  <AudioStreamProvider>
+                    <AppRoutes />
+                  </AudioStreamProvider>
                 </ModerationProvider>
               </SessionProvider>
             </DemoProvider>

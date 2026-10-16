@@ -1,0 +1,41 @@
+{
+  "labels": [
+    "neutral",
+    "happy",
+    "sad",
+    "angry",
+    "fearful",
+    "disgust",
+    "surprised"
+  ],
+  "temperature": {
+    "clean": 2.1934166635862673,
+    "degraded": 1.0
+  },
+  "anger_threshold": 0.6,
+  "anger_threshold_condition": "degraded",
+  "backbone": "facebook/wav2vec2-base",
+  "layer": 3,
+  "pooling": "mean+std",
+  "embedding_dim": 1536,
+  "final_model": "crop",
+  "onnx_file": null,
+  "onnx_int8": "ser_w2v_short_full_int8.onnx",
+  "normalisation_inside_onnx": true,
+  "input": {
+    "name": "audio",
+    "shape": [
+      1,
+      "samples"
+    ],
+    "sample_rate": 16000,
+    "dtype": "float32"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [
+      1,
+      7
+    ]
+  }
+}

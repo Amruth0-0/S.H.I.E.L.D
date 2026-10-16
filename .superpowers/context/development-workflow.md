@@ -175,6 +175,18 @@ Testing may include:
 
 Do not assume code works because it compiles.
 
+Run the same suites CI runs before pushing:
+
+```bash
+cd backend && PYTHONPATH=..:. venv/bin/python -m pytest -q          # backend
+PYTHONPATH=. backend/venv/bin/python -m pytest shield_models/tests -q   # ML
+cd frontend && npx tsc -b && npx vitest run                            # frontend
+cd frontend/src-tauri && cargo test                                    # native shell
+```
+
+Tests that need real model weights skip without them. To run them, fetch the
+weights with `git lfs pull` and set `SHIELD_REAL_MODEL_TESTS=1`.
+
 ---
 
 # Step 7 — Update Documentation
@@ -242,6 +254,10 @@ test: add websocket integration tests
 
 Avoid generic commit messages.
 
+**At most 2 commits per branch** (for example: code + tests, then docs). If a
+branch has more, squash locally before pushing (`git reset --soft origin/main`,
+then recommit).
+
 Bad
 
 ```text
@@ -257,6 +273,17 @@ misc
 ---
 
 # Step 10 — Open a Pull Request
+
+Nothing is pushed to `main` directly; every change reaches it through a pull
+request. There is no `dev` or integration branch.
+
+| Change | Pull request |
+|--------|--------------|
+| Major implementation (a feature, a model change, a new subsystem) | Its own branch and PR |
+| Minor change (bug fix, docs, small improvement) | Collected with 3–4 others on one branch; one PR for the batch |
+
+A batch still has at most 2 commits, grouped by area (for example `fix: …` and
+`docs: …`), and its PR description lists every item.
 
 A pull request should answer:
 
@@ -296,7 +323,38 @@ Merge only after:
 - Branch is up to date.
 - CI passes (when available).
 
-Delete merged branches to keep the repository clean.
+Merged branches are deleted automatically (repository setting *Automatically
+delete head branches*).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests only. There is no second run when
+a PR is merged, because the PR run already tested that code. A `changes` job
+compares the PR with its base, and each test job runs only when its part of the
+repository changed:
+
+| Job | Runs when the PR changes | Runs |
+|-----|--------------------------|------|
+| Backend + ML tests | `backend/`, `shield_models/`, `shield_analytics/` | `pytest` for `backend/` and `shield_models/tests` (Python 3.12, CPU-only torch) |
+| Frontend | `frontend/` except `src-tauri/` | `npm ci`, `tsc -b`, `vitest run`, `vite build` |
+| Native shell | `frontend/src-tauri/` | `cargo test --locked` (Tauri and ALSA system libraries) |
+
+A job that is not needed shows as *skipped*, which counts as passing. A docs-only
+PR runs only the `changes` job. Changing `ci.yml` itself runs every job, and so
+does **Run workflow** on the Actions tab.
+
+CI does not download Git LFS model weights: they total about 540 MB, and GitHub's
+free LFS bandwidth is 1 GB per month. Tests that need real weights skip in CI and
+must be run locally (see Step 6). CI is test-only; it builds and deploys nothing.
+
+## Merge rules
+
+- Protect `main`: require the CI checks to pass and one approving review.
+- Never resolve merge conflicts in GitHub's web editor. Rebase or merge
+  `origin/main` locally, run the tests, then push. Two regressions reached `main`
+  through web-editor "Merge branch 'main'" commits (fixed in PR #51).
+- Merge with **Create a merge commit** or **Rebase and merge**, never **Squash**,
+  so stacked branches keep matching commit ids.
 
 ---
 

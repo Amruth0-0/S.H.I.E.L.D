@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Download, FileText, Code } from 'lucide-react';
 import type { ModerationEvent, Session } from '../../types';
-import { formatTimestamp, formatDate } from '../../utils/formatters';
+import { formatTimestamp, formatDate, toxicityScore } from '../../utils/formatters';
 
 interface ExportButtonProps {
   /** The moderation events to export */
@@ -48,7 +48,7 @@ function buildTextReport(events: ModerationEvent[], session?: Session | null): s
       `[${idx + 1}] ${formatTimestamp(evt.timestamp)}`,
       `  Action:    ${evt.action.toUpperCase()}  (${evt.severity})`,
       `  Emotion:   ${evt.emotion.emotion} (${Math.round(evt.emotion.confidence * 100)}%)`,
-      `  Toxicity:  ${evt.toxicity.label.replace(/_/g, ' ')} (${Math.round(evt.toxicity.confidence * 100)}%)`,
+      `  Toxicity:  ${evt.toxicity.label.replace(/_/g, ' ')} (${Math.round(toxicityScore(evt.toxicity) * 100)}%)`,
       evt.transcript
         ? `  Transcript: "${evt.transcript}"`
         : '  Transcript: [audio only]',
@@ -167,7 +167,7 @@ const ExportButton: React.FC<ExportButtonProps> = ({
               onClick={() => handleExport('txt')}
               className="flex w-full items-center gap-3 border-t border-white/6 px-4 py-3 text-sm text-white/60 transition hover:bg-white/5 hover:text-white"
             >
-              <FileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              <FileText className="h-4 w-4 text-white/60" aria-hidden="true" />
               Text report
             </button>
           </div>

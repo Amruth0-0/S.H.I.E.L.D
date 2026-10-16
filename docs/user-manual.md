@@ -1,0 +1,147 @@
+# S.H.I.E.L.D. User Manual
+
+S.H.I.E.L.D. listens to a live audio stream, holds it for 2 seconds, and plays it
+on with harmful speech beeped out or silenced. This manual covers installing,
+running and using the desktop app. Developers should start from `README.md` and
+`AGENTS.md` instead.
+
+---
+
+## 1. What it does
+
+1. The desktop app captures your microphone or system audio in 250 ms frames and
+   keeps them in a **3-second delay buffer**.
+2. The backend checks each half-second of speech for an angry, disgusted or fearful
+   tone (speech emotion recognition).
+3. When the tone is aggressive, it transcribes the whole utterance with Whisper and
+   scores the transcript for toxicity. Calm utterances are transcribed too, but only
+   when no other transcription is waiting.
+4. The decision engine picks one action per utterance:
+
+| Action | What you hear | When |
+|--------|---------------|------|
+| allow | the original audio | calm speech, or nothing harmful found |
+| warn | the original audio; an alert on the dashboard | aggressive tone, harmless words, or mild toxicity |
+| mask | a beep over the flagged audio | offensive words, or toxic words with a moderate score |
+| mute | silence over the flagged audio | clearly toxic words in an aggressive tone |
+
+Audio that has already left the 3-second buffer when a decision arrives cannot be
+changed (see *Known limits*).
+
+---
+
+## 2. Install
+
+Follow **Getting Started (clean checkout)** in the root `README.md`. In short:
+
+1. Install Python 3.12, Node.js 20, Rust with the Tauri prerequisites, and Git LFS.
+   Then clone the repository and run `git lfs pull` for the model weights (~540 MB).
+2. Create the backend virtualenv and install its requirements.
+3. Run `scripts/fetch_models.sh` once with internet. After that the app works offline.
+4. Copy `backend/.env.example` to `backend/.env` and set `JWT_SECRET_KEY` and
+   `AUTH_SECRET_TOKEN`; the server refuses the built-in defaults.
+
+---
+
+## 3. Start
+
+```bash
+cd backend && HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```bash
+cd frontend && cp .env.example .env && npm ci && npm run tauri:dev
+```
+
+Register an account and sign in, then open **Settings**. The *Backend health* card should show all three models
+(SER, ASR, toxicity) as loaded and not mock. If one shows an error, check the
+backend terminal.
+
+---
+
+## 4. Route the audio
+
+Decide whose speech should be moderated:
+
+- **Your own voice** (what the other side of a call hears): capture your
+  microphone, send the intercepted output to a virtual device, and choose that
+  device as the call app's microphone.
+- **Incoming audio** (what you hear): capture the call app's output and play the
+  intercepted audio on your speakers.
+
+Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
+
+| OS | Virtual device |
+|----|----------------|
+| Linux | `scripts/setup_virtual_sink.sh up`, then `speak` or `listen` |
+| Windows | VB-Cable; choose it in Settings → *Intercepted Audio Output* |
+| macOS | BlackHole, used the same way |
+
+If the app reports that a virtual driver is missing, install the device above and
+restart the app.
+
+---
+
+## 5. Use the app
+
+| Page | Use it to |
+|------|-----------|
+| **Live Console** (`/console`) | Start or stop capture; the status line says whether speech is really being moderated, the input meter whether the mic is loud enough. **Clear** empties the on-screen feed; saved sessions stay in History |
+| **Live Dashboard** (`/dashboard`) | Emotion and toxicity charts, event details, export |
+| **Upload** (`/upload`) | Analyse a recorded file (≤ 25 MB, ≤ 120 s) through the same pipeline |
+| **History** (`/history`) | Past sessions; open one for its decisions and transcripts (`/sessions` links redirect here) |
+| **Analytics** (`/analytics`) | Emotion and toxicity trends across sessions |
+| **Settings** (`/settings`) | Backend health, delay length, output device |
+
+**Status line** (top of the Live Console): **PROTECTED** only when the backend is
+up, its models are loaded, a session exists, capture is running and the
+connection is live. Otherwise it names what is missing, e.g. *NOT PROTECTED —
+BACKEND OFFLINE*, *MODELS NOT LOADED*, *NO SESSION*, *RECONNECTING…*, with a
+**Retry** button when the connection was lost. Capture never starts if the
+session could not be created.
+
+**Delay** (Settings): 3 s is the default. A longer delay gives decisions more
+time to arrive but makes conversation feel slower. If you saved a delay in Settings
+before the default changed (it was 2 s), your saved value is kept; set it to 3 s
+by hand to use the new default.
+
+---
+
+## 6. Privacy
+
+- Transcripts of flagged utterances are stored in the local database so you can
+  review them. Nothing is sent to any server other than your own backend.
+- Transcript text is not written to the logs, and the backend log shows the
+  sign-in token in WebSocket addresses as `token=***`.
+- Set `TRANSCRIPT_RETENTION_DAYS` in `backend/.env` to blank stored transcripts
+  after that many days.
+- Deleting a session deletes its transcripts.
+
+---
+
+## 7. Known limits
+
+- **Calm insults often pass.** Calm speech is transcribed only when the computer is
+  not busy with other speech, and the toxicity model misses most natural insults.
+- **Long phrases are only partly muted.** Only the part of a phrase still inside
+  the 3-second buffer can be muted.
+- **English only.** Recognition is less accurate with heavy background noise or
+  strong accents.
+- **Measured accuracy is modest.** Emotion recognition is near chance on unseen
+  actors, and toxicity F1 is about 0.5–0.7 on natural speech. Treat decisions as
+  assistance, not proof.
+
+Full measurements: `.superpowers/context/results-and-limitations.md`.
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| Settings shows a model as mock or with an error | Run `git lfs pull` and `scripts/fetch_models.sh`; restart the backend |
+| Console says *CONNECTION LOST* | The backend stopped answering after about 1.5 min of retries; start it and press **Retry** |
+| Backend will not start before a demo | On the login page, click **Try the demo**: a scripted conversation runs without backend, microphone or account |
+| No decisions while speaking | Watch **Input level** on the Console: the bar must pass the amber mark (−36 dB, the backend's speech level). *Too quiet to detect speech* = raise the mic gain (the AB13X headset needs about 190 %: `pactl set-source-volume <source> 190%`) and check the headset's inline mute. Calm speech is allowed by design |
+| Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
+| Upload rejected | Files must be ≤ 25 MB and ≤ 120 s, in WAV/FLAC/MP3 or raw 16 kHz PCM |

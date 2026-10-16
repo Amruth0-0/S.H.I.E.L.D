@@ -1,4 +1,5 @@
 from typing import List, Literal, Optional
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +50,8 @@ class Settings(BaseSettings):
     MAX_REQUEST_BODY_BYTES: int = 2 * 1024 * 1024   # Content-Length cap for HTTP requests
     MAX_AUDIO_SECONDS: float = 30.0                 # per decoded audio field on /moderation/audio
     MAX_WS_FRAME_BYTES: int = 64 * 1024             # per binary PCM frame on /ws/audio (~2 s)
+    MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024        # body cap for POST /sessions/{id}/analyze
+    MAX_UPLOAD_AUDIO_SECONDS: float = 120.0         # decoded audio cap for the same route
 
     # Database Persistence
     DATABASE_URL: str = "sqlite+aiosqlite:///./shield.db"
@@ -84,13 +87,48 @@ class Settings(BaseSettings):
     PIPELINE_MODE: Literal["real", "mock"] = "real"
     # SER trigger for mock SER: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
+    # SER head: "whole" (trained on whole clips, ser_w2v_full_int8.onnx) or "short"
+    # (also trained on 0.5–1 s crops, ser_w2v_short_full_int8.onnx). "short" wins on
+    # validation windows but fires on most calm live-test speech (decisions.md D17).
+    PIPELINE_SER_MODEL: Literal["whole", "short"] = "whole"
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
-    # audio to ASR. None = calibrated anger_threshold from ser_w2v_meta.json.
-    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = None
-    # Calibrated temperature condition from ser_w2v_meta.json ("clean" | "degraded")
-    PIPELINE_SER_TEMPERATURE: str = "clean"
-    # Toxicity: minimum confidence to apply a non-allow action
+    # audio to ASR. None = anger_threshold from the model's metadata (tuned on
+    # whole clips). With PIPELINE_SER_WINDOW_SECONDS = 1.5, 0.50 and 0.60 are the
+    # two validation-backed values (decisions.md D14); 0.50 is the default since
+    # the operating-point study (D15). Change the window and threshold together.
+    PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.50
+    # Calibrated temperature condition from the model's metadata ("clean" | "degraded").
+    # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
+    # tell clean from degraded audio, so only change this together with
+    # PIPELINE_SER_AGGRESSION_THRESHOLD.
+    PIPELINE_SER_TEMPERATURE: str = "degraded"
+    # Audio SER scores for each live chunk: the last N seconds ending at the
+    # chunk's end (taken from the job's rolling window), never less than the
+    # 0.5 s chunk itself.  Longer windows see more of the utterance; they look
+    # back, so they add SER compute but no decision delay.
+    PIPELINE_SER_WINDOW_SECONDS: float = 1.5
+    # Toxicity: the binary classifier's P(toxic) is labelled "toxic" at/above
+    # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,
+    # "safe" otherwise.
     PIPELINE_TOXICITY_THRESHOLD: float = 0.70
+    # Toxicity model: "spoken" (fine-tuned on MuTox natural speech, default),
+    # "jigsaw" (the original Jigsaw-only release) or "phase2" (the multi-source
+    # written-text rebuild, Issue #27 §3; high recall but fails the D15 false-positive
+    # cap and the identity-bias gate, decisions.md D20). See shield_models/exported/model_card.md.
+    PIPELINE_TOXICITY_MODEL: Literal["spoken", "jigsaw", "phase2"] = "spoken"
+    PIPELINE_OFFENSIVE_THRESHOLD: float = 0.50
+    # Decision engine fusion bands for non-safe labels (see pipeline/decision_engine.py):
+    # toxic-tier label → mute at/above MUTE, mask at/above MASK, warn below;
+    # offensive label  → mask at/above MASK, warn below.
+    PIPELINE_FUSION_MUTE_THRESHOLD: float = 0.70
+    PIPELINE_FUSION_MASK_THRESHOLD: float = 0.55
+    # Toxicity-first rule (D16): a "toxic" label (P >= PIPELINE_TOXICITY_THRESHOLD)
+    # is masked at least, whatever the emotion; mute still needs the fusion band.
+    # "offensive" stays on the fusion bands.
+    PIPELINE_TOXIC_MASK_IGNORES_EMOTION: bool = False
+    # Optional calibrated thresholds.json (shield_models/pipeline/thresholds.py).
+    # When set and present, its fusion_theta replaces PIPELINE_FUSION_MUTE_THRESHOLD.
+    PIPELINE_THRESHOLDS_FILE: Optional[str] = None
     # Rolling context window sent to Whisper when SER triggers (seconds)
     PIPELINE_ASR_WINDOW_SECONDS: float = 4.0
     # Hard timeouts for each inference stage
@@ -102,8 +140,33 @@ class Settings(BaseSettings):
     PIPELINE_EMOTION_WEIGHT: float = 0.40
     PIPELINE_TOXICITY_WEIGHT: float = 0.60
 
+    # ASR engine (pipeline/asr_service.py): "faster" = faster-whisper on
+    # CTranslate2 (FasterWhisperASRService, FASTER_WHISPER_MODEL, default —
+    # lower WER and latency than openai-whisper tiny, see D13); "openai" =
+    # openai-whisper (WhisperASRService, WHISPER_MODEL_SIZE).
+    ASR_ENGINE: Literal["openai", "faster"] = "faster"
     # Whisper model size: tiny | base | small | medium | large
     WHISPER_MODEL_SIZE: str = "tiny"
+    # faster-whisper model (Systran/faster-whisper-<name>): tiny.en | base.en | …
+    FASTER_WHISPER_MODEL: str = "tiny.en"
+    # CTranslate2 quantisation for faster-whisper on CPU.
+    FASTER_WHISPER_COMPUTE_TYPE: str = "int8"
+    # CTranslate2 threads per faster-whisper call; 0 = library default (4).
+    ASR_CPU_THREADS: int = Field(default=0, ge=0)
+    # Local model cache filled by scripts/fetch_models.sh (Whisper weights +
+    # toxicity tokenizer). None = $SHIELD_MODELS_CACHE_DIR or <repo>/models_cache;
+    # relative paths are resolved against the repository root. Models missing
+    # from the cache are downloaded on first use as before.
+    SHIELD_MODELS_CACHE_DIR: Optional[str] = None
+
+    # ── Privacy ───────────────────────────────────────────────────────────────
+    # Transcript text is never logged at INFO (only its length and a short hash).
+    # True additionally logs the text at DEBUG level — local debugging only.
+    LOG_TRANSCRIPTS: bool = False
+    # Blank stored transcripts (decisions + their audit entries) older than
+    # this many days, at startup and via db.retention.purge_expired_transcripts.
+    # None (default) keeps transcripts until their session is deleted.
+    TRANSCRIPT_RETENTION_DAYS: Optional[int] = Field(default=None, ge=1)
 
     # ── Live inference scheduling (per WebSocket session) ─────────────────────
     # Bounded queue between the receive loop and the inference worker; when
@@ -111,9 +174,38 @@ class Settings(BaseSettings):
     PIPELINE_INFERENCE_QUEUE_SIZE: int = 8
     # Chunks waiting longer than this are dropped instead of processed.
     PIPELINE_STALE_CHUNK_SECONDS: float = 2.0
-    # ASR debounce: only transcribe once at least this much audio has arrived
+    # Legacy "debounce" segmentation: only transcribe once at least this much audio has arrived
     # since the end of the previous ASR window (windows never overlap).
     PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS: float = 1.0
+    # How live ASR windows are cut (app/inference_worker.py):
+    #   "utterance" — one Whisper call per SER-triggered utterance, closed by
+    #                 VAD silence or the max length below (default);
+    #   "debounce"  — fixed non-overlapping windows of >= MIN_NEW_AUDIO (legacy,
+    #                 kept for A/B evaluation).
+    PIPELINE_ASR_SEGMENTATION: str = "utterance"
+    # Non-speech after the last speech chunk that closes an utterance.
+    PIPELINE_UTTERANCE_END_SILENCE_SECONDS: float = 0.5
+    # Longest audio sent to Whisper in one call; a longer utterance is cut here.
+    PIPELINE_UTTERANCE_MAX_SECONDS: float = 4.0
+    # After a max-length cut, the next window starts this far before the cut,
+    # so a word straddling the cut is transcribed whole at least once.
+    PIPELINE_UTTERANCE_OVERLAP_SECONDS: float = 0.5
+    # Calm-speech ASR fallback (D16, D19; "utterance" segmentation only):
+    # utterances in which no chunk triggered SER are transcribed too.
+    #   "off"    — untriggered utterances never reach Whisper;
+    #   "always" — every untriggered utterance is transcribed (evaluation);
+    #   "idle"   — only when the session's queue is empty and no ASR call is in
+    #              flight, so the fallback never delays a triggered decision
+    #              (default since D19).
+    PIPELINE_ASR_FALLBACK: Literal["off", "always", "idle"] = "idle"
+    # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
+    # check is treated as an empty transcript (no toxicity call).  The first
+    # two mirror Whisper's own decode-failure thresholds.
+    PIPELINE_ASR_MAX_COMPRESSION_RATIO: float = 2.4
+    PIPELINE_ASR_MIN_AVG_LOGPROB: float = -1.0
+    PIPELINE_ASR_MAX_NO_SPEECH_PROB: float = 0.8
+    # A word repeated this many times in a row ("H-H-H-H-H-H") is degenerate.
+    PIPELINE_ASR_MAX_WORD_REPEATS: int = 5
     # Threads shared by all sessions for blocking model calls.
     PIPELINE_INFERENCE_THREADS: int = 2
 

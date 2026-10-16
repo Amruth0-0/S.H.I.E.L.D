@@ -7,5 +7,5 @@
   "dropout": 0.3,
   "epochs": 50,
   "patience": 10,
-  "note": "Sane defaults — run hyperparameter_search.py for tuned values."
+  "note": "Phase 1 CNN/BiLSTM baseline (ser_model.pth, not deployed). Defaults; no hyperparameter search was run."
 }

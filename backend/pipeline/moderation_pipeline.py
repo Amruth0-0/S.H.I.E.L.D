@@ -23,7 +23,10 @@ Processing flow
                          fallback=True        success=True
                               │                    │
                               ▼                    ▼
-                        flag_for_review  ToxicityInference.classify()
+                        flag_for_review    hallucination guard ── degenerate/empty
+                                                   │                  │
+                                                   ▼                  ▼
+                                    ToxicityInference.classify()  no toxicity call
                                                    │
                                                    ▼
                                           DecisionEngine.decide()
@@ -46,12 +49,16 @@ When SER triggers, the caller passes up to ``config.asr_window_seconds`` of
 recent audio (``rolling_pcm_window``) from the session's ``RollingAudioBuffer``.
 This ensures Whisper receives enough context for a coherent transcript
 (rather than just the 500ms triggering chunk).  The live WebSocket path
-additionally trims the window so consecutive ASR calls never overlap
-(see ``app/inference_worker.py``).
+passes the whole utterance around the trigger instead (see
+``app/inference_worker.py``).  Whisper output then passes the hallucination
+guard (``pipeline/asr_guard.py``); rejected output is treated as an empty
+transcript and skips the toxicity stage.
 
 Callers that need to act on the SER result before deciding whether to run
-ASR (e.g. the WebSocket worker's ASR debounce) call :meth:`analyze_emotion`
-first and pass the result to :meth:`process` via ``ser_result``.
+ASR (e.g. the WebSocket worker's utterance segmenter) call :meth:`analyze_emotion`
+first and pass the result to :meth:`process` via ``ser_result``.  The
+calm-speech ASR fallback (D16) passes ``transcribe_untriggered=True`` to send an
+untriggered utterance through ASR, the guard and toxicity anyway.
 
 Usage
 ─────
@@ -73,15 +80,21 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
+from dataclasses import replace
+from typing import Awaitable, Callable, Optional
 
-from app.logger import logger
+from app.logger import describe_transcript, logger
 from app.config import settings
 from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, SERResult
 from pipeline.asr_service import ASRService, ASRResult
+from pipeline.asr_guard import check_transcript
 from pipeline.toxicity_service import ToxicityInference, ToxicityResult
 from pipeline.decision_engine import DecisionEngine, ModerationDecision, decision_engine
+
+# Awaited with a stage name ("transcription", "toxicity_analysis") as the
+# pipeline enters it; drives the frontend's processing_status indicator.
+StageCallback = Callable[[str], Awaitable[None]]
 
 
 class ModerationPipeline:
@@ -112,6 +125,7 @@ class ModerationPipeline:
         self._toxicity = toxicity
         self._engine = engine or decision_engine
         self._config = config or default_pipeline_config
+        self._asr_in_flight = 0
         logger.info(
             f"[ModerationPipeline] Initialised — "
             f"ser={type(self._ser).__name__}, "
@@ -123,11 +137,20 @@ class ModerationPipeline:
     def config(self) -> PipelineConfig:
         return self._config
 
+    @property
+    def asr_busy(self) -> bool:
+        """True while any ASR call through this pipeline is running (all sessions)."""
+        return self._asr_in_flight > 0
+
     # ── Public API ─────────────────────────────────────────────────────────────
 
     async def analyze_emotion(self, pcm_bytes: bytes, sample_rate: int = 16000) -> SERResult:
         """Run only the SER stage (with timeout handling)."""
         return await self._run_ser(pcm_bytes, sample_rate)
+
+    async def transcribe(self, pcm_bytes: bytes, sample_rate: int = 16000) -> ASRResult:
+        """Run only the ASR stage (with timeout handling); used by offline evaluation."""
+        return await self._run_asr(pcm_bytes, sample_rate)
 
     async def process(
         self,
@@ -138,6 +161,8 @@ class ModerationPipeline:
         start_chunk_idx: int = 0,
         end_chunk_idx: int = 0,
         ser_result: Optional[SERResult] = None,
+        on_stage: Optional[StageCallback] = None,
+        transcribe_untriggered: bool = False,
     ) -> ModerationDecision:
         """Run the full moderation pipeline on a PCM audio segment.
 
@@ -152,6 +177,10 @@ class ModerationPipeline:
             end_chunk_idx:     Last shell seq of ``pcm_bytes`` (inclusive).
             ser_result:        SER output already computed for ``pcm_bytes``
                                via :meth:`analyze_emotion`; skips stage 1.
+            on_stage:          Optional callback awaited before ASR and
+                               toxicity (see :data:`StageCallback`).
+            transcribe_untriggered: Run ASR even when SER did not trigger
+                               (calm-speech fallback, D16).
 
         Returns:
             ModerationDecision with action, reason, and full audit trail.
@@ -180,7 +209,7 @@ class ModerationPipeline:
             pipeline_start -= ser_result.latency_ms / 1000.0
 
         # ── Fast path: SER did not trigger ────────────────────────────────────
-        if not ser_result.triggered:
+        if not ser_result.triggered and not transcribe_untriggered:
             total_ms = (time.perf_counter() - pipeline_start) * 1000.0
             logger.debug(
                 f"[ModerationPipeline] session={session_id} — "
@@ -201,6 +230,8 @@ class ModerationPipeline:
         # ── Stage 2: ASR ───────────────────────────────────────────────────────
         # Use the rolling window for richer transcript context when available.
         asr_audio = rolling_pcm_window if rolling_pcm_window else pcm_bytes
+        if on_stage is not None:
+            await on_stage("transcription")
         asr_result = await self._run_asr(asr_audio, sample_rate)
         start_chunk_idx, end_chunk_idx = asr_window_range(
             start_chunk_idx, end_chunk_idx, window_bytes=len(asr_audio)
@@ -224,7 +255,31 @@ class ModerationPipeline:
                 end_chunk_idx=end_chunk_idx,
             )
 
+        # ── Hallucination guard: degenerate Whisper output → empty transcript ──
+        rejected = check_transcript(asr_result)
+        if rejected is not None:
+            logger.warning(
+                f"[ModerationPipeline] session={session_id} — "
+                f"ASR output rejected ({rejected}): '{asr_result.transcript[:80]}'. "
+                f"Treating as an empty transcript."
+            )
+            asr_result = replace(asr_result, transcript="", rejected_reason=rejected)
+        if not asr_result.transcript.strip():
+            total_ms = (time.perf_counter() - pipeline_start) * 1000.0
+            return self._engine.decide(
+                session_id=session_id,
+                ser_result=ser_result,
+                asr_result=asr_result,
+                toxicity_result=None,
+                config=self._config,
+                total_latency_ms=total_ms,
+                start_chunk_idx=start_chunk_idx,
+                end_chunk_idx=end_chunk_idx,
+            )
+
         # ── Stage 3: Toxicity ──────────────────────────────────────────────────
+        if on_stage is not None:
+            await on_stage("toxicity_analysis")
         toxicity_result = await self._run_toxicity(asr_result.transcript)
 
         # ── Stage 4: Decision engine ───────────────────────────────────────────
@@ -233,9 +288,11 @@ class ModerationPipeline:
             f"[ModerationPipeline] session={session_id} — "
             f"Pipeline complete in {total_ms:.1f}ms | "
             f"SER={ser_result.emotion}({ser_result.confidence:.2f}) | "
-            f"ASR='{asr_result.transcript[:60]}' | "
+            f"ASR=({describe_transcript(asr_result.transcript)}) | "
             f"Toxicity={toxicity_result.label}({toxicity_result.confidence:.2f})"
         )
+        if settings.LOG_TRANSCRIPTS:
+            logger.debug(f"[ModerationPipeline] session={session_id} — transcript={asr_result.transcript!r}")
 
         return self._engine.decide(
             session_id=session_id,
@@ -246,6 +303,18 @@ class ModerationPipeline:
             total_latency_ms=total_ms,
             start_chunk_idx=start_chunk_idx,
             end_chunk_idx=end_chunk_idx,
+        )
+
+    async def process_text(self, text: str, session_id: str) -> ModerationDecision:
+        """Moderate typed text: toxicity classification + text-only decision rules."""
+        start = time.perf_counter()
+        toxicity_result = await self._run_toxicity(text)
+        return self._engine.decide_text(
+            session_id=session_id,
+            transcript=text,
+            toxicity_result=toxicity_result,
+            config=self._config,
+            total_latency_ms=(time.perf_counter() - start) * 1000.0,
         )
 
     # ── Private stage runners with timeout handling ────────────────────────────
@@ -285,6 +354,7 @@ class ModerationPipeline:
 
     async def _run_asr(self, pcm_bytes: bytes, sample_rate: int) -> ASRResult:
         """Run ASR with a hard timeout; returns fallback on timeout."""
+        self._asr_in_flight += 1
         try:
             return await asyncio.wait_for(
                 self._asr.transcribe(pcm_bytes, sample_rate),
@@ -313,6 +383,8 @@ class ModerationPipeline:
                 latency_ms=0.0,
                 error=str(exc),
             )
+        finally:
+            self._asr_in_flight -= 1
 
     async def _run_toxicity(self, text: str) -> ToxicityResult:
         """Run toxicity classification with a hard timeout."""

@@ -25,6 +25,7 @@ from shield_models.inference.artifacts import (
     first_real_weights,
     require_weights,
 )
+from shield_models.model_cache import resolve_tokenizer
 from shield_models.pipeline.thresholds import load_thresholds
 
 logger = logging.getLogger(__name__)
@@ -45,21 +46,36 @@ except ImportError:  # pragma: no cover
 TOXICITY_CENSOR_THRESHOLD = 0.60  # Default threshold for censoring decision
 MAX_SEQUENCE_LENGTH = 128         # Exported graph has a fixed [1, 128] input
 
-# Preferred order: quantized INT8 first, then the FP32 export.
-DEFAULT_MODEL_CANDIDATES = (
-    EXPORTED_DIR / "toxicity_model_int8.onnx",
-    EXPORTED_DIR / "toxicity_model.onnx",
-)
+# Exported models by variant; within a variant, quantized INT8 first, then FP32.
+#   spoken — fine-tuned on MuTox natural speech + Jigsaw (train_toxicity.py), default
+#   jigsaw — the original Jigsaw-only release
+MODEL_VARIANTS = {
+    "spoken": (
+        EXPORTED_DIR / "toxicity_spoken_int8.onnx",
+        EXPORTED_DIR / "toxicity_spoken.onnx",
+    ),
+    "jigsaw": (
+        EXPORTED_DIR / "toxicity_model_int8.onnx",
+        EXPORTED_DIR / "toxicity_model.onnx",
+    ),
+}
+DEFAULT_VARIANT = "spoken"
+DEFAULT_MODEL_CANDIDATES = MODEL_VARIANTS[DEFAULT_VARIANT]
 
 
 class ToxicityInference:
     """Production runtime wrapper for Toxicity Classification.
 
     Args:
-        model_path: Path to an ONNX model. Defaults to the first real file in
-            ``DEFAULT_MODEL_CANDIDATES``.
+        model_path: Path to an ONNX model. Overrides ``variant``.
+        variant: Key of ``MODEL_VARIANTS`` (``"spoken"`` or ``"jigsaw"``);
+            the first real file of that variant is loaded.
         censor_threshold: Score at or above which ``censor_flag`` is set.
         tokenizer_name: Hugging Face tokenizer matching the exported model.
+            Loaded from the local model cache when present (see
+            :mod:`shield_models.model_cache`), else from the Hub.
+        models_cache_dir: Model cache directory; ``None`` uses
+            ``$SHIELD_MODELS_CACHE_DIR`` or ``<repo>/models_cache``.
         thresholds_path: Calibrated ``thresholds.json``; its
             ``toxicity_temperature`` scales logits (T=1.0 when missing).
 
@@ -73,7 +89,11 @@ class ToxicityInference:
         censor_threshold: float = TOXICITY_CENSOR_THRESHOLD,
         tokenizer_name: str = "distilbert-base-uncased",
         thresholds_path: Optional[Union[str, Path]] = None,
+        models_cache_dir: Optional[Union[str, Path]] = None,
+        variant: str = DEFAULT_VARIANT,
     ) -> None:
+        if variant not in MODEL_VARIANTS:
+            raise ValueError(f"Unknown toxicity model variant '{variant}'; use one of {sorted(MODEL_VARIANTS)}.")
         if not _ORT_AVAILABLE:
             raise ModelUnavailableError("onnxruntime is not installed; toxicity model cannot run.")
         if not _TRANSFORMERS_AVAILABLE:
@@ -86,11 +106,11 @@ class ToxicityInference:
         self.temperature = self.thresholds["toxicity_temperature"]
         self.model_path = (
             require_weights(Path(model_path)) if model_path is not None
-            else first_real_weights(DEFAULT_MODEL_CANDIDATES)
+            else first_real_weights(MODEL_VARIANTS[variant])
         )
 
         try:
-            self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+            self._tokenizer = AutoTokenizer.from_pretrained(resolve_tokenizer(tokenizer_name, models_cache_dir))
         except Exception as exc:  # noqa: BLE001 — network / cache errors
             raise ModelUnavailableError(f"Could not load tokenizer '{tokenizer_name}': {exc}") from exc
 

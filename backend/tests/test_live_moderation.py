@@ -8,15 +8,16 @@ End-to-end tests for the live WebSocket moderation path:
 
 Real model adapters are used wherever the weights ship with the repo:
 
-- SER: ``RealSERInference`` around the real SER v2 ONNX head, normalisation
-  stats and calibrated temperature.  Only the wav2vec2 backbone is replaced by
-  a small energy-gated fixture extractor (the backbone is a 360 MB download).
+- SER: ``RealSERInference`` around the real SER v2 engine (metadata,
+  calibrated temperature, emotion-aware trigger).  Only the ONNX graph call is
+  replaced by energy-gated fixture logits: synthetic noise cannot be relied on
+  to sound angry, and the trigger path must fire deterministically.
 - Toxicity: ``RealToxicityInference`` around the real DistilBERT ONNX model.
 - ASR: a recording fixture (Whisper cannot transcribe synthetic noise) that
   returns a fixed abusive transcript and records the windows it receives.
 
 Set ``SHIELD_REAL_MODEL_TESTS=1`` to additionally run a smoke test against the
-fully real runtime (wav2vec2 + Whisper downloaded / cached).
+fully real runtime (SER ONNX + cached Whisper + DistilBERT).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from pipeline.ser_service import RealSERInference
 from pipeline.toxicity_service import RealToxicityInference
 
 factory._ensure_shield_models_importable()
-from shield_models.inference import EXPORTED_DIR, ModelUnavailableError  # noqa: E402
+from shield_models.inference import ModelUnavailableError  # noqa: E402
 from shield_models.inference.ser_inference import SERInference as SEREngine  # noqa: E402
 from shield_models.inference.toxicity_inference import ToxicityInference as ToxicityEngine  # noqa: E402
 
@@ -57,36 +58,17 @@ CALM_RMS = 0.05
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────
 
-class EnergyGatedExtractor:
-    """Stands in for wav2vec2: loud audio → an 'aggressive' embedding."""
+class EnergyGatedSER(SEREngine):
+    """SER v2 engine whose ONNX call is replaced: loud audio → 'angry' logits."""
 
-    def __init__(self) -> None:
-        self.loud: np.ndarray | None = None
-        self.calm: np.ndarray | None = None
-        self.calls = 0
+    calls = 0
 
-    def __call__(self, waveform: np.ndarray, sample_rate: int) -> np.ndarray:
-        assert sample_rate == SR
+    def _logits(self, waveform: np.ndarray) -> np.ndarray:
         self.calls += 1
         rms = float(np.sqrt(np.mean(waveform ** 2)))
-        return self.loud if rms > 0.1 else self.calm
-
-
-def _pick_embeddings(engine: SEREngine, extractor: EnergyGatedExtractor) -> None:
-    """Search the head's input space for one clearly-triggering and one calm embedding."""
-    mean = np.load(EXPORTED_DIR / "ser_w2v_norm_mean.npy").reshape(-1)
-    std = np.load(EXPORTED_DIR / "ser_w2v_norm_std.npy").reshape(-1)
-    rng = np.random.default_rng(0)
-    for _ in range(5000):
-        emb = (mean + std * rng.standard_normal(mean.shape[0])).astype(np.float32)
-        result = engine.predict_embedding(emb)
-        if extractor.loud is None and result["trigger_score"] >= 0.75:
-            extractor.loud = emb
-        elif extractor.calm is None and result["trigger_score"] < 0.10:
-            extractor.calm = emb
-        if extractor.loud is not None and extractor.calm is not None:
-            return
-    pytest.fail("Could not find fixture embeddings for the SER head.")
+        logits = np.zeros(len(self.emotions))
+        logits[self.emotions.index("angry" if rms > 0.1 else "neutral")] = 4.0
+        return logits
 
 
 class RecordingASR(ASRService):
@@ -103,13 +85,12 @@ class RecordingASR(ASRService):
 @pytest.fixture
 def live_runtime(monkeypatch):
     """Real-adapter runtime installed as the app's default pipeline."""
-    extractor = EnergyGatedExtractor()
     try:
-        ser_engine = SEREngine(feature_extractor=extractor)
+        ser_engine = EnergyGatedSER()
         tox_engine = ToxicityEngine()
     except ModelUnavailableError as exc:
         pytest.skip(f"Model weights unavailable: {exc}")
-    _pick_embeddings(ser_engine, extractor)
+    ser_engine.calls = 0  # ignore the load-time warm-up run
 
     asr = RecordingASR()
     pipeline = factory.build_pipeline(
@@ -121,7 +102,7 @@ def live_runtime(monkeypatch):
     runtime = factory.PipelineRuntime(
         mode="real",
         models={
-            "ser": factory.ModelStatus(True, "RealSERInference", detail="fixture backbone"),
+            "ser": factory.ModelStatus(True, "RealSERInference", detail="fixture logits"),
             "asr": factory.ModelStatus(True, "RecordingASR", detail="fixture"),
             "toxicity": factory.ModelStatus(True, "RealToxicityInference"),
         },
@@ -131,12 +112,13 @@ def live_runtime(monkeypatch):
     # Deterministic scheduling: no overflow / stale drops, energy-based VAD.
     monkeypatch.setattr(settings, "PIPELINE_INFERENCE_QUEUE_SIZE", 64)
     monkeypatch.setattr(settings, "PIPELINE_STALE_CHUNK_SECONDS", 120.0)
+    monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     monkeypatch.setattr(settings, "PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS", 1.0)
     monkeypatch.setattr(vad_detector, "vad_engine", None)
 
     previous = factory._runtime
     factory.set_pipeline_runtime(runtime)
-    yield runtime, asr, extractor
+    yield runtime, asr, ser_engine
     factory.set_pipeline_runtime(previous)
 
 
@@ -168,7 +150,7 @@ def _db_path() -> Path:
 # ── Tests ──────────────────────────────────────────────────────────────────────
 
 def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch, ws_token):
-    runtime, asr, extractor = live_runtime
+    runtime, asr, ser_engine = live_runtime
     recorded = []
     from pipeline.latency_logger import latency_logger
     original_record = latency_logger.record
@@ -210,7 +192,8 @@ def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch, 
         assert event["sessionId"] == session_id
         assert event["transcript"] == TOXIC_TRANSCRIPT
         assert event["toxicity"]["label"] == "toxic"
-        assert event["toxicity"]["confidence"] > 0.9  # real DistilBERT score
+        assert event["toxicity"]["confidence"] >= settings.PIPELINE_TOXICITY_THRESHOLD  # real DistilBERT score
+        assert event["toxicity"]["score"] == event["toxicity"]["confidence"]  # toxic: score is P(toxic)
         assert event["emotion"]["emotion"] in ("angry", "disgust", "fear")
         assert event["action"] == "mute"
         assert event["severity"] == "mute"
@@ -240,7 +223,7 @@ def test_stream_persists_and_emits_moderation_events(live_runtime, monkeypatch, 
         "asr_debounced": 9,   # 12 triggered chunks − 3 transcribed
         "decisions_emitted": 3,
     }
-    assert extractor.calls == 15
+    assert ser_engine.calls == 15
 
     # Every SER'd chunk produced a latency record (12 fast-path + 3 full).
     assert len(recorded) == 3 + 3
@@ -298,7 +281,7 @@ def test_health_reports_loaded_models(live_runtime):
 
 @pytest.mark.skipif(os.getenv("SHIELD_REAL_MODEL_TESTS") != "1", reason="set SHIELD_REAL_MODEL_TESTS=1")
 def test_fully_real_runtime_streams(monkeypatch, ws_token):
-    """Smoke test with wav2vec2 + Whisper + DistilBERT actually loaded."""
+    """Smoke test with the SER ONNX + Whisper + DistilBERT actually loaded."""
     runtime = factory.build_real_runtime(settings)
     assert runtime.ready, runtime.failure_summary()
     monkeypatch.setattr(vad_detector, "vad_engine", None)
@@ -314,7 +297,9 @@ def test_fully_real_runtime_streams(monkeypatch, ws_token):
             for i in range(0, len(pcm), frame):
                 ws.send_bytes(struct.pack("<I", i // frame) + pcm[i:i + frame])
             for _ in range(3):
-                assert _receive_json(ws)["type"] in ("chunk_processed", "chunk_decision", "moderation_event")
+                assert _receive_json(ws)["type"] in (
+                    "chunk_processed", "chunk_decision", "moderation_event", "processing_status"
+                )
             deadline = time.monotonic() + 120
             while session_manager.get_session("real_smoke").ser_invocations < 3:
                 assert time.monotonic() < deadline, "inference worker did not drain"

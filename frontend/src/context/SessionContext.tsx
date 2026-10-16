@@ -11,7 +11,8 @@ interface SessionContextValue {
   activeSession: Session | null;
   isLoading: boolean;
   error: string | null;
-  startSession: () => Promise<void>;
+  /** Resolves true when the session exists; never start capture on false. */
+  startSession: () => Promise<boolean>;
   endSession: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -19,27 +20,13 @@ interface SessionContextValue {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
-  const { sessions, activeSession, isLoading, error, startSession: _startSession, endSession: _endSession, refresh } =
-    useSessions();
   const { status: authStatus } = useAuth();
+  const { sessions, activeSession, isLoading, error, startSession: _startSession, endSession: _endSession, refresh } =
+    useSessions(authStatus === 'authenticated');
 
-  /**
-   * Wraps useSessions.startSession to also reconnect the WebSocket to the
-   * session-scoped audio endpoint: /ws/audio/{sessionId}?token=<JWT access token>
-   */
-  const startSession = useCallback(async () => {
-    await _startSession();
-    // After _startSession resolves, activeSession is updated asynchronously via
-    // React state. We read the pending session ID from the sessions hook
-    // by observing the hook return value on next render. Instead, the
-    // useSessions hook exposes the new session via activeSession after the call.
-    // We use a brief microtask delay to allow state to flush before reconnecting.
-    queueMicrotask(() => {
-      // activeSession may still be null at this point; the reconnect will
-      // happen when the component re-renders. For the demo-mode path the WS
-      // is not used for binary streaming, so a no-op is safe.
-    });
-  }, [_startSession]);
+  // useSessions.startSession sets activeSession; the effect below then moves
+  // the WebSocket to the session-scoped audio endpoint.
+  const startSession = _startSession;
 
   /**
    * Reconnects to the session-scoped WS endpoint when activeSession becomes
@@ -52,10 +39,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     // Session-scoped audio endpoint, or the generic control channel when no session is active
     const path = activeSession ? `/ws/audio/${activeSession.id}` : '/ws';
-    void authenticatedWsUrl(path).then((url) => {
+    // Retries rebuild the URL: the access token in it expires (60 min).
+    const refreshUrl = () => authenticatedWsUrl(path);
+    void refreshUrl().then((url) => {
       if (cancelled || !url) return;
-      if (activeSession) wsService.reconnect(url);
-      else wsService.connect({ url });
+      if (activeSession) wsService.reconnect(url, refreshUrl);
+      else wsService.connect({ url, refreshUrl });
     });
     return () => { cancelled = true; };
   }, [activeSession?.id, authStatus]); // eslint-disable-line react-hooks/exhaustive-deps

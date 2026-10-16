@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nativeAudioBridge, isTauri } from '../services/nativeAudioBridge';
+import { pcm16Rms, publishLevel, resetLevel } from '../services/inputLevel';
 import { wsService } from '../services/websocket.service';
 import {
   recordCaptureTimestamp,
   startChunkDecisionBridge,
 } from '../services/chunkDecisionBridge';
-import { applyPlaybackConfig, loadPlaybackPrefs } from '../services/playbackConfig';
+import { applyPlaybackConfig, loadOutputDevice, loadPlaybackPrefs } from '../services/playbackConfig';
 import type {
   AudioSource,
   NativeAudioError,
+  NativeAudioWarning,
   NativePermissionState,
 } from '../types';
+import { nativeErrorGuidance } from '../services/audioDeviceGuidance';
 
 type NativeAudioStatus =
   | 'idle'
@@ -25,6 +28,8 @@ interface UseNativeAudioReturn {
   permissionState: NativePermissionState;
   audioSource: AudioSource;
   nativeError: NativeAudioError | null;
+  /** Latest non-fatal fallback from the shell (capture keeps running). */
+  nativeWarning: NativeAudioWarning | null;
   requestPermission: (source: AudioSource) => Promise<NativePermissionState>;
   startCapture: (source: AudioSource) => Promise<void>;
   pauseCapture: () => void;
@@ -47,6 +52,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     useState<NativePermissionState>('unknown');
   const [audioSource, setAudioSource] = useState<AudioSource>('microphone');
   const [nativeError, setNativeError] = useState<NativeAudioError | null>(null);
+  const [nativeWarning, setNativeWarning] = useState<NativeAudioWarning | null>(null);
 
   // Track whether we're paused in-memory (native shell keeps capturing;
   // we just stop forwarding chunks to the WebSocket).
@@ -79,15 +85,17 @@ export function useNativeAudio(): UseNativeAudioReturn {
         code: 'permission_denied',
         message:
           source === 'microphone'
-            ? 'Microphone permission denied. Open System Settings → Privacy → Microphone and allow S.H.I.E.L.D.'
-            : 'System audio permission denied. Screen Recording access may be required on macOS.',
+            ? `Microphone permission denied. ${nativeErrorGuidance('permission_denied')}`
+            : 'System audio permission denied. On macOS, allow S.H.I.E.L.D. under System Settings → ' +
+              'Privacy & Security → Screen & System Audio Recording, then press Start again.',
       });
       setStatus('error');
     } else if (state === 'unavailable') {
       setNativeError({
         code: 'tauri_unavailable',
         message:
-          'Native audio capture is only available in the packaged Tauri application.',
+          'Native audio capture is only available in the S.H.I.E.L.D. desktop app. ' +
+          nativeErrorGuidance('tauri_unavailable'),
       });
       setStatus('error');
     }
@@ -100,6 +108,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     setStatus('capturing');
     setAudioSource(source);
     setNativeError(null);
+    setNativeWarning(null);
     isPausedRef.current = false;
     decisionBridgeRef.current?.();
     decisionBridgeRef.current = startChunkDecisionBridge();
@@ -115,10 +124,11 @@ export function useNativeAudio(): UseNativeAudioReturn {
         // The chunk is in the shell's delay buffer whether or not we
         // forward it, so always record its capture time.
         recordCaptureTimestamp(chunk.seq, chunk.capture_ts);
+        const pcm = new Uint8Array(chunk.data);
+        publishLevel(pcm16Rms(pcm));
         if (isPausedRef.current) return;
         if (wsService.status === 'connected') {
           // Binary frame = [uint32 LE seq][PCM payload] (see backend wire contract)
-          const pcm = new Uint8Array(chunk.data);
           const buf = new ArrayBuffer(4 + pcm.byteLength);
           new DataView(buf).setUint32(0, chunk.seq >>> 0, true);
           new Uint8Array(buf, 4).set(pcm);
@@ -130,6 +140,10 @@ export function useNativeAudio(): UseNativeAudioReturn {
         setNativeError(error);
         setStatus('error');
       },
+      // Where intercepted audio plays ('' = system default output).
+      loadOutputDevice(),
+      // onWarning — capture runs, but the user should fix their routing
+      setNativeWarning,
     );
   }, []);
 
@@ -150,8 +164,10 @@ export function useNativeAudio(): UseNativeAudioReturn {
     decisionBridgeRef.current?.();
     decisionBridgeRef.current = null;
     isPausedRef.current = false;
+    resetLevel();
     setStatus('idle');
     setNativeError(null);
+    setNativeWarning(null);
   }, []);
 
   return {
@@ -160,6 +176,7 @@ export function useNativeAudio(): UseNativeAudioReturn {
     permissionState,
     audioSource,
     nativeError,
+    nativeWarning,
     requestPermission,
     startCapture,
     pauseCapture,

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Zap } from 'lucide-react';
 import type { ToxicityPrediction } from '../../types';
-import { getToxicityColor, formatPercent } from '../../utils/formatters';
+import { getToxicityColor, formatPercent, toxicityScore } from '../../utils/formatters';
 
 interface ToxicityCardProps {
   toxicity?: ToxicityPrediction;
@@ -24,14 +24,15 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
       <div
         className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/2 py-10 ${className}`}
       >
-        <Zap className="h-6 w-6 text-white/15" />
-        <p className="text-sm text-white/25">No toxicity data yet</p>
+        <Zap className="h-6 w-6 text-white/50" />
+        <p className="text-sm text-white/50">No toxicity data yet</p>
       </div>
     );
   }
 
-  const pct = Math.round(toxicity.confidence * 100);
-  const barColorClass = getToxicityColor(toxicity.confidence);
+  const score = toxicityScore(toxicity);
+  const pct = Math.round(score * 100);
+  const barColorClass = getToxicityColor(score);
 
   const scoreColor =
     pct > 60 ? 'text-red-400' : pct > 30 ? 'text-amber-400' : 'text-emerald-400';
@@ -54,12 +55,12 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
     <div
       role="region"
       aria-label="Toxicity analysis"
-      className={`flex flex-col gap-4 rounded-xl border border-slate-700/60 bg-slate-800/50 p-5 ${className}`}
+      className={`flex flex-col gap-4 rounded-xl border border-white/8 bg-white/3 p-5 ${className}`}
     >
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-white/30">
+          <p className="text-xs font-medium uppercase tracking-widest text-white/50">
             Toxicity Score
           </p>
           <p className={`mt-1 text-4xl font-black tabular-nums ${scoreColor}`}>
@@ -80,14 +81,14 @@ const ToxicityCard: React.FC<ToxicityCardProps> = ({ toxicity, className = '' })
           aria-valuenow={pct}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`Toxicity ${formatPercent(toxicity.confidence)}`}
+          aria-label={`Toxicity ${formatPercent(score)}`}
           className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
           style={{ width: `${pct}%` }}
         />
       </div>
 
       {/* Label row */}
-      <div className="flex items-center justify-between text-xs text-white/30">
+      <div className="flex items-center justify-between text-xs text-white/50">
         <span className="capitalize">{toxicity.label.replace(/_/g, ' ')}</span>
         {toxicity.score !== undefined && (
           <span className="tabular-nums">

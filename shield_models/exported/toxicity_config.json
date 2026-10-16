@@ -8,5 +8,5 @@
   "epochs": 5,
   "patience": 3,
   "max_length": 128,
-  "note": "Sane defaults — run hyperparameter_search.py for tuned values."
+  "note": "Hyperparameters of the released DistilBERT model (match training_config in toxicity_evaluation.json). Defaults; no hyperparameter search was run."
 }

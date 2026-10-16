@@ -7,8 +7,13 @@ The authoritative frontend implementation is:
 ```
 frontend/src/services/nativeAudioBridge.ts
 frontend/src/hooks/useNativeAudio.ts
-frontend/src/hooks/useAudioStream.ts   (entry point for all UI consumers)
+frontend/src/hooks/useAudioStream.ts   (one capture, owned by AudioStreamProvider)
+frontend/src/context/AudioStreamContext.tsx  (entry point for all UI consumers)
 ```
+
+Pages read capture state with `useAudioStreamContext()`. The provider sits above
+the routes (`App.tsx`) because `useAudioStream` stops capture when its owner
+unmounts: owned by a page, leaving that page silently stopped moderation.
 
 ---
 
@@ -31,6 +36,17 @@ nativeAudioBridge.ts (TypeScript)
       ▼
 WebSocket → FastAPI Backend
 ```
+
+---
+
+# Input level
+
+Both capture paths publish each frame's normalised RMS (`rms / 32768`, the
+backend energy VAD's scale, speech at ≥ 0.015 ≈ −36 dBFS) to
+`src/services/inputLevel.ts`; `chunk_processed` / `chunk_filtered` mark what the
+backend heard. `components/InputLevelMeter` shows the level against that mark
+and warns when the input stays below it for 5 s, or when the backend has heard
+no speech for 10 s. Tests: `src/services/__tests__/inputLevel.test.ts`.
 
 ---
 
@@ -61,10 +77,23 @@ Begin capturing audio from the specified source.
 **Input**
 
 ```json
-{ "source": "microphone" | "system_audio" }
+{ "source": "microphone" | "system_audio", "outputDevice": "CABLE Input (VB-Audio Virtual Cable)" | null }
 ```
 
-**Output**: `void` (errors emitted via `capture_error` event)
+`outputDevice` is where the delay-buffered, intercepted audio is played (a name
+from `get_output_devices`); `null` or blank = the default output. The Settings
+page stores it as `shield_output_device`. An unknown name falls back to the
+default output. Playback to a chosen non-default output is never treated as a
+feedback-loop risk (`audio::routing::playback_would_loop`).
+
+**Output**: `void`. A failure before the stream runs **rejects** with
+`"<code>: <message>"` (code ∈ `device_not_found`, `loopback_unavailable`,
+`capture_failed`); the message is written for the user's OS by
+`src-tauri/src/audio/guidance.rs` and names the virtual-device setup
+(`scripts/setup_virtual_sink.sh` / VB-Cable / BlackHole). The frontend splits it
+with `parseNativeError` (`src/services/audioDeviceGuidance.ts`). Failures after
+the stream runs arrive as `capture_error`; non-fatal fallbacks as
+`capture_warning`.
 
 ## `stop_audio_capture`
 
@@ -76,11 +105,25 @@ Stop all active audio capture.
 
 ## `get_audio_devices`
 
-Enumerate available audio input/output devices.
+Enumerate available audio input devices.
 
 **Input**: none
 
 **Output**: `string[]` (device name list)
+
+## `get_output_devices`
+
+Enumerate available audio output devices, for the "Intercepted Audio Output"
+setting.
+
+**Input**: none
+
+**Output**: `string[]` (device name list)
+
+On Linux the shell's audio library (cpal, ALSA host) lists only ALSA names such
+as `default` and `pipewire`, not PipeWire/PulseAudio sinks. Linux routing is
+therefore done by `scripts/setup_virtual_sink.sh`, which moves the app's streams
+with `pactl` (see the root README).
 
 ## `register_moderation_decision`
 
@@ -104,7 +147,7 @@ Apply the Settings page's delay-buffer preferences (`src/services/playbackConfig
 **Input**
 
 ```json
-{ "delaySeconds": 2.0, "interceptEnabled": true, "substitutionMode": "silence" | "beep" }
+{ "delaySeconds": 3.0, "interceptEnabled": true, "substitutionMode": "silence" | "beep" }
 ```
 
 **Output**: `void`; rejects with a message for `delaySeconds` outside 0.25–10 or an unknown mode.
@@ -141,7 +184,8 @@ The webview sends each chunk as `[uint32 LE seq][PCM]` and records `seq → capt
 
 ## `capture_error`
 
-Emitted when a non-recoverable capture error occurs.
+Emitted when the running capture stream fails (device unplugged, driver error).
+Start failures reject `start_audio_capture` instead (see above).
 
 **Payload**
 
@@ -162,6 +206,19 @@ interface CaptureErrorPayload {
 | `driver_not_installed` | Required audio driver missing (e.g. BlackHole on macOS) |
 | `capture_failed` | Generic capture failure (device disconnected, etc.) |
 | `tauri_unavailable` | `window.__TAURI__` not present (browser dev mode — stub only) |
+
+## `capture_warning`
+
+Emitted when capture starts but with a fallback the user should fix. Same
+payload shape (`{ code, message }`, `NativeAudioWarning` in `src/types`);
+capture keeps running. The UI shows it as an amber `NativeWarningBanner`.
+
+| Code | Cause |
+|------|-------|
+| `loopback_fallback` | `system_audio` requested, no monitor/loopback input: the default input is captured instead (the normal path on Linux, where cpal lists only ALSA names — route with `setup_virtual_sink.sh listen`) |
+| `output_device_missing` | The Settings "Intercepted Audio Output" device is gone; the default output is used |
+| `playback_loop_guard` | Capturing a monitor of the default output: local playback is off to avoid an echo |
+| `no_output_device` | No output device at all; moderation runs, nothing is played |
 
 ---
 
@@ -219,15 +276,29 @@ Frontend control: `src/components/OverlayToggle/OverlayToggle.tsx`
 
 **Tauri APIs used:**
 
+Window logic: `src/services/overlayWindow.ts` (`enterOverlay` / `exitOverlay`).
+
 | API | Purpose |
 |-----|---------|
-| `window.setAlwaysOnTop(true)` | Pin window above all other apps |
-| `window.setSize(PhysicalSize)` | Resize to 380×260 |
+| `window.setMinSize(null)` | Lift the 900×600 minimum from `tauri.conf.json` — otherwise the OS clamps the resize and nothing changes |
+| `window.setSize(LogicalSize)` | Resize to 380×260 logical px (same look on HiDPI) |
 | `window.setResizable(false)` | Lock size in overlay mode |
+| `window.setAlwaysOnTop(true)` | Pin window above all other apps |
 
-When overlay mode is exited, the previous window dimensions are restored from `sessionStorage`.
+Capabilities (`src-tauri/capabilities/default.json`): `core:window:allow-set-always-on-top`,
+`allow-set-size`, `allow-set-min-size`, `allow-set-resizable` (getters such as
+`innerSize` / `scaleFactor` are in `core:window:default`).
 
-CSS targeting: `[data-overlay="true"]` on the root AppLayout `<div>`.
+On exit the previous inner size (kept in memory, never below 900×600) and the
+minimum are restored. A failed switch is shown under the button
+(`overlayErrorMessage`) and the window is put back into normal mode.
+
+Layout: `setOverlayMode()` (same file) flips a small store; `AppLayout` then
+renders `components/OverlayView` instead of the navbar and page — the
+protection status, the last action and the last three utterances, sized for
+380×260. Capture keeps running (it is owned by `AudioStreamProvider`). The
+pre-overlay size is kept at module level because the toggle that enters
+overlay (navbar) is not the one that exits it (OverlayView).
 
 ---
 
@@ -237,7 +308,7 @@ The frontend provides operator controls for configuring client-side live interce
 
 | Preference Key | Description | Default |
 |----------------|-------------|---------|
-| `shield_delay_seconds` | Playback delay window (seconds) | `2.0` |
+| `shield_delay_seconds` | Playback delay window (seconds) | `3.0` (D19; was 2.0) |
 | `shield_intercept_mode` | Substitution mode (`silence` vs `beep`) | `silence` |
 | `shield_enable_intercept` | Toggle live prevention delay buffer | `true` |
 
@@ -260,6 +331,10 @@ Test coverage includes:
 - `src/hooks/__tests__/useNativeAudio.test.ts` — verifies custom hook state transitions, capture lifecycle, and pause/stop controls.
 - `src/services/__tests__/chunkDecisionBridge.test.ts` — decision forwarding with real capture timestamps; no reset on reconnect.
 - `src/services/__tests__/playbackConfig.test.ts` — Settings persistence and `set_playback_config` IPC.
+- `src/services/__tests__/audioDeviceGuidance.test.ts` — `"<code>: <message>"` parsing and per-OS virtual-device guidance.
+- `src/services/__tests__/overlayWindow.test.ts` — overlay call order (min size lifted first) and restore.
+- `src/components/__tests__/statusStates.test.tsx` — native error / warning banners.
+- `src-tauri/tests/test_guidance.rs` (`cargo test`) — every OS message names its setup tool.
 
 ---
 

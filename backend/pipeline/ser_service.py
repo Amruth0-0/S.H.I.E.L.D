@@ -13,7 +13,7 @@ Implementations
 - MockSERInference   : Deterministic mock for testing and parallel development.
                        No ML libraries needed.
 - RealSERInference   : Async adapter around shield_models SER v2
-                       (wav2vec2 layer-3 embedding + ONNX MLP head).
+                       (single-file ONNX: raw audio → wav2vec2 layer 3 → MLP).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import asyncio
 import time
 from abc import ABC, abstractmethod
 from concurrent.futures import Executor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
@@ -50,6 +50,48 @@ class SERResult:
 
     raw_scores: Optional[dict] = None
     """Optional per-class probability map for debugging (e.g. {'angry': 0.91, ...})."""
+
+
+def ser_analysis_audio(
+    chunk_pcm: bytes,
+    context_pcm: bytes,
+    window_seconds: float,
+    sample_rate: int,
+    bytes_per_sample: int = 2,
+) -> bytes:
+    """Audio SER scores for one live chunk.
+
+    ``context_pcm`` is recent audio ending at the chunk's end (the job's ASR
+    window).  Returns its last ``window_seconds``, or the chunk itself when
+    that is not longer (window <= chunk, or no context yet).
+    """
+    want = int(window_seconds * sample_rate) * bytes_per_sample
+    if want <= len(chunk_pcm) or len(context_pcm) <= len(chunk_pcm):
+        return chunk_pcm
+    return context_pcm[-want:]
+
+
+# Emotions whose probability drives the SER trigger (shield_models TRIGGER_EMOTIONS;
+# "fear" is the short form some mocks use).
+AGGRESSION_EMOTIONS = ("angry", "disgust", "fearful", "fear")
+
+
+def aggression_result(ser_result: SERResult) -> SERResult:
+    """``ser_result`` re-expressed by its strongest aggression emotion.
+
+    An untriggered result reports its top-1 emotion (often a confident
+    ``neutral``), which must not feed the fusion score as if it were anger.
+    Used for untriggered utterances sent to the calm-speech ASR fallback (D16).
+    """
+    scores = {e: p for e, p in (ser_result.raw_scores or {}).items() if e.lower() in AGGRESSION_EMOTIONS}
+    if scores:
+        emotion = max(scores, key=scores.get)
+        confidence = scores[emotion]
+    elif ser_result.emotion.lower() in AGGRESSION_EMOTIONS:
+        emotion, confidence = ser_result.emotion, ser_result.confidence
+    else:
+        emotion, confidence = "neutral", 0.0
+    return replace(ser_result, emotion=emotion, confidence=float(confidence))
 
 
 # ── Abstract base ──────────────────────────────────────────────────────────────
@@ -159,7 +201,7 @@ class MockSERInference(SERInference):
 class RealSERInference(SERInference):
     """Async adapter around ``shield_models.inference.SERInference`` (SER v2).
 
-    The wrapped engine is synchronous (wav2vec2 + ONNX head), so every call is
+    The wrapped engine is synchronous (single-file ONNX), so every call is
     dispatched to ``executor`` to keep the event loop free.
 
     Triggering is emotion-aware and decided by the engine: it fires when

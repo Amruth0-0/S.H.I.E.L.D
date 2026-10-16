@@ -24,10 +24,11 @@ const KEYS = {
   delaySeconds: 'shield_delay_seconds',
   interceptMode: 'shield_intercept_mode',
   interceptEnabled: 'shield_enable_intercept',
+  outputDevice: 'shield_output_device',
 } as const;
 
 export const DEFAULT_PLAYBACK_PREFS: PlaybackPrefs = {
-  delaySeconds: 2.0,
+  delaySeconds: 3.0,
   interceptEnabled: true,
   substitutionMode: 'silence',
 };
@@ -45,6 +46,20 @@ export function savePlaybackPrefs(prefs: PlaybackPrefs): void {
   localStorage.setItem(KEYS.delaySeconds, String(prefs.delaySeconds));
   localStorage.setItem(KEYS.interceptMode, prefs.substitutionMode);
   localStorage.setItem(KEYS.interceptEnabled, String(prefs.interceptEnabled));
+}
+
+/**
+ * Output device for intercepted playback ('' = the system default output).
+ * Choosing the `shield_out` virtual sink (scripts/setup_virtual_sink.sh) lets
+ * a call app use its monitor as a microphone. Applied when capture starts.
+ */
+export function loadOutputDevice(): string {
+  return localStorage.getItem(KEYS.outputDevice) ?? '';
+}
+
+export function saveOutputDevice(name: string): void {
+  if (name) localStorage.setItem(KEYS.outputDevice, name);
+  else localStorage.removeItem(KEYS.outputDevice);
 }
 
 /**

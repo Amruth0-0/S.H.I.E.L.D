@@ -2,6 +2,7 @@
 
 export type Severity = 'safe' | 'warn' | 'flag' | 'mute';
 
+/** The 7 SER classes (backend names fearful/surprised arrive as fear/surprise). */
 export type Emotion =
   | 'neutral'
   | 'angry'
@@ -9,9 +10,7 @@ export type Emotion =
   | 'sad'
   | 'happy'
   | 'disgust'
-  | 'surprise'
-  | 'contempt'
-  | 'excited';
+  | 'surprise';
 
 export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify' | 'flag_for_review';
 
@@ -28,7 +27,7 @@ export interface EmotionPrediction {
 }
 
 export interface ToxicityPrediction {
-  label: string;      // "toxic" | "hate_speech" | "threat" | "harassment" | "safe"
+  label: string;      // "toxic" | "offensive" | "safe" | "unknown" (backend labels)
   confidence: number; // 0–1
   timestamp: string;
   isToxic?: boolean;
@@ -56,9 +55,12 @@ export interface ModerationEvent {
   action: ModerationAction;
   actionTaken?: ModerationAction;
   latencyMs?: number;
-  audioUrl?: string;
   startSec?: number;
   endSec?: number;
+  /** Decision engine explanation (backend `ModerationDecision.reason`). */
+  reason?: string;
+  fusionScore?: number;
+  chunkId?: string | null;
 }
 
 // ─── Session ─────────────────────────────────────────────────────────────────
@@ -144,6 +146,8 @@ export interface ApiError {
   success: false;
   error: {
     message: string;
+    /** HTTP status as a string ("0" = unreachable), when known. */
+    code?: string;
   };
 }
 
@@ -157,18 +161,8 @@ export interface ChartDataPoint {
   label?: string;
 }
 
-export interface EmotionChartPoint {
-  time: string;
-  angry: number;
-  fear: number;
-  sad: number;
-  happy: number;
-  neutral: number;
-  disgust: number;
-  surprise: number;
-  contempt: number;
-  excited: number;
-}
+/** One utterance: its dominant emotion's confidence; null for the other emotions. */
+export type EmotionChartPoint = { time: string } & Record<Emotion, number | null>;
 
 // ─── Native Audio / Tauri IPC ────────────────────────────────────────────────
 
@@ -193,6 +187,18 @@ export interface NativeAudioError {
   message: string;   // human-readable, safe to surface in UI
 }
 
+/** Non-fatal fallbacks reported by the shell's `capture_warning` event. */
+export type NativeAudioWarningCode =
+  | 'loopback_fallback'       // no loopback device: capturing the default input
+  | 'output_device_missing'   // chosen Intercepted Audio Output not found
+  | 'playback_loop_guard'     // playback off to avoid an echo loop
+  | 'no_output_device';       // headless: nothing to play censored audio on
+
+export interface NativeAudioWarning {
+  code: NativeAudioWarningCode;
+  message: string;   // human-readable, safe to surface in UI
+}
+
 // ─── Processing Pipeline ─────────────────────────────────────────────────────
 
 export type ProcessingStage =
@@ -203,6 +209,7 @@ export type ProcessingStage =
   | 'toxicity_analysis'
   | 'decision';
 
+/** Payload of `processing_status` messages, emitted by the backend inference worker on stage changes. */
 export interface ProcessingStatusEvent {
   stage: ProcessingStage;
   sessionId: string;
@@ -214,6 +221,11 @@ export interface ProcessingStatusEvent {
 
 export type AudioFileFormat = 'wav' | 'mp3' | 'flac';
 
+/**
+ * Response of POST /sessions/{id}/analyze and /analyze-text: the most severe
+ * decision as the summary, plus every persisted decision as an event.
+ * `eventId` is '' when nothing triggered moderation.
+ */
 export interface AudioUploadResult {
   sessionId: string;
   eventId: string;
@@ -222,6 +234,11 @@ export interface AudioUploadResult {
   toxicity: ToxicityPrediction;
   severity: Severity;
   action: ModerationAction;
+  reason?: string;
+  events?: ModerationEvent[];
+  chunksAnalyzed?: number;
+  speechChunks?: number;
+  durationSec?: number;
 }
 
 // ─── Dashboard — Issue #6 ─────────────────────────────────────────────────────

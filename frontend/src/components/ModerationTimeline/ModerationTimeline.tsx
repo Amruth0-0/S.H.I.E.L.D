@@ -15,10 +15,10 @@ const ModerationTimeline: React.FC<ModerationTimelineProps> = ({
   if (events.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-        <div className="rounded-full bg-slate-800 p-4">
-          <Activity className="h-6 w-6 text-slate-500" />
+        <div className="rounded-full bg-white/5 p-4">
+          <Activity className="h-6 w-6 text-white/60" />
         </div>
-        <p className="max-w-xs text-sm text-slate-500">{emptyMessage}</p>
+        <p className="max-w-xs text-sm text-white/60">{emptyMessage}</p>
       </div>
     );
   }

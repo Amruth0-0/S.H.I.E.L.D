@@ -56,6 +56,8 @@ Deliverables
 
 # Phase 2 — Core Intelligence + Live Intercept
 
+Status: implemented; evaluation in progress (see `decisions.md`, `results-and-limitations.md`)
+
 Goals
 
 Improve moderation quality and achieve genuine real-time prevention (not just detection).
@@ -79,7 +81,9 @@ Deliverables
 - Audio intercept and substitution (silence / beep before playback)
 - Late-decision fallback handling and audit logging
 - Evaluation scripts: p50/p95/p99 latency, miss rate, false-mute rate, buffer trade-off table
-- Research paper evaluation data for live-intervention claim
+- Research paper evaluation data for live-intervention claim: measured on a frozen
+  public test set (CREMA-D + MuTox, 584 clips) with `backend/evaluation/live_eval.py`
+  and `decision_latency.py`
 
 See `context/delay-buffer-intercept.md` for full design details.
 
@@ -89,19 +93,34 @@ See `context/delay-buffer-intercept.md` for full design details.
 
 Goals
 
-Improve model quality.
+Improve model quality, and make every reported number reproducible.
 
-Possible work
+Current state (2026-10-09; details in `shield_models/exported/model_card.md`)
 
-- Fine-tune SER models
-- Fine-tune toxicity classifier
-- Hyperparameter tuning
-- Data augmentation
-- Model benchmarking
-- Model comparison
+- SER v2 (wav2vec2-base layer 3 + MLP, trained externally): 72.7 % on unseen RAVDESS speakers;
+  latency measured on a Colab VM only.
+- Toxicity (DistilBERT, binary, trained externally): Jigsaw test macro-F1 0.913.
+- Spoken toxicity (2026-10-10, default): the Jigsaw model fine-tuned on MuTox natural speech by
+  `shield_models/training/train_toxicity.py`; MuTox devtest F1 0.413 → 0.481, ROC-AUC 0.739 → 0.797
+  (int8, precision-first: recall 0.71 → 0.39; Jigsaw test F1 0.842 → 0.818).
+- SER v2 has a committed recipe (same architecture, not the same weights); the original Jigsaw model
+  cannot be reproduced. No hyperparameter search has been run.
+
+Next steps
+
+- Spoken toxicity recall: more spoken training data, or a lower `PIPELINE_OFFENSIVE_THRESHOLD` chosen on
+  validation (MuTox dev: P 0.30 / R 0.70 at 0.2)
+- Live-style SER test set; SER accuracy on 0.5 s chunks vs whole utterances (or a 1–2 s window)
+- Accuracy of the int8 SER model
+- Toxicity accuracy on Whisper transcripts; toxicity latency benchmark with recorded hardware
+- SER latency on the demo machine
+- Identity-term bias audit of the toxicity model
+- Multi-class toxicity (hate speech / threat / harassment) so all decision-engine rules are reachable
+- Fine-tune the top wav2vec2 layers; hyperparameter search once training is reproducible
 
 Deliverables
 
+- Every metric in the model card traceable to a committed evaluation artifact
 - Better accuracy
 - Faster inference
 - Improved robustness

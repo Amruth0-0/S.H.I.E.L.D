@@ -24,8 +24,35 @@ Each component should be independently replaceable without requiring major chang
 
 # High-Level Architecture
 
-```text
-              +------------------------------------+
+```mermaid
+flowchart LR
+    subgraph Shell["Native Shell (Tauri, Rust)"]
+        CAP["cpal capture<br/>250 ms frames, seq"] --> DB["DelayBuffer<br/>(3.0 s hold)"]
+        DB --> OUT["Playback / virtual sink<br/>(allow · beep · silence)"]
+    end
+    subgraph Web["React dashboard (webview)"]
+        FR["[uint32 LE seq][PCM] framer"]
+        BR["chunkDecisionBridge"]
+        UI["Live view, history, analytics"]
+    end
+    subgraph API["FastAPI backend"]
+        WS["WS /ws/audio/{session_id}"]
+        WK["Per-session inference worker"]
+        REST["REST: auth, sessions, events, analytics"]
+        DBS[("SQLite: decisions, audit log")]
+    end
+    CAP -- "IPC audio_chunk" --> FR --> WS --> WK
+    WK -- "chunk_decision" --> BR -- "IPC apply_decision" --> DB
+    WK -- "moderation_event, processing_status" --> UI
+    WK --> DBS
+    UI <--> REST <--> DBS
+```
+
+The webview relays audio and decisions; it never decides anything itself. The
+`seq` index contract that ties a decision to buffered audio is described in
+`delay-buffer-intercept.md`.
+
+------------------------------------+
               |     Native Shell (Tauri, Rust)      |
               |  - Overlay window                   |
               |  - System audio capture (loopback)  |
@@ -246,35 +273,35 @@ Should NOT own
 
 # Communication Flow
 
-Communication follows a one-way pipeline.
+Communication follows a one-way pipeline per WebSocket session
+(`backend/app/inference_worker.py`, `backend/pipeline/moderation_pipeline.py`).
 
-```text
-Native Shell (system audio capture)
-    │
-    ▼
-Frontend
-    │
-    ▼
-FastAPI API / WebSocket
-    │
-    ▼
-Audio Processing
-    │
-    ▼
-Speech Emotion Recognition
-    │
-    ▼
-Whisper
-    │
-    ▼
-Toxicity Classification
-    │
-    ▼
-Decision Engine
-    │
-    ▼
-Frontend Dashboard
+```mermaid
+flowchart TD
+    F["250 ms frames"] --> C["AudioChunker<br/>500 ms chunks, 250 ms hop"]
+    C --> V{"VAD: speech?"}
+    V -- no --> S["Segmenter.on_silence<br/>(closes an utterance after 0.5 s)"]
+    V -- yes --> SER["SER: wav2vec2 ONNX int8<br/>1.5 s window, trigger = P(angry|disgust|fearful) ≥ 0.50"]
+    SER -- "not triggered" --> AL["allow (fast path, latency log only)"]
+    SER --> SEG["Utterance segmenter<br/>end on 0.5 s silence, 4 s max, 0.5 s overlap"]
+    S --> SEG
+    SEG -- "utterance with ≥ 1 triggered chunk" --> ASR["Whisper tiny.en (faster-whisper, int8)<br/>en, greedy, no previous-text conditioning"]
+    SEG -. "untriggered utterance<br/>(PIPELINE_ASR_FALLBACK: always / idle)" .-> ASR
+    ASR --> G{"Hallucination guard"}
+    G -- rejected --> E["empty transcript: no toxicity call"]
+    G -- ok --> TOX["Toxicity: DistilBERT ONNX int8<br/>toxic ≥ 0.70, offensive ≥ 0.50"]
+    TOX --> DE["Decision engine<br/>fusion = 0.4·emotion + 0.6·toxicity<br/>(optional: toxic ⇒ at least mask)"]
+    E --> DE
+    DE --> CD["chunk_decision → shell (allow / warn / mask / mute)"]
+    DE --> ME["moderation_event → dashboard, persisted"]
 ```
+
+Utterances in which no chunk triggered SER reach Whisper only through the
+calm-speech fallback (dotted edge, `PIPELINE_ASR_FALLBACK`, `idle` by default since
+D19), which transcribes them when no ASR call is waiting; skipping them is where
+the compute savings come from. The toxicity-first rule
+(`PIPELINE_TOXIC_MASK_IGNORES_EMOTION`, off by default) masks a confident `toxic`
+label whatever the emotion (`decisions.md` D16).
 
 No module should directly bypass another layer.
 
@@ -341,9 +368,10 @@ backend/pipeline/
     pipeline_config.py      — All tunable thresholds and weights (reads from Settings)
     ser_service.py          — SERInference ABC + MockSERInference + RealSERInference (SER v2 adapter)
     asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
+    asr_guard.py            — Hallucination guard on Whisper output (repeats, compression, log-prob, no-speech)
     toxicity_service.py     — ToxicityInference ABC + MockToxicityInference + RealToxicityInference
-    decision_engine.py      — Fusion score + rule table + audit log emission
-    moderation_pipeline.py  — Orchestrator (SER → ASR → Toxicity → Decision)
+    decision_engine.py      — Fusion score + label-tier rules (configurable mute/mask bands) + audit log
+    moderation_pipeline.py  — Orchestrator (SER → ASR → guard → Toxicity → Decision)
     factory.py              — Builds the process-wide pipeline from Settings; per-model load status
     latency_logger.py       — [LATENCY] JSON record per decision
 ```
@@ -371,6 +399,8 @@ ready.  There is no silent fallback to mocks.  While not ready:
 
 - `GET /health` returns `status: "degraded"` with per-model `loaded/error`;
   `GET /health/ready` returns 503.
+- Both always include `pipeline.config`, the effective decision settings
+  (`factory.engine_config`; keys in inference-pipeline.md → *Model loading*).
 - `/ws/audio/{session_id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
   and closes with 1011 — audio is never accepted unmoderated.
 - `POST /moderation/audio` returns 503.
@@ -389,7 +419,9 @@ if runtime.ready:
 
 `app/websocket.py` keeps the receive loop free of inference.  Each speech
 chunk (after VAD) becomes an `InferenceJob` on a bounded per-session queue
-drained by a `SessionInferenceWorker` (`app/inference_worker.py`):
+drained by a `SessionInferenceWorker` (`app/inference_worker.py`); a pause of
+`PIPELINE_UTTERANCE_END_SILENCE_SECONDS` is enqueued as one non-speech marker
+(`submit_silence`) so the worker sees utterance ends in stream order:
 
 ```text
 receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(PIPELINE_INFERENCE_QUEUE_SIZE)
@@ -398,24 +430,50 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
                                                             │
                                          SER ─► not triggered → allow (latency log only)
                                           │
-                                       triggered ─► ASR debounce ─► ASR ─► toxicity ─► decision
-                                                                                         │
+                                          └─► segmenter: open utterance (any chunk triggered?
+                                                 or PIPELINE_ASR_FALLBACK admits it: always / idle)
+                                                 │ closed by silence marker / max length / idle flush
+                                                 ▼
+                                   ASR (whole utterance) ─► hallucination guard ─► toxicity ─► decision
+                                                                                                │
                                        crud.persist_moderation_event ◄───────────────────┤
                                        latency_logger.record ◄───────────────────────────┤
                                        {"type": "chunk_decision"} ─► shell intercept ◄──┤
                                        {"type": "moderation_event"} ─► dashboard ◄───────┘
 ```
 
-- The ASR context window (`PIPELINE_ASR_WINDOW_SECONDS`) is cut from
+- The ASR context (`max(PIPELINE_ASR_WINDOW_SECONDS,
+  PIPELINE_UTTERANCE_MAX_SECONDS)`) is cut from
   `RollingAudioBuffer.recent_audio()` at enqueue time, ending at the chunk.
-- ASR debounce: windows start where the previous ASR window ended and ASR is
-  skipped until `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` of new audio exist, so
-  overlapping chunks never re-transcribe the same audio.
-- Only triggered (ASR-path) decisions are persisted and emitted; fast-path
-  allows are recorded in the latency log only.
-- Pending jobs are discarded when the client disconnects.
+- ASR windows (`PIPELINE_ASR_SEGMENTATION`): `utterance` (default,
+  `UtteranceSegmenter`) transcribes each utterance that contains a
+  SER-triggered chunk once, when VAD silence ends it or at
+  `PIPELINE_UTTERANCE_MAX_SECONDS` (the next window overlaps the cut by
+  `PIPELINE_UTTERANCE_OVERLAP_SECONDS`); `debounce` (legacy, `AsrDebouncer`)
+  cuts non-overlapping windows of `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS`.  The
+  decision range ends at the window's last speech chunk and covers all
+  transcribed audio (`asr_window_range`).  See *Utterance Windows* in
+  `inference-pipeline.md`.
+- Hallucination guard (`pipeline/asr_guard.py`): degenerate Whisper output
+  (word repeats, compression ratio, low avg log-prob, high no-speech prob) is
+  logged and treated as an empty transcript, so it never reaches toxicity.
+- Only ASR-path decisions are persisted and emitted (calm-speech fallback
+  decisions only when not `allow`); fast-path allows are recorded in the
+  latency log only.
+- Pending jobs are discarded when the client disconnects, but an in-flight
+  decision write always completes: the worker persists in a shielded task and
+  the endpoint's cleanup (worker stop, final session stats) uses shielded,
+  bounded waits, so a disconnect can neither split a decision/audit
+  transaction nor hang the endpoint (`tests/test_ws_disconnect.py`).
+- Stage changes are sent as `processing_status` (`emotion_detection` →
+  `transcription` → `toxicity_analysis` → `decision` → `idle`), deduplicated.
+- `run_inference_job` (SER → segmenter → pipeline) and `run_asr_request`
+  are shared with `POST /sessions/{id}/analyze`, which replays uploaded audio
+  through the same chunker/VAD/segmenter path (flushing the last utterance
+  when the upload ends).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
-  `asr_debounced`, `inference_dropped_overflow`, `inference_dropped_stale`,
+  `asr_debounced`, `asr_fallback_invocations`, `asr_fallback_skipped`,
+  `inference_dropped_overflow`, `inference_dropped_stale`,
   `decisions_emitted`) are kept per session and cumulatively, exposed via
   `GET /status` (`metrics.pipeline_counters`) and `GET /health` (`counters`).
   `asr_per_speech_chunk` measures the compute saved by SER gating.
@@ -444,6 +502,9 @@ Key design properties:
 - Cascade deletes: deleting a Session row removes all its decisions, audit entries, and audio segments atomically.
 - PRAGMA `foreign_keys=ON` is set per-connection for SQLite to enforce cascade behaviour.
 - Raw PCM audio is NOT stored — only derived scores, transcripts, and decision metadata.
+- Transcripts are never logged at INFO (length + SHA-256 prefix only; text at DEBUG with
+  `LOG_TRANSCRIPTS=true`). `TRANSCRIPT_RETENTION_DAYS` (default off) blanks older transcripts in
+  `decisions` and their audit payloads at startup / `python -m db.retention` (`db/retention.py`).
 
 Migration workflow (PostgreSQL / cloud):
 
@@ -477,6 +538,8 @@ Token strategy:
 - Refresh token: 7-day lifetime, used to obtain a new access token.
 - Both signed with HS256 using `JWT_SECRET_KEY` from application settings.
 - WebSocket connections (`/ws` and `/ws/audio/{session_id}`) authenticate with the access token as `?token=` query parameter.
+  uvicorn would print that URL on every connect, so `app/logger.py` (`TokenRedactionFilter`, installed by
+  `app/main.py` on `uvicorn.access` and `uvicorn.error`) logs it as `token=***`.
 - The legacy static `AUTH_SECRET_TOKEN` is accepted on WebSockets only when `DEBUG=true` and `ALLOW_STATIC_WS_TOKEN=true` (dev-only, off by default).
 
 Authorization (`auth/permissions.py`):
@@ -534,6 +597,34 @@ DELETE /history/sessions/{session_id}            — Purge session (cascade)
 
 All endpoints require a valid JWT Bearer token and apply the ownership rules above
 (non-admins only see their own sessions). Pagination uses `limit` / `offset` query parameters.
+
+---
+
+### Sessions API Module
+
+The `backend/sessions/` package serves per-session events and offline
+analysis in the frontend's `ModerationEvent` vocabulary
+(`frontend/src/services/api.service.ts`).
+
+```text
+backend/sessions/
+    __init__.py
+    audio_file.py   — Upload decoding (soundfile: WAV/FLAC/MP3 → 16 kHz mono s16le; raw PCM passthrough)
+    routes.py       — /sessions/{id}/events, /analyze, /analyze-text
+```
+
+```http
+GET    /sessions/{session_id}/events        — Persisted decisions as ModerationEvents, oldest first
+POST   /sessions/{session_id}/analyze       — Raw-body audio upload → chunked pipeline → events + summary
+POST   /sessions/{session_id}/analyze-text  — {"text": "..."} → toxicity + text-only decision
+```
+
+Reads follow the history rules (owner or admin, otherwise 404). Writes attach
+decisions to a session owned by the caller (created on first use; another
+user's session is 404). Uploads are capped at `MAX_UPLOAD_BYTES` (25 MB,
+exempt from the 2 MB `MAX_REQUEST_BODY_BYTES`) and `MAX_UPLOAD_AUDIO_SECONDS`
+(120 s); undecodable audio is 415; unloaded models are 503. Session
+create/list/end live in `backend/routes/status.py` (`/sessions`).
 
 ---
 
@@ -644,9 +735,8 @@ Production inference wrappers live in `shield_models/inference/`:
 | Module | Responsibility |
 |--------|----------------|
 | `artifacts.py` | Package-relative `EXPORTED_DIR`, LFS-pointer detection, `ModelUnavailableError` |
-| `wav2vec2_features.py` | `facebook/wav2vec2-base` hidden state of layer 3, mean+std pooled → 1536-d (blocks above layer 3 are dropped after loading) |
-| `ser_inference.py` | SER v2: embedding → z-normalise → `ser_w2v_mlp_int8.onnx` → temperature-scaled softmax; emotion-aware trigger |
-| `toxicity_inference.py` | DistilBERT toxicity ONNX (`toxicity_model_int8.onnx`) → P(toxic) |
+| `ser_inference.py` | SER v2: raw 16 kHz audio → single-file `ser_w2v_full_int8.onnx` (fp32 `ser_w2v_full.onnx` fallback; wav2vec2-base layer 3 + pooling + normalisation + MLP inside) → temperature-scaled softmax; emotion-aware trigger. `variant="short"` loads the crop-trained head `ser_w2v_short_full_int8.onnx` instead (`PIPELINE_SER_MODEL`, D17). No Hugging Face download. |
+| `toxicity_inference.py` | DistilBERT toxicity ONNX (`toxicity_spoken_int8.onnx`, or `toxicity_model_int8.onnx` with `variant="jigsaw"`) → P(toxic) |
 
 Artifact paths resolve relative to the package, never the CWD.  Missing
 weights, Git LFS pointer files, or missing dependencies raise
