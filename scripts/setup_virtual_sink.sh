@@ -33,6 +33,8 @@
 
 set -euo pipefail
 
+# Absolute path of this script, so help and hints work from any directory.
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 SINK_IN="shield_in"
 SINK_OUT="shield_out"
 MIC="shield_mic"
@@ -93,14 +95,14 @@ move_streams() {
 }
 
 listen() {
-  have_sink "$SINK_IN" || die "run '$0 up' first"
+  have_sink "$SINK_IN" || die "run '$SELF up' first"
   move_streams source-outputs "$SINK_IN.monitor" move-source-output
   echo "S.H.I.E.L.D. now captures $SINK_IN. Route the call app's OUTPUT to $SINK_IN"
   echo "(app settings, or: pactl move-sink-input <id> $SINK_IN). You hear the censored copy."
 }
 
 speak() {
-  have_sink "$SINK_OUT" || die "run '$0 up' first"
+  have_sink "$SINK_OUT" || die "run '$SELF up' first"
   move_streams sink-inputs "$SINK_OUT" move-sink-input
   echo "S.H.I.E.L.D. now plays into $SINK_OUT. Select '$MIC' (SHIELD_mic) as the call app's"
   echo "MICROPHONE; the other side hears the censored copy of your voice."
@@ -121,5 +123,5 @@ case "${1:-}" in
   listen) listen ;;
   speak) speak ;;
   status) status ;;
-  *) sed -n '2,33p' "$0"; exit 1 ;;
+  *) sed -n '2,33p' "$SELF"; exit 1 ;;
 esac

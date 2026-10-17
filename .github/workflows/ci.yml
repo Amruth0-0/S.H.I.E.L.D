@@ -30,6 +30,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       frontend: ${{ steps.filter.outputs.frontend }}
       native: ${{ steps.filter.outputs.native }}
+      scripts: ${{ steps.filter.outputs.scripts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,6 +64,7 @@ jobs:
             echo "python=$(has '^(backend|shield_models|shield_analytics)/')"
             echo "frontend=$(has '^frontend/' '^frontend/src-tauri/')"
             echo "native=$(has '^frontend/src-tauri/')"
+            echo "scripts=$(has '^scripts/')"
           } | tee -a "$GITHUB_OUTPUT"
 
   python:
@@ -162,3 +164,16 @@ jobs:
       - name: cargo test
         working-directory: frontend/src-tauri
         run: cargo test --locked
+
+  scripts:
+    name: Launcher scripts (shell tests, dry-run)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: shield.sh preflight + dry-run tests (stubbed pactl/curl, no audio devices)
+        run: bash scripts/tests/test_shield.sh

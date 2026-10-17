@@ -123,7 +123,9 @@ setting.
 On Linux the shell's audio library (cpal, ALSA host) lists only ALSA names such
 as `default` and `pipewire`, not PipeWire/PulseAudio sinks. Linux routing is
 therefore done by `scripts/setup_virtual_sink.sh`, which moves the app's streams
-with `pactl` (see the root README).
+with `pactl` (see the root README). `scripts/shield.sh call` runs it for you:
+once the playback stream appears it runs `speak`, then adds a `shield_out` →
+earphone loopback.
 
 ## `register_moderation_decision`
 

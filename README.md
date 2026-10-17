@@ -169,21 +169,44 @@ copy. Route audio so that copy is what a person hears:
 | Censor what **you** hear | The call app's output | Your speakers | Output → virtual input device |
 | Censor what the **other side** hears | Your microphone | Virtual output device | Microphone → that device's capture side |
 
-**Linux (PipeWire / PulseAudio).** Start capture in the app, then:
+**Linux (PipeWire / PulseAudio): one command.**
+
+```bash
+scripts/shield.sh call --gain 190   # backend + app + routing for a live call
+scripts/shield.sh solo --gain 190   # backend + app only (moderate yourself)
+scripts/shield.sh status            # health, loaded models, devices, loopback
+scripts/shield.sh stop              # or Ctrl+C in the launcher's terminal
+```
+
+`call` checks the setup and starts the backend (offline) and the desktop app. It
+then creates the virtual devices. After you sign in and press **Start**, it routes
+the censored audio into `shield_out` and adds a loopback so you hear it on your
+earphones. In Meet/Discord, choose **SHIELD_mic** as the microphone.
+
+`--gain` sets the mic volume and restores it on stop. 190 % is for the quiet AB13X
+headset; also check its inline mute switch. Ctrl+C or `stop` undoes only what the
+launcher did. Options, safety rules and `--dry-run` are described in
+[`scripts/README.md`](scripts/README.md).
+
+*Manual fallback.* Start the backend and the app as in Getting Started, press
+**Start** in the app, then:
 
 ```bash
 scripts/setup_virtual_sink.sh up       # create shield_in, shield_out, shield_mic
 scripts/setup_virtual_sink.sh speak    # censor your voice: call app mic = "SHIELD_mic"
 scripts/setup_virtual_sink.sh listen   # censor incoming audio: call app output = "SHIELD_in"
+pactl load-module module-loopback source=shield_out.monitor sink="$(pactl get-default-sink)"   # hear yourself
 scripts/setup_virtual_sink.sh down     # remove the virtual devices
 ```
 
-The script only moves S.H.I.E.L.D.'s own streams; it never changes your default
+The scripts only move S.H.I.E.L.D.'s own streams; they never change your default
 speakers or microphone.
 
 **Windows.** Install [VB-Cable](https://vb-audio.com/Cable/). To censor your voice,
 choose **CABLE Input** in Settings → *Intercepted Audio Output* and select **CABLE
-Output** as the call app's microphone.
+Output** as the call app's microphone. There is no one-command launcher for Windows
+yet (a `shield.ps1` is future work): start the backend and the app as in Getting
+Started.
 
 **macOS.** Install [BlackHole](https://existential.audio/blackhole/) and use it the
 same way as VB-Cable.

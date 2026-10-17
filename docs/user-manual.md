@@ -45,6 +45,22 @@ Follow **Getting Started (clean checkout)** in the root `README.md`. In short:
 
 ## 3. Start
 
+On Linux, one command starts everything and undoes it afterwards:
+
+```bash
+scripts/shield.sh solo --gain 190   # backend + desktop app
+scripts/shield.sh call --gain 190   # the same, plus audio routing for a live call (section 4)
+```
+
+It checks the setup first and prints a fix for anything missing. Then it starts the
+backend offline, waits until the models are loaded, and opens the app. Leave it
+running. **Ctrl+C** in its terminal, or `scripts/shield.sh stop`, stops everything it
+started and puts the mic volume back. `scripts/shield.sh status` shows the
+backend's health and which models are loaded. Leave out `--gain` if your mic is
+loud enough. All options are in `scripts/README.md`.
+
+By hand (also the way on Windows and macOS):
+
 ```bash
 cd backend && HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -73,9 +89,19 @@ Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
 
 | OS | Virtual device |
 |----|----------------|
-| Linux | `scripts/setup_virtual_sink.sh up`, then `speak` or `listen` |
+| Linux | `scripts/shield.sh call` does it all (see below); by hand: `scripts/setup_virtual_sink.sh up`, then `speak` or `listen` |
 | Windows | VB-Cable; choose it in Settings → *Intercepted Audio Output* |
 | macOS | BlackHole, used the same way |
+
+**Linux, a live call with your own voice moderated:**
+
+1. Run `scripts/shield.sh call --gain 190`.
+2. Sign in, open the **Live Console** and press **Start**. The launcher then routes the
+   censored audio to the virtual microphone and plays it on your earphones as well,
+   about 3 s late.
+3. In Meet or Discord, choose **SHIELD_mic** as the microphone.
+4. If you press Stop and then Start again, run `scripts/setup_virtual_sink.sh speak`.
+5. Use `--monitor <sink>` to hear the audio on a device other than your default output.
 
 If the app reports that a virtual driver is missing, install the device above and
 restart the app.
@@ -143,5 +169,8 @@ Full measurements: `.superpowers/context/results-and-limitations.md`.
 | Console says *CONNECTION LOST* | The backend stopped answering after about 1.5 min of retries; start it and press **Retry** |
 | Backend will not start before a demo | On the login page, click **Try the demo**: a scripted conversation runs without backend, microphone or account |
 | No decisions while speaking | Watch **Input level** on the Console: the bar must pass the amber mark (−36 dB, the backend's speech level). *Too quiet to detect speech* = raise the mic gain (the AB13X headset needs about 190 %: `pactl set-source-volume <source> 190%`) and check the headset's inline mute. Calm speech is allowed by design |
+| `shield.sh` stops at preflight | Each `[x]` line names the fix (venv, `git lfs pull`, secrets in `backend/.env`, `npm ci`) |
+| `shield.sh` says port 8000 is in use | Another program has the port: stop it or pass `--port <n>`. A S.H.I.E.L.D. backend already running there is reused |
+| Call partner hears nothing | Run `scripts/shield.sh status`: the playback stream must be listed. Press Start in the app, then `scripts/setup_virtual_sink.sh speak` |
 | Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
 | Upload rejected | Files must be ≤ 25 MB and ≤ 120 s, in WAV/FLAC/MP3 or raw 16 kHz PCM |
