@@ -118,6 +118,42 @@ Possible operations include:
 
 The preprocessing pipeline should remain independent of individual models.
 
+## Voice activity detection and input level (D21)
+
+Each session (and each `POST /sessions/{id}/analyze` upload or `live_eval` clip)
+gets its own detector from `app/vad.py::build_vad()`, because both engines keep
+per-stream state.
+
+| Engine (`GET /health` `pipeline.config.vad_engine`) | When | Speech if |
+|---|---|---|
+| `webrtc` (default) | `webrtcvad-wheels` installed, `VAD_ENGINE=auto` | ≥ `VAD_SILENCE_THRESHOLD` (0.1) of the chunk's 20 ms frames are voiced at `VAD_MODE` (0) |
+| `energy_adaptive` | webrtcvad missing, or `VAD_ENGINE=energy` | chunk RMS ≥ clamp(`VAD_ENERGY_FLOOR_RATIO` (2) × 10th percentile of the last 40 chunks' RMS, `VAD_ENERGY_MIN_RMS` (0.003), `VAD_ENERGY_THRESHOLD` (0.015)) |
+| `energy_fixed` | as above with `VAD_ENERGY_ADAPTIVE=false` | chunk RMS ≥ 0.015 (the pre-D21 check) |
+
+The backend logs a **WARNING** at startup when an energy engine is in use. Until
+D21, webrtcvad was not installed and the fixed 0.015 check ran silently. It
+passed no speech from a quiet headset at 100% gain (peaks around 0.008 RMS).
+
+**Whisper input (option, off by default).** With `PIPELINE_INPUT_NORMALIZE=true`,
+`pipeline/audio_level.py::normalize_level` raises each ASR window before
+Whisper. The target is `PIPELINE_INPUT_TARGET_DBFS` (−20), measured as the RMS
+of the louder half of its 20 ms frames. The gain is capped at
+`PIPELINE_INPUT_MAX_GAIN_DB` (+20) and by a −1 dBFS peak limit, and the
+function never attenuates. Only VAD-gated utterances reach it, and
+`live_eval.py` applies it to its whole-clip Whisper check too. It stays off
+because, on 240 CREMA-D validation sentences, Whisper `tiny.en` was not hurt
+by quiet input: raw WER was 11.9 / 11.2 / 10.6 / 10.4% at 0 / −12 / −18 / −24 dB,
+and normalized WER was 12.2 / 12.3 / 11.9 / 12.1%. Once the VAD lets quiet
+speech through, the models need no gain.
+
+**SER is not normalized.** The model scales its waveform to unit variance itself
+(`shield_models/ser/model.py::normalize_waveform`). On 523 validation windows a
+−18 dB gain moved P(angry | disgust | fearful) by 0.014 on average and flipped
+1.5% of triggers at 0.50. Normalizing first flipped 1.0%, so it adds nothing.
+
+Validation (`backend/evaluation/vad_validation.py`, 1 222 clips) and the
+frozen-set before/after are in `decisions.md` D21.
+
 Output:
 
 ```
@@ -207,7 +243,7 @@ calm sentences got `warn` 68% of the time.
 
 `shield_models/ser/live_trigger.py` replays the **validation** split
 (RAVDESS actors 05 and 14, TESS split by word; 484 clips) through the live
-chunking: 0.5 s chunks every 0.25 s, the backend's energy VAD, one clip = one
+chunking: 0.5 s chunks every 0.25 s, the backend's energy VAD (the engine before D21), one clip = one
 utterance, the utterance goes to Whisper if any chunk fires.  Before the VAD,
 each clip is scaled so its loudest chunk is at −20 dBFS RMS; without that,
 the quiet RAVDESS recordings fail the absolute VAD threshold and most calm

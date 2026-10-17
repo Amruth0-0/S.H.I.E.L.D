@@ -206,6 +206,26 @@ harmless template sentences that mention "queer" or "homosexual". Recall on spok
 is reachable with more and broader training data. Keeping false positives and identity
 bias down at the same time is the open problem.
 
+# Quiet Speech (D21, 2026-10-17)
+
+Before D21, every result above was measured with the fixed RMS voice detector
+(chunk RMS ≥ 0.015). It drops quiet speech: 26 of the 584 clips had no speech
+chunk at all. With WebRTC VAD (mode 0), the frozen set was replayed at 0, −12
+and −18 dB (`decisions.md` D21, report only):
+
+| Measure | Before, 0 dB | After, 0 dB | Before, −12 dB | After, −12 dB |
+|---|---|---|---|---|
+| Clips with any speech | 558 / 584 | **584 / 584** | 329 / 584 | **584 / 584** |
+| Pipeline WER (missing words count) | 20.5% | **13.8%** | 58.2% | **13.5%** |
+| MuTox toxic masked or muted | 39 / 134 | **43 / 134** | 24 / 134 | **45 / 134** |
+| MuTox clean masked or muted | 0 / 150 | 0 / 150 | 0 / 150 | 0 / 150 |
+| Pipeline toxicity F1 | 0.469 | **0.486** | 0.304 | **0.503** |
+| CREMA-D calm allowed | 29 / 50 | 16 / 50 | 49 / 50 | 16 / 50 |
+| Compute savings | 86.5% | 88.9% | 81.4% | 88.7% |
+
+A weak microphone no longer changes the result. The cost is more `warn` on calm
+acted sentences, which SER now hears in full (limitation 2).
+
 ---
 
 # Limitations
@@ -221,7 +241,9 @@ bias down at the same time is the open problem.
    transcripts safe (38.8% recall on ground-truth text).
 2. **SER trained on acted speech.** RAVDESS and TESS contain a few dozen actors
    reading fixed sentences. On CREMA-D accuracy is near chance, so the SER gate acts
-   mostly as a loudness and arousal detector.
+   mostly as a loudness and arousal detector. Since D21 the VAD passes whole quiet
+   sentences, and 34 of 50 calm CREMA-D sentences get `warn`, against 21 before.
+   Before D21 many of them were never heard, so they were "allowed" by accident.
 3. **Identity-term bias.** Audited on 2026-10-11 (`model_card.md`, *Bias audit*,
    PR #68).
    - The default spoken model is much less biased than the Jigsaw model it

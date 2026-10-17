@@ -279,7 +279,7 @@ backend/
 │   ├── websocket.py            <- WS endpoint /ws/audio/{session_id}
 │   ├── audio_buffer.py         <- RollingAudioBuffer (PCM accumulation)
 │   ├── chunk_processor.py      <- AudioChunker (500ms/250ms extractor)
-│   ├── vad.py                  <- VoiceActivityDetector (RMS energy; WebRTC if installed)
+│   ├── vad.py                  <- VoiceActivityDetector per session (WebRTC; adaptive RMS fallback, D21)
 │   ├── inference_worker.py     <- Per-session queue + run_inference_job (SER → ASR segmenter → pipeline)
 │   ├── moderation_events.py    <- ModerationEvent / processing_status serialisation
 │   └── session_manager.py      <- SessionManager (auth, lifecycle, metrics)

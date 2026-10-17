@@ -26,6 +26,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
 | D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
 | D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
+| D21 | 2026-10-17 | WebRTC VAD (mode 0) replaces the silent fixed-RMS fallback; adaptive energy fallback; Whisper input normalization kept off | — |
 
 ---
 
@@ -573,6 +574,116 @@ edits to the shared toxicity files (`inference/toxicity_inference.py`,
 root `exported/toxicity_*` files, the model card) were not merged either; working copies
 live under `toxicity/phase2_*.py` and `exported/phase2/`. The 268 MB fp32 export stays in
 the teammate's fork, to spare the team's LFS quota.
+
+---
+
+## D21. Quiet speech: WebRTC VAD, adaptive energy fallback
+
+**Problem.** During manual testing, speech reached SER and Whisper only when
+the presenter shouted. `webrtcvad` was not installed, so `app/vad.py` silently
+used its fallback: chunk RMS ≥ 0.015 (≈ −36 dBFS). The demo headset peaks around
+0.008 at 100% gain, so the backend heard nothing. Every result before D21 was
+measured with that fallback.
+
+**Decision.**
+- `webrtcvad-wheels==2.0.14` is a runtime requirement, and WebRTC VAD is the
+  default engine. `VAD_MODE` changes from 3 to 0. A chunk is speech when ≥ 10%
+  of its 20 ms frames are voiced, as before.
+- Each session, upload and `live_eval` clip gets its own detector
+  (`build_vad`), because both engines keep per-stream state.
+- The fallback (webrtcvad missing, or `VAD_ENGINE=energy`) follows the session's
+  noise floor. Its threshold is 2 × the 10th percentile of the last 40 chunks'
+  RMS, clamped to 0.003–0.015, so it is never stricter than the old check.
+  Startup logs a WARNING when an energy engine is in use. `GET /health` reports
+  `vad_engine` and `input_normalize`.
+- Level normalization of Whisper input (`PIPELINE_INPUT_NORMALIZE`) exists but is
+  **off**. SER is not normalized, because it scales its input to unit variance
+  itself.
+- To restore the pre-D21 behaviour, set `VAD_ENGINE=energy VAD_ENERGY_ADAPTIVE=false`.
+
+**Validation** (`backend/evaluation/vad_validation.py`). It used 1 222 validation
+clips: RAVDESS/TESS `val` (484) and the CREMA-D validation actors (738, speakers
+disjoint from the live set). Each clip was levelled to a −20 dBFS loudest chunk,
+then attenuated. The rule was fixed before any result was seen:
+- false speech ≤ 5% on white and pink noise at −60 and −50 dBFS, and ≤ 25% at −40 dBFS;
+- recall at 0 dB no lower than the old check;
+- then the best mean chunk recall at −12 and −18 dB.
+
+| VAD | Chunk recall 0 / −12 / −18 / −24 dB | Clips with speech at −24 dB | False speech on noise, max |
+|---|---|---|---|
+| fixed RMS 0.015 (before) | 1.000 / 0.610 / 0.000 / 0.000 | 0% | 0.8% |
+| energy adaptive, 0.003–0.015, ×2 (fallback) | 1.000 / 0.705 / 0.371 / 0.324 | 60% | 1.7% |
+| WebRTC mode 3 (old setting) | 0.999 / 0.912 / 0.829 / 0.634 | 97% | 0.8% |
+| **WebRTC mode 0** | **1.000 / 0.971 / 0.958 / 0.951** | **100%** | 5.0% (pink −40 dBFS); ≤ 0.8% at −50 dBFS and below |
+
+The reference speech chunks are those the old check passes at 0 dB, so it
+scores 0.9999 there by construction. Read literally, the 0 dB criterion
+excludes every other setting: WebRTC misses 1–13 of ~10⁴ chunks. It was applied
+with a 0.5-point tolerance. Among the energy settings, minimum RMS 0.002 and
+0.003 tie within 1 point; the more conservative 0.003 was taken. The same
+script measured two side effects:
+- **SER and gain.** A −18 dB gain changed P(angry | disgust | fearful) by 0.014
+  on average over 523 windows and flipped 1.5% of triggers at 0.50. With
+  normalization, 1.0% flipped.
+- **Whisper and gain** (240 CREMA-D sentences). Raw WER was 11.9 / 11.2 / 10.6 /
+  10.4% at 0 / −12 / −18 / −24 dB; normalized WER was 12.2 / 12.3 / 11.9 / 12.1%.
+  Normalization did not help at any level, so it stays off.
+- **SER gate behind each VAD**, share of clips that trigger:
+
+| VAD | Calm, 0 / −12 / −18 dB | Aggressive, 0 / −12 / −18 dB |
+|---|---|---|
+| fixed RMS 0.015 | 55.9 / 37.3 / 0% | 90.1 / 74.4 / 0% |
+| WebRTC mode 0 | 57.6 / 56.9 / 56.6% | 91.8 / 90.8 / 90.2% |
+| WebRTC mode 3 | 56.7 / 52.2 / 48.5% | 90.6 / 88.7 / 86.2% |
+
+**Frozen 584-clip set** (`live_eval.py --gain-db`, report only, nothing tuned;
+results in `datasets/raw/live_eval/quiet_d21/`, gitignored). "Before" is
+`VAD_ENGINE=energy VAD_ENERGY_ADAPTIVE=false PIPELINE_INPUT_NORMALIZE=false`
+on the same commit. The offline replay never queues work, so the `idle`
+fallback runs like `always`.
+
+| Cell | Speech chunks (clips with any) | SER trigger per chunk / clip | ASR calls (fallback) | WER whole clip / pipeline | Pipeline P / R / F1 | Toxic masked or muted | Clean masked or muted | Calm CREMA-D allowed | CREMA-D clean muted | Savings, all / SER-gated | Stage timeouts |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| before, 0 dB | 5 344 (558) | 38.2% / 72.1% | 724 (224) | 9.4% / 20.5% | 1.000 / 0.306 / 0.469 | 39 / 134 | 0 / 150 | 29 / 50 | 0 / 300 | 86.5% / 90.6% | 0 |
+| **after, 0 dB** | 6 684 (584) | 37.0% / 84.3% | 740 (174) | 9.4% / **13.8%** | 1.000 / 0.321 / **0.486** | **43 / 134** | 0 / 150 | **16 / 50** | 0 / 300 | 88.9% / 91.5% | 1 |
+| before, −12 dB | 2 618 (329) | 40.4% / 41.4% | 488 (176) | 10.0% / 58.2% | 1.000 / 0.179 / 0.304 | 24 / 134 | 0 / 150 | 49 / 50 | 0 / 300 | 81.4% / 88.1% | 0 |
+| **after, −12 dB** | 6 585 (584) | 37.0% / 83.9% | 742 (173) | 10.0% / **13.5%** | 1.000 / 0.336 / **0.503** | **45 / 134** | 0 / 150 | 16 / 50 | 0 / 300 | 88.7% / 91.4% | 0 |
+| before, −18 dB | 985 (178) | 45.5% / 20.2% | 272 (112) | 9.7% / 84.1% | 1.000 / 0.075 / 0.139 | 10 / 134 | 0 / 150 | 50 / 50 | 0 / 300 | 72.4% / 83.8% | 0 |
+| **after, −18 dB** | 6 489 (584) | 36.4% / 82.5% | 747 (190) | 9.7% / **13.8%** | 1.000 / 0.321 / **0.486** | **43 / 134** | 0 / 150 | 16 / 50 | 0 / 300 | 88.5% / 91.4% | 0 |
+
+The whole-clip WER column is Whisper on the whole clip, outside the VAD, which
+does not depend on the VAD. The pipeline column is the gated live transcript
+against the full reference, so words that are never transcribed count as
+deletions.
+
+**Result.**
+- **Weak microphones.** Before the change, a −12 dB input lost every chunk of 255
+  clips, and caught insults fell from 39 to 24. After it, results at −12 and
+  −18 dB match 0 dB: every clip is heard, and caught insults stay at 43–45.
+- **Normal level.** All 584 clips are heard (26 were not). Pipeline WER falls
+  from 20.5% to 13.8%, and 4 more insults are masked or muted. There are still
+  no false positives on clean MuTox clips and no CREMA-D mutes.
+- **Compute.** Speech chunks rise by 25%. ASR calls rise by only 16, because
+  utterance windows group the extra chunks, so savings rise. SER runs on 25%
+  more chunks (p50 58–91 ms, under the 250 ms hop).
+- **Regression: calm CREMA-D sentences allowed fall from 29/50 to 16/50 at
+  0 dB.** The other 34 get `warn`: no mask or mute, and expected-action accuracy
+  falls from 78.9% to 77.2%. The old VAD dropped most of these quiet studio
+  recordings: calm chunks rose from 224 to 385, and one clip had none. Calm
+  sentences were "allowed" because SER never heard them. Validation predicts
+  this. At equal level, WebRTC raises calm triggers by only 1.7 points
+  (55.9 → 57.6%). The old check's calm rate falls with level (37% at −12 dB)
+  only because it hears less. Mode 3 would not avoid it (56.7%). The cause is
+  SER's known weakness on calm acted speech (limitation 2 in
+  `results-and-limitations.md`), now that SER hears whole sentences. The fix
+  belongs to the SER gate, not the VAD.
+- One ASR call in "after, 0 dB" hit the 5 s timeout. Load average was 8–12
+  throughout: one `live_eval` cell at `nice 10`, plus the validation jobs during
+  the first cells.
+
+**Not measured.** Decision latency on the 1 480 s concatenation. Utterances can
+now run longer, because WebRTC mode 0 bridges short pauses that the RMS check
+called silence. Re-measure it with `decision_latency.py` before the paper.
 
 ---
 
