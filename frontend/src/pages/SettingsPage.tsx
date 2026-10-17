@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   Save, CheckCircle, Server, Wifi, Brain,
   RefreshCw, FlaskConical, ChevronRight, AlertTriangle,
-  Clock, ShieldAlert,
+  Clock, ShieldAlert, Mic,
 } from 'lucide-react';
 import { useSystemStatus } from '../hooks/useSystemStatus';
 import { useHealthCheck } from '../hooks/useHealthCheck';
+import MicCalibration from '../components/MicCalibration';
 import { decisionRules } from '../utils/decisionRules';
 import { useDemoContext } from '../context/DemoContext';
 import { useNavigate } from 'react-router-dom';
@@ -344,6 +345,15 @@ const SettingsPage: React.FC = () => {
           <p className="mt-4 text-xs text-white/50">
             To change these values, edit <code className="text-white/60">frontend/.env</code> and restart the dev server.
           </p>
+        </Section>
+
+        {/* ── Audio Capture ─────────────────────────────────────────────────── */}
+        <Section
+          icon={<Mic className="h-4 w-4" />}
+          title="Audio Capture"
+          subtitle="Check that the backend can hear your microphone"
+        >
+          <MicCalibration />
         </Section>
 
         {/* ── Live Intercept & Delay Buffer ─────────────────────────────────── */}

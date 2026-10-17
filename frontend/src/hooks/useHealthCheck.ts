@@ -15,6 +15,8 @@ export interface EngineConfig {
   fusionMuteThreshold?: number;
   fusionMaskThreshold?: number;
   toxicMaskIgnoresEmotion?: boolean;
+  /** Voice-activity engine: `webrtc`, `energy_adaptive` or `energy_fixed` (D21 backends). */
+  vadEngine?: string;
 }
 
 export interface HealthState {
@@ -58,6 +60,7 @@ export function parseEngineConfig(raw: unknown): EngineConfig | null {
     fusionMuteThreshold: num(c.fusion_mute_threshold),
     fusionMaskThreshold: num(c.fusion_mask_threshold),
     toxicMaskIgnoresEmotion: typeof c.toxic_mask_ignores_emotion === 'boolean' ? c.toxic_mask_ignores_emotion : undefined,
+    vadEngine: str(c.vad_engine),
   };
 }
 

@@ -15,6 +15,7 @@ import { wsService } from './websocket.service';
 /**
  * Normalised RMS the backend's energy VAD treats as speech
  * (backend/app/vad.py `_energy_vad_check`: rms / 32768 ≥ 0.015, about −36 dBFS).
+ * The WebRTC engine needs less (`micCalibration.speechThresholdRms`).
  */
 export const SPEECH_RMS = 0.015;
 
@@ -40,6 +41,7 @@ const IDLE: InputLevelState = { rms: 0, recentPeak: 0, startedAt: null, lastSpee
 let state: InputLevelState = IDLE;
 let history: { t: number; rms: number }[] = [];
 const listeners = new Set<() => void>();
+const frameListeners = new Set<(rms: number) => void>();
 let wsHooked = false;
 
 function emit(next: InputLevelState) {
@@ -66,6 +68,13 @@ export function publishLevel(rms: number, now = Date.now()): void {
   history = history.filter((h) => now - h.t <= QUIET_AFTER_MS);
   const recentPeak = history.reduce((m, h) => Math.max(m, h.rms), 0);
   emit({ ...state, rms, recentPeak, startedAt: state.startedAt ?? now });
+  frameListeners.forEach((l) => l(rms));
+}
+
+/** Called with every captured frame's level (microphone calibration). */
+export function subscribeFrames(listener: (rms: number) => void): () => void {
+  frameListeners.add(listener);
+  return () => frameListeners.delete(listener);
 }
 
 /** Capture stopped: the meter goes flat and the hints reset. */
@@ -100,14 +109,15 @@ export type LevelHint = 'quiet' | 'no_speech' | null;
 
 /**
  * What, if anything, to tell the user about the input:
- * - `quiet`: for QUIET_AFTER_MS no frame reached the speech threshold;
+ * - `quiet`: for QUIET_AFTER_MS no frame reached the speech threshold
+ *   (`speechRms`, the active VAD engine's);
  * - `no_speech`: the backend keeps getting audio but has called none of it
  *   speech for NO_SPEECH_AFTER_MS.
  */
-export function levelHint(s: InputLevelState, now = Date.now()): LevelHint {
+export function levelHint(s: InputLevelState, now = Date.now(), speechRms = SPEECH_RMS): LevelHint {
   if (s.startedAt === null) return null;
   const running = now - s.startedAt;
-  if (running >= QUIET_AFTER_MS && s.recentPeak < SPEECH_RMS) return 'quiet';
+  if (running >= QUIET_AFTER_MS && s.recentPeak < speechRms) return 'quiet';
   const heardSilence = s.lastSilenceAt !== null && now - s.lastSilenceAt < 2_000;
   const sinceSpeech = now - (s.lastSpeechAt ?? s.startedAt);
   if (running >= NO_SPEECH_AFTER_MS && heardSilence && sinceSpeech >= NO_SPEECH_AFTER_MS) return 'no_speech';
@@ -124,4 +134,5 @@ export function _resetLevelForTests() {
   history = [];
   state = IDLE;
   listeners.clear();
+  frameListeners.clear();
 }
