@@ -22,7 +22,9 @@ Metrics (written to ``summary.json`` / ``summary.md``)
   ``asr_text`` (model on the whole-clip Whisper transcript) and
   ``pipeline`` (any decision of the gated live path had a toxic/offensive label).
 - **WER** of the whole-clip Whisper transcript (corpus WER = edits ÷ reference
-  words, after lower-casing and stripping punctuation).
+  words, after lower-casing and stripping punctuation), and of the gated
+  pipeline's transcripts joined per clip (``pipeline``: words never
+  transcribed, e.g. dropped by the VAD, count as deletions).
 - **Expected-action accuracy**: the clip's action is its most severe decision
   (mute > mask > flag_for_review > warn > allow; allow when nothing triggered),
   compared with :data:`EXPECTED_ACTIONS`. ``calm_toxic`` expects ``allow``: the
@@ -40,12 +42,15 @@ Metrics (written to ``summary.json`` / ``summary.md``)
 Usage (from ``backend/``, models fetched with ``git lfs pull``)::
 
     PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval --validate-only
-    PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval [--data DIR] [--out DIR]
+    PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval [--data DIR] [--out DIR] [--gain-db -12]
     PYTHONPATH=..:. venv/bin/python -m evaluation.live_eval --concat-for-latency DIR \\
         [--categories angry_clean angry_toxic]
 
 ``PIPELINE_MODE`` defaults to ``real`` here; ``PIPELINE_MODE=mock`` runs the
-whole flow without weights (numbers are then meaningless).
+whole flow without weights (numbers are then meaningless). ``--gain-db``
+scales every clip before replay (−12 simulates a weak microphone, D21); the
+whole-clip Whisper check gets the same level normalization as the pipeline
+(``PIPELINE_INPUT_NORMALIZE``, off by default).
 """
 
 from __future__ import annotations
@@ -453,9 +458,9 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
         run_asr_request,
         run_inference_job,
     )
-    from app.vad import vad_detector  # noqa: PLC0415
+    from app.vad import build_vad  # noqa: PLC0415
 
-    vad = vad or vad_detector
+    vad = vad or build_vad()
     bps = settings.bytes_per_sample
     chunker = AudioChunker(session_id)
     asr_window_seconds = asr_context_seconds()
@@ -537,14 +542,21 @@ def p_toxic(label: str, confidence: float) -> float:
     return round(confidence if label.lower() in TOXIC_LABELS else 1.0 - confidence, 4)
 
 
-async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None) -> dict:
+def apply_gain(audio: np.ndarray, gain_db: float) -> np.ndarray:
+    """``audio`` scaled by ``gain_db`` (0 = unchanged)."""
+    return audio if not gain_db else audio * np.float32(10.0 ** (gain_db / 20.0))
+
+
+async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None, gain_db: float = 0.0) -> dict:
     """Run one clip through the live path and the two isolated text checks."""
-    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+    from app.inference_worker import asr_input_audio  # noqa: PLC0415
+
+    pcm = (np.clip(apply_gain(audio, gain_db), -1.0, 1.0) * 32767).astype("<i2").tobytes()
     session_id = f"live_eval_{uuid.uuid4().hex[:8]}"
     run = await run_clip(pipeline, pcm, session_id, vad=vad)
 
     gt_tox = await pipeline.process_text(ann.transcript, session_id)
-    full_asr = await pipeline.transcribe(pcm, SAMPLE_RATE)
+    full_asr = await pipeline.transcribe(asr_input_audio(pcm), SAMPLE_RATE)
     asr_text = full_asr.transcript if not full_asr.fallback else ""
     asr_tox = await pipeline.process_text(asr_text, session_id) if asr_text else None
 
@@ -581,6 +593,7 @@ async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None) 
         "asr_failed": int(full_asr.fallback),
         "wer": round(wer(ann.transcript, asr_text), 4),
         "transcript_pipeline": run.pipeline_transcript,
+        "wer_pipeline": round(wer(ann.transcript, run.pipeline_transcript), 4),
         "audio_s": round(len(audio) / SAMPLE_RATE, 2),
         "wall_ms": run.wall_ms,
         "full_asr_ms": round(full_asr.latency_ms, 1),
@@ -624,6 +637,7 @@ def summarise(records: Sequence[dict]) -> dict:
         "wer": {
             "corpus": _round(corpus_wer((r["transcript_gt"], r["transcript_asr"]) for r in records)),
             "mean_per_clip": round(float(np.mean([r["wer"] for r in records])), 4),
+            "pipeline": _round(corpus_wer((r["transcript_gt"], r.get("transcript_pipeline", "")) for r in records)),
             "asr_failures": sum(r["asr_failed"] for r in records),
         },
         "actions": {
@@ -644,6 +658,7 @@ def summarise(records: Sequence[dict]) -> dict:
         "compute": {
             "chunks": sum(r["chunks"] for r in records),
             "speech_chunks": speech,
+            "clips_with_speech": sum(1 for r in records if r["speech_chunks"]),
             "triggered_chunks": triggered,
             "asr_calls": asr_calls,
             "asr_debounced": sum(r["asr_debounced"] for r in records),
@@ -714,7 +729,7 @@ CSV_FIELDS = (
     "toxic_true", "toxic_pred_gt_text", "p_toxic_gt_text", "toxic_pred_asr_text", "p_toxic_asr_text",
     "toxic_pred_pipeline", "action", "expected_actions", "action_correct", "chunks", "speech_chunks",
     "triggered_chunks", "asr_calls", "asr_fallback_calls", "asr_debounced", "any_trigger", "wer", "asr_failed",
-    "transcript_gt", "transcript_asr", "transcript_pipeline", "audio_s", "wall_ms", "full_asr_ms",
+    "transcript_gt", "transcript_asr", "transcript_pipeline", "wer_pipeline", "audio_s", "wall_ms", "full_asr_ms",
 )
 
 
@@ -756,6 +771,8 @@ def format_summary(report: dict) -> str:
         f"- Hardware: {report['hardware']}",
         f"- Commit: {report.get('git_commit') or 'unknown'}",
         f"- Validation: {report['validation']['errors']} error(s), {report['validation']['warnings']} warning(s)",
+        f"- Input gain: {report.get('input_gain_db', 0.0):+g} dB | VAD: {report.get('vad_engine', 'unknown')} | "
+        f"ASR input normalization: {report.get('input_normalize', 'unknown')}",
     ]
     if report["pipeline"]["mode"] != "real":
         lines += ["", "> **Mock pipeline: these numbers are not model results.**"]
@@ -770,7 +787,10 @@ def format_summary(report: dict) -> str:
         f"| Toxicity F1, ground-truth text | {_fmt(tox['ground_truth_text']['f1'])} |",
         f"| Toxicity F1, whole-clip ASR text | {_fmt(tox['asr_text']['f1'])} |",
         f"| Toxicity F1, gated pipeline | {_fmt(tox['pipeline']['f1'])} |",
-        f"| WER (corpus) | {_fmt(m['wer']['corpus'])} |",
+        f"| WER (corpus), whole clip / gated pipeline | {_fmt(m['wer']['corpus'])} / "
+        f"{_fmt(m['wer'].get('pipeline'))} |",
+        f"| Speech chunks (clips with any) | {m['compute']['speech_chunks']} "
+        f"({m['compute'].get('clips_with_speech')} / {m['clips']}) |",
         f"| Expected-action accuracy | {_fmt(act['accuracy'])} |",
         f"| … excluding calm_toxic (known limitation) | {_fmt(act['accuracy_excluding_known_limitations'])} |",
         f"| calm_toxic clips acted on anyway | {_fmt(act['calm_toxic_caught'])} |",
@@ -893,14 +913,15 @@ def _print_issues(issues: Sequence[Issue]) -> None:
 
 async def evaluate(
     annotations: Sequence[Annotation], data_dir: Path, runtime, vad=None,
-    progress: bool = True,
+    progress: bool = True, gain_db: float = 0.0,
 ) -> list[dict]:
     from evaluation.decision_latency import load_wav  # noqa: PLC0415
 
     records = []
     for i, ann in enumerate(annotations, start=1):
         audio = load_wav(data_dir / "clips" / ann.file)
-        record = await evaluate_clip(runtime.pipeline, ann, audio, vad=vad)
+        # A shared ``vad`` is for tests; otherwise every clip gets a fresh one, like a session.
+        record = await evaluate_clip(runtime.pipeline, ann, audio, vad=vad, gain_db=gain_db)
         records.append(record)
         if progress:
             print(f"  [{i}/{len(annotations)}] {ann.file}: {record['emotion_pred']} / {record['action']}"
@@ -908,7 +929,10 @@ async def evaluate(
     return records
 
 
-def build_report(records, issues, runtime, data_dir: Path, hardware: str) -> dict:
+def build_report(records, issues, runtime, data_dir: Path, hardware: str, gain_db: float = 0.0) -> dict:
+    from app.config import settings  # noqa: PLC0415
+    from app.vad import vad_engine_name  # noqa: PLC0415
+
     description = runtime.describe()
     config = asdict(runtime.pipeline.config) if runtime.pipeline is not None else {}
     return {
@@ -918,6 +942,9 @@ def build_report(records, issues, runtime, data_dir: Path, hardware: str) -> dic
         "hardware": hardware,
         "pipeline": description,
         "pipeline_config": config,
+        "input_gain_db": gain_db,
+        "vad_engine": vad_engine_name(),
+        "input_normalize": settings.PIPELINE_INPUT_NORMALIZE,
         "model_files": model_files(description),
         "validation": {
             "errors": sum(1 for i in issues if i.severity == "error"),
@@ -948,6 +975,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--categories", nargs="+", default=["angry_clean", "angry_toxic"], choices=CATEGORIES,
                         help="Categories joined by --concat-for-latency.")
     parser.add_argument("--gap", type=float, default=0.0, help="Seconds of silence between joined clips.")
+    parser.add_argument("--gain-db", type=float, default=0.0,
+                        help="Scale every clip by this many dB before replay (e.g. -12: a weak microphone).")
     args = parser.parse_args(argv)
 
     data_dir = args.data.resolve()
@@ -984,12 +1013,12 @@ def main(argv: Optional[list[str]] = None) -> int:
               "Fetch the weights with `git lfs pull` (or set PIPELINE_MODE=mock for a dry run).")
         return 2
     try:
-        records = asyncio.run(evaluate(annotations, data_dir, runtime))
+        records = asyncio.run(evaluate(annotations, data_dir, runtime, gain_db=args.gain_db))
     finally:
         if runtime.executor is not None:
             runtime.executor.shutdown(wait=False)
 
-    report = build_report(records, issues, runtime, data_dir, _hardware())
+    report = build_report(records, issues, runtime, data_dir, _hardware(), gain_db=args.gain_db)
     paths = write_reports(args.out or data_dir / "results", records, report)
     print()
     print(paths["summary_md"].read_text(encoding="utf-8"))

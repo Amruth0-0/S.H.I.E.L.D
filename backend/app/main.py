@@ -46,6 +46,9 @@ async def lifespan(app: FastAPI):
         f"toxicity={settings.PIPELINE_TOXICITY_WEIGHT}"
     )
 
+    from app.vad import log_vad_engine
+    log_vad_engine()
+
     # Initialise the database (create tables on first run for SQLite desktop mode).
     # In PostgreSQL / cloud mode, apply migrations with: alembic upgrade head
     from db.session import init_db

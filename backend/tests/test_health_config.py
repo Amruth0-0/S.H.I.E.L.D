@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings, settings
 from app.main import app
+from app.vad import vad_engine_name
 from pipeline import factory
 
 EXPECTED_KEYS = {
@@ -25,6 +26,8 @@ EXPECTED_KEYS = {
     "fusion_mute_threshold",
     "fusion_mask_threshold",
     "toxic_mask_ignores_emotion",
+    "vad_engine",
+    "input_normalize",
 }
 
 
@@ -49,6 +52,8 @@ def test_health_reports_engine_config(settings_runtime):
         "fusion_mute_threshold": settings.PIPELINE_FUSION_MUTE_THRESHOLD,
         "fusion_mask_threshold": settings.PIPELINE_FUSION_MASK_THRESHOLD,
         "toxic_mask_ignores_emotion": settings.PIPELINE_TOXIC_MASK_IGNORES_EMOTION,
+        "vad_engine": vad_engine_name(settings),
+        "input_normalize": settings.PIPELINE_INPUT_NORMALIZE,
     }
 
 
@@ -66,6 +71,9 @@ def test_engine_config_follows_settings():
         PIPELINE_FUSION_MUTE_THRESHOLD=0.75,
         PIPELINE_FUSION_MASK_THRESHOLD=0.6,
         PIPELINE_TOXIC_MASK_IGNORES_EMOTION=True,
+        VAD_ENGINE="energy",
+        VAD_ENERGY_ADAPTIVE=False,
+        PIPELINE_INPUT_NORMALIZE=False,
     )
     config = factory.engine_config(cfg, factory.build_pipeline_config(cfg))
     assert config == {
@@ -76,6 +84,8 @@ def test_engine_config_follows_settings():
         "fusion_mute_threshold": 0.75,
         "fusion_mask_threshold": 0.6,
         "toxic_mask_ignores_emotion": True,
+        "vad_engine": "energy_fixed",
+        "input_normalize": False,
     }
 
 

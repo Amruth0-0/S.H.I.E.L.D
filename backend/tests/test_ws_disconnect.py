@@ -38,7 +38,6 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.main import app
 from app.session_manager import session_manager
-from app.vad import vad_detector
 from db import crud as db_crud
 from pipeline import factory
 from pipeline.asr_service import MockASRService
@@ -73,7 +72,8 @@ def triggering_runtime(monkeypatch):
     monkeypatch.setattr(settings, "PIPELINE_INFERENCE_QUEUE_SIZE", 64)
     monkeypatch.setattr(settings, "PIPELINE_STALE_CHUNK_SECONDS", 120.0)
     monkeypatch.setattr(settings, "PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS", 0.0)
-    monkeypatch.setattr(vad_detector, "vad_engine", None)
+    monkeypatch.setattr(settings, "VAD_ENGINE", "energy")
+    monkeypatch.setattr(settings, "VAD_ENERGY_ADAPTIVE", False)
 
     # Hold each decision transaction open between the decision row and its
     # audit entry, so the client's disconnect lands mid-persist.

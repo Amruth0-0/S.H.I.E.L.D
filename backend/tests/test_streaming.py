@@ -148,7 +148,7 @@ def test_chunker_maps_uneven_frame_sizes_by_bytes():
 
 def test_voice_activity_detection():
     """Verify VAD filters silent PCM and accepts speech/tone PCM."""
-    vad = VoiceActivityDetector(silence_threshold=0.1)
+    vad = VoiceActivityDetector(silence_threshold=0.1, engine="energy")
 
     # 500ms of pure silence (all zeros)
     silence_pcm = b"\x00" * settings.chunk_bytes
