@@ -15,7 +15,7 @@ root/
 ├── backend/            FastAPI app, pipeline services, evaluation scripts
 ├── shield_models/      ML package: training, preprocessing, exported ONNX models
 ├── shield_analytics/   Offline aggregation and reporting of moderation data
-├── scripts/            fetch_models.sh, setup_virtual_sink.sh
+├── scripts/            shield.sh (one-command launcher), setup_virtual_sink.sh, fetch_models.sh
 ├── docs/               User manual, demo script
 ├── datasets/           Dataset notes; raw data lives in datasets/raw (git-ignored)
 ├── .superpowers/       Knowledge base for contributors and AI assistants
