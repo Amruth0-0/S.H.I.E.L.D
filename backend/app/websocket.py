@@ -62,7 +62,7 @@ from app.session_manager import session_manager
 from app.audio_buffer import RollingAudioBuffer
 from app.chunk_processor import AudioChunker
 from app.inference_worker import InferenceJob, SessionInferenceWorker, asr_context_seconds
-from app.vad import vad_detector
+from app.vad import build_vad
 from auth.jwt_handler import verify_websocket_token
 from pipeline.decision_engine import ModerationDecision
 from pipeline.factory import get_pipeline_runtime_async
@@ -283,6 +283,7 @@ async def websocket_audio_endpoint(
     asr_window_seconds = asr_context_seconds()
     buffer = RollingAudioBuffer(session_id=session_id, history_seconds=asr_window_seconds)
     chunker = AudioChunker(session_id=session_id)
+    vad = build_vad()  # per session: WebRTC's noise model and the energy floor are stream state
 
     # Starlette sends must not interleave between the receive loop and the worker.
     send_lock = asyncio.Lock()
@@ -393,7 +394,7 @@ async def websocket_audio_endpoint(
                 session.chunks_produced += 1
 
                 # 8. Apply Voice Activity Detection (VAD)
-                is_speech, speech_ratio = vad_detector.is_speech_chunk(chunk["pcm_data"])
+                is_speech, speech_ratio = vad.is_speech_chunk(chunk["pcm_data"])
                 end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
 
                 if is_speech:

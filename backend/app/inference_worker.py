@@ -77,6 +77,7 @@ from app.logger import logger
 from app.moderation_events import moderation_event_payload, processing_status_message
 from pipeline.decision_engine import ModerationDecision
 from pipeline.latency_logger import latency_logger
+from pipeline.audio_level import normalize_level
 from pipeline.moderation_pipeline import ModerationPipeline, StageCallback
 from pipeline.ser_service import SERResult, aggression_result, ser_analysis_audio
 
@@ -421,6 +422,13 @@ async def run_inference_job(
     return ser_result, decision, request
 
 
+def asr_input_audio(pcm: bytes) -> bytes:
+    """Audio Whisper gets for one window: level-normalized unless PIPELINE_INPUT_NORMALIZE is off (D21)."""
+    if not settings.PIPELINE_INPUT_NORMALIZE:
+        return pcm
+    return normalize_level(pcm, settings.PIPELINE_INPUT_TARGET_DBFS, settings.PIPELINE_INPUT_MAX_GAIN_DB)
+
+
 async def run_asr_request(
     pipeline: ModerationPipeline,
     session_id: str,
@@ -442,7 +450,7 @@ async def run_asr_request(
         job.pcm,
         session_id,
         sample_rate,
-        rolling_pcm_window=request.audio,
+        rolling_pcm_window=asr_input_audio(request.audio),
         start_chunk_idx=job.start_chunk_idx,
         end_chunk_idx=job.end_chunk_idx,
         ser_result=request.ser_result,

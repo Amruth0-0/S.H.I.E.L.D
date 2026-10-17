@@ -24,7 +24,6 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.main import app
 from app.session_manager import session_manager
-from app.vad import vad_detector
 from auth.jwt_handler import create_access_token
 from pipeline import factory
 from pipeline.asr_service import MockASRService
@@ -56,7 +55,9 @@ def _install(ser_conf: float, tox_label: str = "toxic", tox_conf: float = 0.90):
 @pytest.fixture
 def toxic_runtime(monkeypatch):
     previous = factory._runtime
-    monkeypatch.setattr(vad_detector, "vad_engine", None)  # deterministic energy VAD
+    # Deterministic fixed-threshold energy VAD.
+    monkeypatch.setattr(settings, "VAD_ENGINE", "energy")
+    monkeypatch.setattr(settings, "VAD_ENERGY_ADAPTIVE", False)
     # Event counts / stage order below assume the legacy debounce windows;
     # the utterance variants set PIPELINE_ASR_SEGMENTATION themselves.
     monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
@@ -68,7 +69,8 @@ def toxic_runtime(monkeypatch):
 @pytest.fixture
 def calm_runtime(monkeypatch):
     previous = factory._runtime
-    monkeypatch.setattr(vad_detector, "vad_engine", None)
+    monkeypatch.setattr(settings, "VAD_ENGINE", "energy")
+    monkeypatch.setattr(settings, "VAD_ENERGY_ADAPTIVE", False)
     # Test the SER gate itself: with the calm-speech fallback (default "idle",
     # D19) the untriggered upload would be transcribed too.
     monkeypatch.setattr(settings, "PIPELINE_ASR_FALLBACK", "off")

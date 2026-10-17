@@ -17,6 +17,7 @@ import pytest
 import soundfile as sf
 
 from evaluation.live_eval import (
+    apply_gain,
     ANNOTATION_FIELDS,
     CSV_FIELDS,
     KNOWN_LIMITATION_CATEGORIES,
@@ -387,3 +388,18 @@ def test_record_sh_output_passes_validation(tmp_path: Path):
                                              "amy_laptop_quiet_calm_clean_01.wav"]
     assert annotations[0].transcript == 'Shut up, you "useless" idiot!'
     assert (annotations[0].emotion, annotations[0].toxic) == ("angry", 1)
+
+
+def test_gain_db_attenuates_clip_and_is_reported(dataset: Path):
+    audio = _tone(1.0)
+    assert np.allclose(apply_gain(audio, -12.0), audio * 10 ** (-12 / 20), atol=1e-6)
+    assert apply_gain(audio, 0.0) is audio
+
+    annotations, issues = validate_dataset(dataset)
+    runtime = _runtime(_pipeline(transcript="Shut up, you useless idiot!"))
+    records = asyncio.run(evaluate(annotations, dataset, runtime, vad=_AlwaysSpeech(), progress=False,
+                                   gain_db=-12.0))
+    report = build_report(records, issues, runtime, dataset, hardware="test-cpu", gain_db=-12.0)
+    assert report["input_gain_db"] == -12.0 and "vad_engine" in report
+    assert report["metrics"]["wer"]["pipeline"] is not None
+    assert report["metrics"]["compute"]["clips_with_speech"] == len(records)

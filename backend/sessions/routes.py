@@ -55,7 +55,7 @@ from app.inference_worker import (
 )
 from app.logger import logger
 from app.moderation_events import decision_row_event, moderation_event_payload
-from app.vad import vad_detector
+from app.vad import build_vad
 from auth.jwt_handler import get_current_user
 from auth.permissions import can_read_session, user_id_of
 from db import crud
@@ -286,6 +286,7 @@ async def analyze_audio(
     asr_window_seconds = asr_context_seconds()
     buffer = RollingAudioBuffer(session_id, history_seconds=asr_window_seconds)
     segmenter = build_segmenter()
+    vad = build_vad()
     asr_window_bytes = int(asr_window_seconds * settings.SAMPLE_RATE) * settings.bytes_per_sample
 
     decisions: List[tuple[ModerationDecision, dict]] = []
@@ -312,7 +313,7 @@ async def analyze_audio(
         chunker.ingest(seq, pcm[offset:offset + step], buffer)
         for chunk in chunker.process_buffer(buffer):
             chunks += 1
-            is_speech, _ = vad_detector.is_speech_chunk(chunk["pcm_data"])
+            is_speech, _ = vad.is_speech_chunk(chunk["pcm_data"])
             end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample
             if not is_speech:
                 request = admit_request(segmenter.on_silence(end_byte), pipeline)

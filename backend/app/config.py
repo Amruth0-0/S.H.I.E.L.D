@@ -77,9 +77,23 @@ class Settings(BaseSettings):
     CHUNK_DURATION_MS: int = 500  # 500 ms window
     CHUNK_OVERLAP_MS: int = 250   # 250 ms overlap
 
-    # Voice Activity Detection (VAD)
-    VAD_MODE: int = 3             # 0 (quality) to 3 (very aggressive)
+    # Voice Activity Detection (VAD, app/vad.py; decisions.md D21)
+    # "auto" = WebRTC VAD when webrtcvad is installed, else the energy fallback
+    # (logged as a WARNING at startup); "energy" forces the fallback.
+    VAD_ENGINE: Literal["auto", "energy"] = "auto"
+    # WebRTC aggressiveness, 0 (quality) to 3 (very aggressive). 0 keeps 96% of
+    # validation speech chunks at -18 dB input against 83% for 3 (D21).
+    VAD_MODE: int = 0
     VAD_SILENCE_THRESHOLD: float = 0.1  # Min ratio of speech frames to consider non-silent
+    # Energy fallback: a chunk is speech when its RMS (full scale = 1.0) reaches
+    # VAD_ENERGY_THRESHOLD. With VAD_ENERGY_ADAPTIVE the threshold follows the
+    # session's noise floor (VAD_ENERGY_FLOOR_RATIO × a low percentile of recent
+    # chunk RMS), clamped to [VAD_ENERGY_MIN_RMS, VAD_ENERGY_THRESHOLD]: it can
+    # only get more sensitive than the fixed check, never less.
+    VAD_ENERGY_THRESHOLD: float = 0.015
+    VAD_ENERGY_ADAPTIVE: bool = True
+    VAD_ENERGY_MIN_RMS: float = 0.003
+    VAD_ENERGY_FLOOR_RATIO: float = 2.0
 
     # ── Moderation Pipeline ────────────────────────────────────────────────────
     # "real" loads SER v2 / Whisper / toxicity models; "mock" uses deterministic
@@ -131,6 +145,14 @@ class Settings(BaseSettings):
     PIPELINE_THRESHOLDS_FILE: Optional[str] = None
     # Rolling context window sent to Whisper when SER triggers (seconds)
     PIPELINE_ASR_WINDOW_SECONDS: float = 4.0
+    # Level normalization of the audio sent to Whisper (pipeline/audio_level.py,
+    # D21): quiet utterances are raised towards PIPELINE_INPUT_TARGET_DBFS, by at
+    # most PIPELINE_INPUT_MAX_GAIN_DB and never past -1 dBFS peak. Never
+    # attenuates. Off by default: on validation it raised Whisper's WER at every
+    # input level (D21). SER normalises its waveform itself and gets raw audio.
+    PIPELINE_INPUT_NORMALIZE: bool = False
+    PIPELINE_INPUT_TARGET_DBFS: float = -20.0
+    PIPELINE_INPUT_MAX_GAIN_DB: float = 20.0
     # Hard timeouts for each inference stage
     PIPELINE_SER_TIMEOUT_SECONDS: float = 1.0
     PIPELINE_ASR_TIMEOUT_SECONDS: float = 5.0

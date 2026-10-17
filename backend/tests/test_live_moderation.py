@@ -38,7 +38,6 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.main import app
 from app.session_manager import session_manager
-from app.vad import vad_detector
 from pipeline import factory
 from pipeline.asr_service import ASRResult, ASRService
 from pipeline.ser_service import RealSERInference
@@ -114,7 +113,8 @@ def live_runtime(monkeypatch):
     monkeypatch.setattr(settings, "PIPELINE_STALE_CHUNK_SECONDS", 120.0)
     monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     monkeypatch.setattr(settings, "PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS", 1.0)
-    monkeypatch.setattr(vad_detector, "vad_engine", None)
+    monkeypatch.setattr(settings, "VAD_ENGINE", "energy")
+    monkeypatch.setattr(settings, "VAD_ENERGY_ADAPTIVE", False)
 
     previous = factory._runtime
     factory.set_pipeline_runtime(runtime)
@@ -284,7 +284,8 @@ def test_fully_real_runtime_streams(monkeypatch, ws_token):
     """Smoke test with the SER ONNX + Whisper + DistilBERT actually loaded."""
     runtime = factory.build_real_runtime(settings)
     assert runtime.ready, runtime.failure_summary()
-    monkeypatch.setattr(vad_detector, "vad_engine", None)
+    monkeypatch.setattr(settings, "VAD_ENGINE", "energy")
+    monkeypatch.setattr(settings, "VAD_ENERGY_ADAPTIVE", False)
     previous = factory._runtime
     factory.set_pipeline_runtime(runtime)
     try:
