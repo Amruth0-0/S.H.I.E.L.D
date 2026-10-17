@@ -41,12 +41,30 @@ WebSocket → FastAPI Backend
 
 # Input level
 
-Both capture paths publish each frame's normalised RMS (`rms / 32768`, the
-backend energy VAD's scale, speech at ≥ 0.015 ≈ −36 dBFS) to
+Both capture paths publish each frame's normalised RMS (`rms / 32768`) to
 `src/services/inputLevel.ts`; `chunk_processed` / `chunk_filtered` mark what the
-backend heard. `components/InputLevelMeter` shows the level against that mark
-and warns when the input stays below it for 5 s, or when the backend has heard
-no speech for 10 s. Tests: `src/services/__tests__/inputLevel.test.ts`.
+backend heard. `components/InputLevelMeter` shows the level against the speech
+mark of the backend's VAD engine (`/health` `pipeline.config.vad_engine`,
+`micCalibration.speechThresholdRms`). That mark is −44 dBFS for `webrtc` and
+0.015 RMS ≈ −36 dBFS for the energy engines, or when the backend does not report
+an engine. The meter warns when the input stays below the mark for 5 s, or when
+the backend has heard no speech for 10 s. Tests:
+`src/services/__tests__/inputLevel.test.ts`.
+
+**Calibrate microphone** (Settings → Audio Capture, `components/MicCalibration`).
+The user reads a sentence for 5 s while the app's capture runs; if it was not
+running, calibration starts it and stops it again afterwards. In
+`services/micCalibration.ts`, the speech level is the RMS of the loudest 30% of
+frames. It is judged against the engine's mark and steered towards −26 dBFS:
+`ok`, `too_quiet`, `too_loud` (a frame at ≥ −3 dBFS) or `no_signal`
+(≤ −60 dBFS). The result also says whether the backend called any chunk speech
+during the test. The native shell has no input-gain control, so the app
+recommends a gain change instead of setting one: a `pactl set-source-volume`
+command on Linux, or the Sound-settings path on Windows and macOS. The −44 dBFS
+WebRTC mark comes from validation: 95% of speech chunks were kept with the
+loudest chunk at −44 dBFS (`decisions.md` D21). Tests:
+`src/services/__tests__/micCalibration.test.ts`,
+`src/components/__tests__/micCalibration.test.tsx`.
 
 ---
 
