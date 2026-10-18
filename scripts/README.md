@@ -3,9 +3,11 @@
 | Script | Use it to |
 |--------|-----------|
 | `shield.sh` | Start and stop S.H.I.E.L.D. for live moderation with one command (Linux) |
+| `shield.ps1` | The same for Windows (PowerShell 5.1 or 7, VB-Cable) |
 | `setup_virtual_sink.sh` | Create or remove the virtual audio devices and move the app's streams by hand (Linux) |
 | `fetch_models.sh` | One-time download of the model weights and caches for offline use |
 | `tests/test_shield.sh` | Tests for `shield.sh` (no audio devices needed; run in CI) |
+| `tests/test_shield.ps1` | Tests for `shield.ps1` (no audio devices needed; Windows PowerShell or `pwsh`) |
 
 All scripts work from any directory: they find the repository from their own location.
 
@@ -66,8 +68,45 @@ Timeouts are set by environment variables:
 If you press Stop and then Start in the app during a call, run
 `scripts/setup_virtual_sink.sh speak` again.
 
-**Windows** users follow the VB-Cable steps in the root README → *Live Demo Audio
-Routing*. A `shield.ps1` launcher is future work.
+**Windows** users run `shield.ps1` (next section).
+
+## shield.ps1: Windows launcher
+
+```powershell
+.\scripts\shield.ps1 solo     # backend + desktop app
+.\scripts\shield.ps1 call     # solo + VB-Cable check + the routing to select
+.\scripts\shield.ps1 status   # backend health, loaded models, VB-Cable present?
+.\scripts\shield.ps1 stop     # stop what shield.ps1 started
+```
+
+If scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\shield.ps1 solo`.
+
+It behaves like `shield.sh`, with these differences:
+- Preflight checks `backend\venv\Scripts\python.exe` (and `uvicorn.exe`) and that `npm` is on PATH.
+  `call` also checks for VB-Cable: first the audio endpoints (`Get-PnpDevice`), then the registry.
+  If VB-Cable is missing, it prints <https://vb-audio.com/Cable/> and stops. It never downloads anything.
+- Routing is guided, not scripted, because Windows has no `pactl`. `call` prints what to select:
+  - in the app, Settings → *Intercepted Audio Output* → **CABLE Input**;
+  - in Meet/Discord, microphone = **CABLE Output**;
+  - optionally, *Listen to this device* on CABLE Output to hear the censored copy.
+- There is no `--gain` or `--monitor`. For the mic level, use Windows Settings → System → Sound → Input,
+  then Settings → Audio Capture → **Calibrate microphone** in the app.
+- Logs are in `.shield-run\backend.log` / `backend.err.log` and `app.log` / `app.err.log`.
+- **Ctrl+C** runs the cleanup (try/finally). `shield.ps1 stop` from another window asks a running
+  launcher to stop through a `stop.request` file, because Windows has no SIGTERM. Process trees are
+  ended with `taskkill /T`, and only for PIDs this script recorded (PID plus start time).
+- The children share the launcher's console, so closing that window also ends them. Afterwards,
+  `shield.ps1 stop` clears the leftover state.
+
+| Option | Effect |
+|--------|--------|
+| `-Port <n>` | Backend port (default 8000). The app is pointed at it as well |
+| `-NoApp` | Backend only |
+| `-DryRun` | Print the commands instead of running them |
+| `-Help` | Show usage |
+
+A S.H.I.E.L.D. backend already on the port is reused and not stopped, as with
+`shield.sh`. `SHIELD_READY_TIMEOUT` and `SHIELD_STATE_DIR` work the same way.
 
 ## Manual fallback (what shield.sh runs)
 
@@ -89,6 +128,14 @@ scripts/setup_virtual_sink.sh down
 bash scripts/tests/test_shield.sh
 ```
 
-The tests copy the scripts into a temporary fake repository and replace `pactl`
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\tests\test_shield.ps1   # or: pwsh scripts/tests/test_shield.ps1
+```
+
+The PowerShell tests do the same for `shield.ps1`. A stub `PnpDevice` module answers
+the VB-Cable check, and a local fake server answers `/health`. They also check that
+the script is pure ASCII, which Windows PowerShell 5.1 needs.
+
+The bash tests copy the scripts into a temporary fake repository and replace `pactl`
 and `curl` with stubs. They check argument parsing, each preflight failure, and the
 `--dry-run` output of every mode. The tests never print secrets and change no audio settings.

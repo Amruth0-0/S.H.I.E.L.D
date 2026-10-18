@@ -202,11 +202,33 @@ scripts/setup_virtual_sink.sh down     # remove the virtual devices
 The scripts only move S.H.I.E.L.D.'s own streams; they never change your default
 speakers or microphone.
 
-**Windows.** Install [VB-Cable](https://vb-audio.com/Cable/). To censor your voice,
-choose **CABLE Input** in Settings → *Intercepted Audio Output* and select **CABLE
-Output** as the call app's microphone. There is no one-command launcher for Windows
-yet (a `shield.ps1` is future work): start the backend and the app as in Getting
-Started.
+**Windows (VB-Cable): one command.** Install [VB-Cable](https://vb-audio.com/Cable/)
+first (run its setup as administrator, then reboot). From the repository root in
+PowerShell:
+
+```powershell
+.\scripts\shield.ps1 call     # backend + app, checks VB-Cable, prints what to select
+.\scripts\shield.ps1 solo     # backend + app only (moderate yourself)
+.\scripts\shield.ps1 status   # health, loaded models, VB-Cable present?
+.\scripts\shield.ps1 stop     # or Ctrl+C in the launcher's window
+```
+
+If scripts are blocked, run `powershell -ExecutionPolicy Bypass -File scripts\shield.ps1 call`.
+Windows has no `pactl`, so `call` does the same preflight and startup as on Linux and
+then prints the routing to select by hand:
+- In the app, choose **CABLE Input** in Settings → *Intercepted Audio Output*.
+- In Meet or Discord, choose **CABLE Output** as the microphone.
+- Optionally, to hear the censored copy, enable *Listen to this device* on CABLE Output
+  (Sound control panel → Recording → Properties → Listen).
+
+There is no mic-gain option: raise the mic in Windows Settings → System → Sound →
+Input, then use Settings → Audio Capture → **Calibrate microphone** in the app.
+Options are in [`scripts/README.md`](scripts/README.md).
+
+*Manual fallback:* start the backend
+(`cd backend; $env:HF_HUB_OFFLINE='1'; venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`)
+and the app (`cd frontend; npm run tauri:dev`) as in Getting Started, then select
+the devices as above.
 
 **macOS.** Install [BlackHole](https://existential.audio/blackhole/) and use it the
 same way as VB-Cable.
