@@ -681,9 +681,35 @@ deletions.
   throughout: one `live_eval` cell at `nice 10`, plus the validation jobs during
   the first cells.
 
-**Not measured.** Decision latency on the 1 480 s concatenation. Utterances can
-now run longer, because WebRTC mode 0 bridges short pauses that the RMS check
-called silence. Re-measure it with `decision_latency.py` before the paper.
+**Latency** (`decision_latency.py`, the 1 480 s `natural_clean+natural_toxic`
+concatenation as in D16, streamed in real time through `/ws/audio`; report only,
+nothing tuned; results in `datasets/raw/live_eval/latency_d21/`, gitignored).
+Both runs used the same commit and the D19 defaults (fallback `idle`). "Before"
+is `VAD_ENGINE=energy VAD_ENERGY_ADAPTIVE=false`. Utterance length is the
+decision's slot range; windows are capped at 4 s.
+
+| VAD | Speech chunks | Decisions (mask / mute) | Decision latency p50 / p95 / max ms | In time at 2 / 3 / 4 s | Mean share of range still muteable at 2 / 3 / 4 s | Utterance length mean / p50, share at the 4 s cap | Load average (1 min), min / median / max |
+|---|---|---|---|---|---|---|---|
+| fixed RMS 0.015 (before) | 4 291 | 341 (25 / 23) | 784 / 885 / 1 395 | 100% / 100% / 100% | 53.5% / 79.1% / 96.4% | 2.94 / 3.25 s, 32.6% | 0.5 / 3.0 / 8.9 |
+| **WebRTC mode 0 (after)** | 5 237 | 369 (19 / 32) | 757 / 1 005 / 1 869 | 100% / 100% / 100% | 46.4% / **72.5%** / 93.3% | 3.34 / 4.00 s, 51.5% | 1.1 / 4.7 / 8.3 |
+
+- **Utterances run longer, as expected.** Mode 0 bridges short pauses, so the
+  mean decision covers 0.4 s more audio, and half of all decisions now reach
+  the 4 s cap (was a third).
+- **Less of a flagged range can be muted.** At the 3 s default the muteable share
+  falls from 79.1% to 72.5% (−6.6 points), and from 53.5% to 46.4% at 2 s.
+  The newest audio is still caught; what is lost is the start of long phrases
+  (limitation 4 in `results-and-limitations.md`).
+- **Latency itself barely moves.** p50 is unchanged within noise, p95 rises by
+  120 ms and max by 0.5 s. Model time rises more (p50 370 → 442 ms) because SER
+  runs on 22% more chunks, but every decision still arrives inside a 2 s
+  buffer, and there were no stage timeouts.
+- Both runs were at `nice 10` on the i5-1155G7, with other sessions' jobs
+  running; the "after" run had the higher median load. D16's `idle` run
+  (p50 / p95 1 053 / 1 571 ms) was at a median load of 8.3, so the lower
+  latencies here reflect a quieter machine, not the VAD.
+- No default was changed. A 4 s buffer would give 93.3%, at the cost of one
+  more second of delay for every listener.
 
 ---
 
