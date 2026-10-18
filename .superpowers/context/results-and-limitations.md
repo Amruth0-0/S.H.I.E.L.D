@@ -265,7 +265,11 @@ acted sentences, which SER now hears in full (limitation 2).
    applies to them. With the fallback on, decision
    latency on the 1 480 s natural-speech stream stayed at p50 ≈ 1.0–1.05 s and
    p95 ≤ 1.6 s, and 98–99% of decisions arrived within 2 s, under heavy background
-   load (`decisions.md` D16).
+   load (`decisions.md` D16). With the D21 voice detector, which bridges short
+   pauses, utterances run longer (half reach the 4 s cap). The muteable share at
+   3.0 s falls to 72.5%, against 79.1% with the old RMS check on the same commit
+   (46.4% against 53.5% at 2.0 s). Latency stays at p50 / p95 757 / 1 005 ms, and
+   every decision arrives within 2 s (`decisions.md` D21).
 5. **Remote callers.** The moderated stream reaches a remote party only if the
    user routes it through a virtual device (D6).
 6. **English only, single local machine** (D12).
