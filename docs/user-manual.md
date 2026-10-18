@@ -59,7 +59,18 @@ started and puts the mic volume back. `scripts/shield.sh status` shows the
 backend's health and which models are loaded. Leave out `--gain` if your mic is
 loud enough. All options are in `scripts/README.md`.
 
-By hand (also the way on Windows and macOS):
+On Windows, the same from PowerShell (section 4 has the VB-Cable steps):
+
+```powershell
+.\scripts\shield.ps1 solo
+.\scripts\shield.ps1 call
+```
+
+It runs the same checks, starts the backend and the app, and stops them on **Ctrl+C**
+or `.\scripts\shield.ps1 stop`. Mic volume is set in Windows Settings → System → Sound
+→ Input; then use **Calibrate microphone** in the app's Settings → Audio Capture.
+
+By hand (also the way on macOS):
 
 ```bash
 cd backend && HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -90,7 +101,7 @@ Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
 | OS | Virtual device |
 |----|----------------|
 | Linux | `scripts/shield.sh call` does it all (see below); by hand: `scripts/setup_virtual_sink.sh up`, then `speak` or `listen` |
-| Windows | VB-Cable; choose it in Settings → *Intercepted Audio Output* |
+| Windows | VB-Cable; `.\scripts\shield.ps1 call` checks it is installed and prints what to select |
 | macOS | BlackHole, used the same way |
 
 **Linux, a live call with your own voice moderated:**
@@ -102,6 +113,17 @@ Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
 3. In Meet or Discord, choose **SHIELD_mic** as the microphone.
 4. If you press Stop and then Start again, run `scripts/setup_virtual_sink.sh speak`.
 5. Use `--monitor <sink>` to hear the audio on a device other than your default output.
+
+**Windows, a live call with your own voice moderated:**
+
+1. Install [VB-Cable](https://vb-audio.com/Cable/) once (as administrator, then reboot).
+2. Run `.\scripts\shield.ps1 call`. It stops with the download link if VB-Cable is missing.
+3. Sign in, open **Settings** → *Intercepted Audio Output* and choose **CABLE Input**.
+   Keep Audio Capture on your real microphone. Open the **Live Console** and press **Start**.
+4. In Meet or Discord, choose **CABLE Output** as the microphone.
+5. To hear the censored copy yourself, run `control mmsys.cpl,,1`. Open
+   Recording → CABLE Output → Properties → Listen, tick *Listen to this device*
+   and choose your earphones. Untick it after the call.
 
 If the app reports that a virtual driver is missing, install the device above and
 restart the app.
@@ -169,7 +191,8 @@ Full measurements: `.superpowers/context/results-and-limitations.md`.
 | Console says *CONNECTION LOST* | The backend stopped answering after about 1.5 min of retries; start it and press **Retry** |
 | Backend will not start before a demo | On the login page, click **Try the demo**: a scripted conversation runs without backend, microphone or account |
 | No decisions while speaking | Watch **Input level** on the Console: the bar must pass the amber mark (−36 dB, the backend's speech level). *Too quiet to detect speech* = raise the mic gain (the AB13X headset needs about 190 %: `pactl set-source-volume <source> 190%`) and check the headset's inline mute. Calm speech is allowed by design |
-| `shield.sh` stops at preflight | Each `[x]` line names the fix (venv, `git lfs pull`, secrets in `backend/.env`, `npm ci`) |
+| `shield.sh` / `shield.ps1` stops at preflight | Each `[x]` line names the fix (venv, `git lfs pull`, secrets in `backend/.env`, `npm ci`, VB-Cable) |
+| `shield.ps1` "cannot be loaded because running scripts is disabled" | Run `powershell -ExecutionPolicy Bypass -File scripts\shield.ps1 solo` |
 | `shield.sh` says port 8000 is in use | Another program has the port: stop it or pass `--port <n>`. A S.H.I.E.L.D. backend already running there is reused |
 | Call partner hears nothing | Run `scripts/shield.sh status`: the playback stream must be listed. Press Start in the app, then `scripts/setup_virtual_sink.sh speak` |
 | Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
