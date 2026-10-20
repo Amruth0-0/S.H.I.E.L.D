@@ -228,6 +228,20 @@ class Settings(BaseSettings):
     # so the Console's live transcript shows everything that was said.  Implies
     # PIPELINE_ASR_FALLBACK="always" (see ``asr_fallback_mode``).
     PIPELINE_TRANSCRIBE_ALL: bool = False
+    # Streaming partial transcripts (D23): while an utterance is still open,
+    # transcribe the audio so far and send an early decision if it is already
+    # masked or muted, so more of a long insult is still in the delay buffer.
+    #   "off"       — whole utterances only (default);
+    #   "triggered" — utterances with an SER-triggered chunk;
+    #   "all"       — also calm ones (needs the calm-speech fallback on).
+    # A partial starts only when the session queue is empty and no ASR call is
+    # in flight, but then holds the worker for a Whisper call (D23: on a loaded
+    # laptop fewer decisions arrived in time).
+    PIPELINE_PARTIAL_ASR: Literal["off", "triggered", "all"] = "off"
+    # First partial once the open utterance holds this much audio …
+    PIPELINE_PARTIAL_MIN_SECONDS: float = Field(default=1.5, gt=0)
+    # … and the next only after this much new audio since the previous one.
+    PIPELINE_PARTIAL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0)
     # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
     # check is treated as an empty transcript (no toxicity call).  The first
     # two mirror Whisper's own decode-failure thresholds.

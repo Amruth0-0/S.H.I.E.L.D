@@ -410,6 +410,9 @@ class ChunkResult:
     asr_ms: Optional[float] = None
     toxicity_ms: Optional[float] = None
     total_ms: Optional[float] = None
+    partial_action: Optional[str] = None
+    """Action of a partial transcript ending at this chunk (D23); its text is not kept."""
+    partial_toxicity_label: Optional[str] = None
 
 
 @dataclass
@@ -421,6 +424,10 @@ class ClipRun:
     asr_fallback_calls: int = 0
     """Of ``asr_calls``: untriggered utterances (calm-speech fallback, D16)."""
     asr_debounced: int = 0
+    asr_partial_calls: int = 0
+    """Of ``asr_calls``: partial transcripts of open utterances (D23)."""
+    partial_decisions: int = 0
+    """Partials that were masked or muted, i.e. sent to the shell early (D23)."""
     wall_ms: float = 0.0
     utterances: int = 0
     """ASR windows closed by the segmenter, admitted or not (D22 coverage denominator)."""
@@ -439,11 +446,13 @@ class ClipRun:
 
     @property
     def action(self) -> str:
-        return most_severe(c.action for c in self.decisions)
+        actions = [c.action for c in self.decisions] + [c.partial_action for c in self.chunks if c.partial_action]
+        return most_severe(actions)
 
     @property
     def pipeline_toxic(self) -> int:
-        return int(any((c.toxicity_label or "").lower() in TOXIC_LABELS for c in self.decisions))
+        labels = [c.toxicity_label for c in self.decisions] + [c.partial_toxicity_label for c in self.chunks]
+        return int(any((label or "").lower() in TOXIC_LABELS for label in labels))
 
     @property
     def pipeline_transcript(self) -> str:
@@ -490,6 +499,11 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     def apply(decision, request) -> None:
         # A window's decision belongs to the last speech chunk it covers.
         result = run.chunks[request.job.chunk_index]
+        if request.partial:  # D23: only what reaches the shell; the final line carries the text
+            result.partial_action = decision.action
+            result.partial_toxicity_label = decision.toxicity_label
+            run.partial_decisions += decision.action in ("mask", "mute")
+            return
         result.action = decision.action
         result.transcript = decision.transcript
         result.toxicity_label = decision.toxicity_label
@@ -551,6 +565,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     run.asr_fallback_calls = counters["asr_fallback_invocations"]
     run.asr_debounced = counters["asr_debounced"]
     run.utterances = counters["utterances"]
+    run.asr_partial_calls = counters["asr_partial_invocations"]
     run.wall_ms = round((time.perf_counter() - started) * 1000.0, 1)
     return run
 
@@ -604,6 +619,8 @@ async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None, 
         "triggered_chunks": sum(1 for c in run.speech_chunks if c.triggered),
         "asr_calls": run.asr_calls,
         "asr_fallback_calls": run.asr_fallback_calls,
+        "asr_partial_calls": run.asr_partial_calls,
+        "partial_decisions": run.partial_decisions,
         "asr_debounced": run.asr_debounced,
         "any_trigger": int(any(c.triggered for c in run.speech_chunks)),
         "transcript_gt": ann.transcript,
@@ -689,6 +706,9 @@ def summarise(records: Sequence[dict]) -> dict:
             # Calm-speech fallback (D16): its calls, and savings of the SER gate alone.
             "asr_fallback_calls": fallback_calls,
             "savings_without_fallback": _ratio(speech - (asr_calls - fallback_calls), speech),
+            # Streaming partials (D23): their calls (part of asr_calls) and early mask/mute decisions.
+            "asr_partial_calls": sum(r.get("asr_partial_calls", 0) for r in records),
+            "partial_decisions": sum(r.get("partial_decisions", 0) for r in records),
         },
         "transcripts": _coverage(records),
         "latency_ms": _latency(records),
@@ -774,7 +794,7 @@ CSV_FIELDS = (
     "file", "speaker", "mic", "noise", "category", "emotion_true", "emotion_pred", "ser_correct",
     "toxic_true", "toxic_pred_gt_text", "p_toxic_gt_text", "toxic_pred_asr_text", "p_toxic_asr_text",
     "toxic_pred_pipeline", "action", "expected_actions", "action_correct", "chunks", "speech_chunks",
-    "triggered_chunks", "asr_calls", "asr_fallback_calls", "asr_debounced", "any_trigger", "wer", "asr_failed",
+    "triggered_chunks", "asr_calls", "asr_fallback_calls", "asr_partial_calls", "partial_decisions", "asr_debounced", "any_trigger", "wer", "asr_failed",
     "transcript_gt", "transcript_asr", "transcript_pipeline", "wer_pipeline", "audio_s", "wall_ms", "full_asr_ms",
     "utterances", "transcripts_shown", "transcripts_shown_flagged_only",
 )
@@ -847,6 +867,8 @@ def format_summary(report: dict) -> str:
         f"({m['compute']['asr_calls']} / {m['compute']['speech_chunks']}) |",
         f"| … SER-gated calls only (excluding {m['compute']['asr_fallback_calls']} calm-speech "
         f"fallback calls) | {_fmt(m['compute']['savings_without_fallback'])} |",
+        f"| Partial-transcript calls / early mask-or-mute decisions (D23) | "
+        f"{m['compute'].get('asr_partial_calls', 0)} / {m['compute'].get('partial_decisions', 0)} |",
     ]
     cov = m.get("transcripts")
     if cov:

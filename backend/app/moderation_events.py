@@ -87,13 +87,16 @@ def transcript_payload(
     event_id: Optional[str] = None,
     persisted: bool = False,
     untriggered: bool = False,
+    partial: bool = False,
 ) -> dict:
     """Payload of the live ``transcript`` message (frontend ``TranscriptEvent``, D22).
 
     One per transcribed window, clean or not; ``id`` is the window's first
     seq, which no other window of the session starts at.  ``eventId`` is the matching
     ``moderation_event`` id (None when the window was not emitted as one);
-    ``persisted`` says whether the text was stored.
+    ``persisted`` says whether the text was stored.  ``partial`` lines (D23)
+    are the open utterance so far; the whole-utterance line has the same ``id``
+    and replaces them.
     """
     timestamp = datetime.fromtimestamp(record.timestamp, tz=timezone.utc).isoformat()
     return {
@@ -111,6 +114,7 @@ def transcript_payload(
         "eventId": event_id,
         "persisted": persisted,
         "untriggered": untriggered,
+        "partial": partial,
     }
 
 

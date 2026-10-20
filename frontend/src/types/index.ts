@@ -134,6 +134,8 @@ export interface ChunkDecisionEvent {
   start_chunk_idx: number;
   end_chunk_idx: number;
   action: BackendModerationAction;
+  /** Early decision from a partial transcript of an utterance still being spoken (D23). */
+  partial?: boolean;
 }
 
 /**
@@ -160,6 +162,8 @@ export interface TranscriptEvent {
   persisted: boolean;
   /** Transcribed although SER did not trigger (calm-speech fallback / live transcript mode). */
   untriggered: boolean;
+  /** The utterance so far (D23); the whole-utterance line with the same id replaces it. */
+  partial?: boolean;
 }
 
 // ─── API Responses ────────────────────────────────────────────────────────────

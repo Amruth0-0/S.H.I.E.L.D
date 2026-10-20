@@ -12,6 +12,8 @@ export interface EngineConfig {
   asrFallback?: string;
   /** Live transcript mode (`PIPELINE_TRANSCRIBE_ALL`, D22): every utterance is transcribed. */
   transcribeAll?: boolean;
+  /** Streaming partial transcripts (`PIPELINE_PARTIAL_ASR`, D23): off | triggered | all. */
+  partialAsr?: string;
   toxicityThreshold?: number;
   offensiveThreshold?: number;
   fusionMuteThreshold?: number;
@@ -58,6 +60,7 @@ export function parseEngineConfig(raw: unknown): EngineConfig | null {
     toxicityModel: str(c.toxicity_model),
     asrFallback: str(c.asr_fallback),
     transcribeAll: typeof c.transcribe_all === 'boolean' ? c.transcribe_all : undefined,
+    partialAsr: str(c.partial_asr),
     toxicityThreshold: num(c.toxicity_threshold),
     offensiveThreshold: num(c.offensive_threshold),
     fusionMuteThreshold: num(c.fusion_mute_threshold),

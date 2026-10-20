@@ -336,7 +336,7 @@ async def analyze_audio(
                 end_chunk_idx=chunk["end_chunk_idx"],
             )
             ser_result, decision, request = await run_inference_job(
-                pipeline, session_id, job, segmenter, settings.SAMPLE_RATE
+                pipeline, session_id, job, segmenter, settings.SAMPLE_RATE, partials=False
             )
             if best_ser is None or ser_result.confidence > best_ser.confidence:
                 best_ser = ser_result
