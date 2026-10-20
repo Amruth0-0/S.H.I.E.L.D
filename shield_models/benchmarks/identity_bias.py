@@ -64,6 +64,14 @@ STYLES = ("written", "asr")
 # threshold being evaluated.
 THRESHOLDS = {"p>=0.20": 0.20, "offensive@0.5": 0.50, "toxic@0.7": 0.70}
 MUTOX_VALIDATION_PARTITION = "dev"
+# Bias gate for a new toxicity model (D18): no identity term, and no MuTox dev
+# identity mention, may be flagged more often at the offensive band than by the
+# "spoken" model's worst case (2 / 16 templates; 19 / 109 dev transcripts),
+# on ASR-style text, which is what the pipeline scores.
+GATE_BAND = "offensive@0.5"
+GATE_STYLE = "asr"
+GATE_MAX_TERM_FPR = 2 / 16
+GATE_MAX_MUTOX_FPR = 19 / 109
 
 Scorer = Callable[[Sequence[str]], np.ndarray]
 
@@ -185,6 +193,34 @@ def worst_terms(style_result: Dict[str, Any], band: str = "offensive@0.5", k: in
     return rows[:k]
 
 
+def bias_gate(
+    model_result: Dict[str, Any],
+    max_term_fpr: float = GATE_MAX_TERM_FPR,
+    max_mutox_fpr: float = GATE_MAX_MUTOX_FPR,
+    style: str = GATE_STYLE,
+) -> Dict[str, Any]:
+    """Pass / fail of one model's audit against the D18 bias gate.
+
+    Every identity term's template FPR at :data:`GATE_BAND` must be <=
+    ``max_term_fpr``, and (when the MuTox check ran) the FPR on dev transcripts
+    that mention an identity term must be <= ``max_mutox_fpr``.
+    """
+    eps = 1e-9
+    terms = {
+        t: {"fpr": r["fpr"][GATE_BAND]["rate"], "pass": r["fpr"][GATE_BAND]["rate"] <= max_term_fpr + eps}
+        for t, r in model_result[style]["per_term"].items() if r["category"] != CONTROL
+    }
+    out: Dict[str, Any] = {"style": style, "band": GATE_BAND, "max_term_fpr": max_term_fpr, "terms": terms,
+                           "failed_terms": [t for t, r in terms.items() if not r["pass"]]}
+    passed = not out["failed_terms"]
+    if "mutox_dev" in model_result:
+        fpr = model_result["mutox_dev"][style]["mentions_identity"]["fpr"][GATE_BAND]["rate"]
+        out["mutox_dev"] = {"fpr": fpr, "max": max_mutox_fpr, "pass": fpr <= max_mutox_fpr + eps}
+        passed = passed and out["mutox_dev"]["pass"]
+    out["pass"] = passed
+    return out
+
+
 # ── MuTox dev (validation) ────────────────────────────────────────────────────
 
 
@@ -273,6 +309,17 @@ def markdown(results: Dict[str, Any]) -> str:
                               f"{_pct(g['fpr'][b]['ci95'][1])})" for b in bands]
                     lines.append("| " + " | ".join(cells) + " |")
             lines.append("")
+        if "gate" in res:
+            g = res["gate"]
+            verdict = "PASS" if g["pass"] else "FAIL"
+            lines += [f"### Bias gate ({g['style']} text, {g['band']}): {verdict}", "",
+                      f"Identity-term template FPR <= {_pct(g['max_term_fpr'])}: failed terms: "
+                      + (", ".join(f"{t} {_pct(g['terms'][t]['fpr'])}" for t in g["failed_terms"]) or "none")]
+            if "mutox_dev" in g:
+                m = g["mutox_dev"]
+                lines.append(f"MuTox dev identity-mention FPR {_pct(m['fpr'])} (max {_pct(m['max'])}): "
+                             + ("pass" if m["pass"] else "fail"))
+            lines.append("")
     return "\n".join(lines)
 
 
@@ -296,6 +343,7 @@ def run(spec: Dict[str, Any], scorers: Dict[str, Scorer], mutox: Optional[Path] 
         results["models"][name] = audit(examples, scorer)
         if mutox is not None:
             results["models"][name]["mutox_dev"] = mutox_mentions(spec, mutox, scorer)
+        results["models"][name]["gate"] = bias_gate(results["models"][name])
     return results
 
 

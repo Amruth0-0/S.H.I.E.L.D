@@ -17,7 +17,7 @@ def _fail(*_args, **_kwargs):
     raise RuntimeError("not loaded in this test")
 
 
-@pytest.mark.parametrize("variant", ["spoken", "jigsaw"])
+@pytest.mark.parametrize("variant", ["spoken", "spoken_v2", "jigsaw"])
 def test_factory_passes_toxicity_variant(monkeypatch, variant):
     import shield_models.inference.ser_inference as ser_mod
     import shield_models.inference.toxicity_inference as tox_mod
