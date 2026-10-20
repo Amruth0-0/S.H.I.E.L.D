@@ -43,7 +43,7 @@ flowchart LR
     end
     CAP -- "IPC audio_chunk" --> FR --> WS --> WK
     WK -- "chunk_decision" --> BR -- "IPC apply_decision" --> DB
-    WK -- "moderation_event, processing_status" --> UI
+    WK -- "moderation_event, transcript, processing_status" --> UI
     WK --> DBS
     UI <--> REST <--> DBS
 ```
@@ -439,7 +439,8 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
                                        crud.persist_moderation_event ◄───────────────────┤
                                        latency_logger.record ◄───────────────────────────┤
                                        {"type": "chunk_decision"} ─► shell intercept ◄──┤
-                                       {"type": "moderation_event"} ─► dashboard ◄───────┘
+                                       {"type": "moderation_event"} ─► dashboard ◄───────┤
+                                       {"type": "transcript"} ─► live transcript ◄───────┘
 ```
 
 - The ASR context (`max(PIPELINE_ASR_WINDOW_SECONDS,
@@ -460,6 +461,10 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
 - Only ASR-path decisions are persisted and emitted (calm-speech fallback
   decisions only when not `allow`); fast-path allows are recorded in the
   latency log only.
+- Every transcribed window, clean or not, is also sent as a `transcript`
+  message for the Console's live transcript (D22). Clean fallback lines are
+  not persisted unless `PERSIST_CLEAN_TRANSCRIPTS`; `PIPELINE_TRANSCRIBE_ALL`
+  transcribes every utterance (fallback `always`).
 - Pending jobs are discarded when the client disconnects, but an in-flight
   decision write always completes: the worker persists in a shielded task and
   the endpoint's cleanup (worker stop, final session stats) uses shielded,
@@ -473,8 +478,8 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   when the upload ends).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
   `asr_debounced`, `asr_fallback_invocations`, `asr_fallback_skipped`,
-  `inference_dropped_overflow`, `inference_dropped_stale`,
-  `decisions_emitted`) are kept per session and cumulatively, exposed via
+  `utterances`, `transcripts_emitted`, `inference_dropped_overflow`,
+  `inference_dropped_stale`, `decisions_emitted`) are kept per session and cumulatively, exposed via
   `GET /status` (`metrics.pipeline_counters`) and `GET /health` (`counters`).
   `asr_per_speech_chunk` measures the compute saved by SER gating.
 

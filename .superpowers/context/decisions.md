@@ -27,6 +27,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
 | D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
 | D21 | 2026-10-17 | WebRTC VAD (mode 0) replaces the silent fixed-RMS fallback; adaptive energy fallback; Whisper input normalization kept off | — |
+| D22 | 2026-10-20 | Live transcript: every transcribed utterance sent as a `transcript` line; `PIPELINE_TRANSCRIBE_ALL` opt-in; clean lines not stored; hallucination guard unchanged | — |
 
 ---
 
@@ -684,6 +685,116 @@ deletions.
 **Not measured.** Decision latency on the 1 480 s concatenation. Utterances can
 now run longer, because WebRTC mode 0 bridges short pauses that the RMS check
 called silence. Re-measure it with `decision_latency.py` before the paper.
+
+## D22. Live transcript mode
+
+**Problem.** In live use the presenter saw only some of what they said. Calm
+utterances skip Whisper on the SER fast path. The `idle` fallback (D19)
+transcribes them only while no other ASR call is running. Even then,
+`should_emit` dropped their clean (`allow`) result. The Console therefore showed
+only speech that was acted on.
+
+**Decision.**
+- Every transcribed window is sent as a new WebSocket message, `transcript`,
+  whatever its action. The Console's new **Live transcript** tab shows it:
+  - clean lines are grey;
+  - warned, masked and muted lines are tinted and labelled with their action;
+  - each line has a timestamp, and the tab auto-scrolls.
+
+  `chunk_decision`, `moderation_event` and their seq ranges are unchanged.
+  Clients that ignore unknown types are unaffected (`inference-pipeline.md` →
+  *Live transcript*).
+- `PIPELINE_TRANSCRIBE_ALL` (default **false**) is live transcript mode. It
+  sets the effective fallback to `always`, so no calm utterance is skipped.
+  It is a separate switch rather than a fourth fallback value, because
+  "show everything" is a product choice, not a scheduling detail.
+  `/health` reports it, and the Console and Settings show when it is off.
+- **Privacy.** Clean fallback lines are shown but not stored.
+  `PERSIST_CLEAN_TRANSCRIPTS=true` stores them as `allow` rows; they still get no
+  `moderation_event`. Flagged and SER-triggered windows are stored as before.
+  No text is logged at INFO (D10).
+- The hallucination guard is unchanged (validation below).
+- New counters: `utterances` (windows the segmenter closed) and
+  `transcripts_emitted`. `live_eval.py` and `decision_latency.py` report
+  **transcript coverage**: utterances with shown text ÷ all utterances. They also
+  report it under the old rule (`flagged_only`, text only in emitted
+  `moderation_event`s).
+
+**Guard on short utterances** (`evaluation/asr_guard_validation.py`, validation
+splits only: 400 evenly spaced clips of RAVDESS/TESS `val` and the CREMA-D
+validation actors; the frozen set is not read). The corpora contain no short
+replies such as "ok". Instead, the last one or two words of each clip were cut
+with faster-whisper word timestamps and padded with 0.25 s of silence. Reversed
+single-word cuts and noise bursts (−40…−20 dBFS) are negatives: any text Whisper
+returns on them is a hallucination.
+
+| Input | Median length | Rejected by the guard (configured) | at log-prob −1.2 | at −1.5 | Whisper got the word |
+|---|---|---|---|---|---|
+| whole clip | 2.4 s | 0.3% | 0% | 0% | — |
+| last two words | 1.2 s | 27.6% | 9.1% | 0.3% | — |
+| last word | 0.9 s | 47.2% | 15.7% | 1.9% | 19% |
+| reversed last word (negative) | 0.9 s | 55.4% | 26.4% | 2.3% | — |
+
+| Negative input | Text shown with the configured guard | at log-prob −1.5 | at no-speech 0.9 |
+|---|---|---|---|
+| reversed last word | 29.3% | 64.3% | 29.6% |
+| noise bursts | 10.1% | 10.1% | 45.5% |
+
+All rejections are on the log-prob check; for noise it is the no-speech check.
+On cuts this short, real and reversed speech have the same decode confidence
+(median log-prob −0.98 vs −1.03). Loosening the threshold would roughly double
+the shown hallucinations. It would not show correct text: tiny.en recovers the
+cut word only 19% of the time, and the rejected lines are mostly mis-hearings
+("Bird gap!" for "word gap"). A change is not clearly needed, so none was made.
+A one-word reply can therefore be missing from the live transcript. This is
+listed in the user manual. Results:
+`datasets/raw/live_eval/transcript_d22/guard_validation.json` (gitignored). An
+earlier run over all 1 222 clips was stopped at 100 clips (too slow under load),
+and a second one was cut short by a reboot.
+
+**Frozen 584-clip set** (`live_eval.py`, report only, nothing tuned). Offline the
+queue is never busy, so `idle` already runs like `always`. The two settings
+therefore make identical decisions. The `PIPELINE_TRANSCRIBE_ALL=true` run did
+reproduce the default run on every clip, except 15 hit by ASR timeouts (33 in
+that run). Load average was 12–19, from another session's SER training. So the
+table is the default run, and only the coverage differs between the rules:
+
+| Measure | Before D22 (flagged only) | D22 live transcript |
+|---|---|---|
+| Utterances with text shown | 560 / 740 (75.7%) | **702 / 740 (94.9%)** |
+| Clips with any line shown | 491 / 584 | 580 / 584 |
+| WER of the shown text against the reference | 27.4% | **13.9%** |
+| MuTox toxic masked or muted | 43 / 134 | 43 / 134 |
+| MuTox clean masked or muted | 0 / 150 | 0 / 150 |
+| CREMA-D clean muted | 0 / 300 | 0 / 300 |
+| Compute savings, all ASR calls | 88.9% (740 calls, 174 fallback) | 88.9% |
+
+The 38 utterances with no text are Whisper returning nothing (non-speech the VAD
+let through) or guard rejections. Results: `transcript_d22/eval_before`
+and `eval_after` (gitignored).
+
+**Live path** (`decision_latency.py`, the 1 480 s
+`natural_clean+natural_toxic` stream in real time; load average ≈ 10–12 from the
+same training job, so absolute times are about 1.8× those of `latency_d21`;
+compare the rows):
+
+| Setting | Utterances with text shown (flagged only) | Calm utterances skipped | Compute savings | Decision latency p50 / p95 | In time at 3 s | Mean share of range still mutable at 3 s |
+|---|---|---|---|---|---|---|
+| default (`idle`) | 420 / 488 = 86.1% (72.1%) | 44 | 91.5% | 1 384 / 1 975 ms | 99.7% | 55.3% |
+| `PIPELINE_TRANSCRIBE_ALL=true` | **433 / 488 = 88.7%** (71.5%) | 0 | 90.7% | 1 401 / 2 203 ms | 99.7% | 52.5% |
+
+Before D22 the UI showed text for 72% of utterances. The `transcript` line raises
+this to 86% at the default, and transcribing all utterances raises it to 89%.
+The cost is +228 ms at p95, 0.8 points of compute savings and 2.8 points of
+mutable range, all at this load. Decisions in time are unchanged. The first
+default run was lost to a laptop suspend and re-run.
+
+**Trade-offs.**
+- `PIPELINE_TRANSCRIBE_ALL` stays off by default, so the measured operating
+  point (D19) is unchanged. Turn it on for live use:
+  `PIPELINE_TRANSCRIBE_ALL=true` in `backend/.env`.
+- Clean lines reach the screen; set `PERSIST_CLEAN_TRANSCRIPTS=true` to keep them.
+- To re-measure on an idle machine: `transcript_d22/run.sh lat_before lat_after eval_after`.
 
 ---
 
