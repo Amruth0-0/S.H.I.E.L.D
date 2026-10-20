@@ -866,6 +866,46 @@ Utterance windows halve the Whisper calls and add ≈ 0.5 s (the end
 silence) plus a longer decode to each decision.  Re-run both on an idle
 machine before choosing the buffer for the demo.
 
+## Streaming partial transcripts (D23)
+
+A silence-closed utterance is decided only after it ends, so a long insult is
+mostly played before its decision arrives (*Latency and the delay buffer*).
+`PIPELINE_PARTIAL_ASR` (default `off`) transcribes the utterance **while it is
+still open**:
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `PIPELINE_PARTIAL_ASR` | `off` | `triggered`: partials for utterances with an SER-triggered chunk; `all`: also calm ones (needs the calm-speech fallback) |
+| `PIPELINE_PARTIAL_MIN_SECONDS` | 1.5 | First partial once the open utterance holds this much audio |
+| `PIPELINE_PARTIAL_INTERVAL_SECONDS` | 1.0 | Next partial only after this much new audio |
+
+- `UtteranceSegmenter.partial()` offers the audio from the utterance start to
+  the latest speech chunk. Each partial re-transcribes the whole prefix (full
+  overlap), so the text has the context of everything said so far. A partial
+  never runs past `PIPELINE_UTTERANCE_MAX_SECONDS`: that cut is a normal window.
+- `run_partial` starts one only when the session queue is empty and no ASR
+  call is in flight; otherwise `asr_partial_skipped` is counted and the next
+  chunk offers it again. Once started, it holds the worker like any Whisper
+  call, so chunks can queue behind it and the utterance's final decision can
+  wait. On a loaded laptop this lowered decisions in time at 3 s from 98.4% to
+  94.0% (D23). Running partials beside the job loop instead was measured too and
+  was worse. Calls count in `asr_invocations` and `asr_partial_invocations`.
+- It goes through the same guard, toxicity model and decision engine. A
+  `mask` / `mute` is sent at once as a `chunk_decision` with `"partial": true`
+  for the prefix's seq range (`partial_decisions_emitted`). It is neither
+  persisted nor sent as a `moderation_event`. Its text reaches the live
+  transcript as a `partial` line, which the whole-utterance line (same `id`)
+  replaces.
+- The whole-utterance decision follows as usual. `keep_applied_action` raises
+  it to the strongest partial action already sent, with a reason saying so.
+  This matches the shell, which never downgrades (`decision_sync.rs`). A later
+  decision may still escalate `mask` → `mute`.
+- Uploads (`POST /sessions/{id}/analyze`) do not run partials. `live_eval.py`
+  does: offline the queue is always empty, so every due partial runs (an upper
+  bound on cost). `decision_latency.py` reports, per utterance and per masked or
+  muted utterance, the share of the range that some decision (partial or final)
+  reached while still buffered.
+
 ## ASR Hallucination Guard
 
 Whisper can turn clipped audio or noise into degenerate text (one live-eval
@@ -910,6 +950,8 @@ receive loop ──submit()──► per-session asyncio.Queue ──► Session
 | `PIPELINE_ASR_FALLBACK` | `idle` | Calm-speech ASR fallback: `off`, `always` or `idle` (above, D19) |
 | `PIPELINE_TRANSCRIBE_ALL` | `false` | Live transcript mode: every utterance is transcribed (fallback `always`, D22) |
 | `PERSIST_CLEAN_TRANSCRIPTS` | `false` | Also store clean fallback transcripts (D22) |
+| `PIPELINE_PARTIAL_ASR` | `off` | Streaming partial transcripts: `off`, `triggered` or `all` (D23, above) |
+| `PIPELINE_PARTIAL_MIN_SECONDS` / `…_INTERVAL_SECONDS` | 1.5 / 1.0 | When partials run |
 | `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | Legacy `debounce` window length |
 | `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
 
@@ -917,7 +959,8 @@ Measuring SER-gating savings: `GET /status` → `metrics.pipeline_counters`
 (also `GET /health` → `counters`) reports cumulative `speech_chunks`,
 `ser_invocations`, `asr_invocations`, `asr_debounced`,
 `asr_fallback_invocations`, `asr_fallback_skipped`, `utterances` (ASR windows
-the segmenter closed, admitted or not), `transcripts_emitted` and
+the segmenter closed, admitted or not), `transcripts_emitted`,
+`asr_partial_invocations`, `asr_partial_skipped`, `partial_decisions_emitted` and
 `asr_per_speech_chunk` (ASR calls per speech chunk, fallback included; 1.0 =
 no savings). `transcripts_emitted ÷ utterances` approximates the live
 transcript's coverage (it also counts text-less flagged lines);

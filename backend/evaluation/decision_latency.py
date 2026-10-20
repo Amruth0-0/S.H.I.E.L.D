@@ -15,6 +15,13 @@ The latency reported here is wall-clock time from the end of the decision's
 last slot to its arrival, so it includes queueing in the inference worker, not
 just model time (``latency_analysis.py`` reads model time from logs).
 
+Early decisions from partial transcripts (``"partial": true``, D23) are kept
+out of the latency and in-time figures, which stay per whole-utterance
+decision. They count in two extra shares: per utterance (every decision with
+the same first slot), the share of its slots that some decision reached while
+still buffered; and the same over masked or muted utterances, counting only
+mask / mute decisions (the share of a flagged range the shell could silence).
+
 Usage (from ``backend/``, models fetched with ``git lfs pull``)::
 
     PYTHONPATH=..:. venv/bin/python -m evaluation.decision_latency --wav clip.wav
@@ -70,6 +77,8 @@ class Decision:
     """Monotonic receipt time, same clock as the slot send times."""
     pipeline_ms: Optional[float] = None
     """Model/pipeline time reported by the matching moderation_event."""
+    partial: bool = False
+    """Early decision from a partial transcript (D23)."""
 
 
 @dataclass
@@ -79,11 +88,17 @@ class BufferOutcome:
     """Decisions whose last slot was still buffered on arrival."""
     mean_muteable_pct: float
     """Average share of each decision's slots still buffered on arrival."""
+    utterance_muteable_pct: Optional[float] = None
+    """Average share of each utterance's slots that some decision for it reached in time (D23)."""
+    flagged_muteable_pct: Optional[float] = None
+    """The same over masked / muted utterances, counting only mask / mute decisions."""
 
 
 @dataclass
 class LatencyReport:
     decisions: int
+    partial_decisions: int = 0
+    flagged_utterances: int = 0
     latency_ms: dict = field(default_factory=dict)
     pipeline_ms: dict = field(default_factory=dict)
     buffers: list = field(default_factory=list)
@@ -123,6 +138,32 @@ def muteable_fraction(decision: Decision, sent_at: dict[int, float], buffer_s: f
     return held / len(slots)
 
 
+def utterance_muteable_fraction(group: Sequence[Decision], sent_at: dict[int, float], buffer_s: float) -> float:
+    """Share of an utterance's slots that at least one of its decisions reached while still buffered.
+
+    ``group`` holds every decision for one utterance window (the same first
+    slot): the final one and any earlier partial ones (D23).  With one decision
+    per utterance this equals :func:`muteable_fraction`.
+    """
+    slots = [s for s in range(min(d.start_slot for d in group), max(d.end_slot for d in group) + 1)
+             if s in sent_at]
+    if not slots:
+        return 0.0
+    held = sum(
+        1 for s in slots
+        if any(d.start_slot <= s <= d.end_slot and sent_at[s] + buffer_s > d.received_at for d in group)
+    )
+    return held / len(slots)
+
+
+def group_by_utterance(decisions: Sequence[Decision]) -> list[list[Decision]]:
+    """Decisions grouped by their first slot (one group per utterance window)."""
+    groups: dict[int, list[Decision]] = {}
+    for d in decisions:
+        groups.setdefault(d.start_slot, []).append(d)
+    return list(groups.values())
+
+
 def analyze(
     decisions: Sequence[Decision],
     sent_at: dict[int, float],
@@ -134,11 +175,18 @@ def analyze(
     when the shell puts it in the delay buffer; the shell plays it about
     ``buffer`` seconds later.
     """
-    usable = [d for d in decisions if d.end_slot in sent_at]
-    report = LatencyReport(decisions=len(usable))
+    every = [d for d in decisions if d.end_slot in sent_at]
+    # Latency and in-time figures stay per whole-utterance decision, comparable
+    # across settings; partials (D23) count in the per-utterance mutable share.
+    usable = [d for d in every if not d.partial]
+    report = LatencyReport(decisions=len(usable), partial_decisions=len(every) - len(usable))
     if not usable:
         report.note = "No decisions observed: the clip never triggered the emotion model."
         return report
+    groups = group_by_utterance(every)
+    flagged = [[d for d in g if d.action in ("mask", "mute")] for g in groups]
+    flagged = [g for g in flagged if g]
+    report.flagged_utterances = len(flagged)
 
     latencies_s = [decision_latency_s(d, sent_at) for d in usable]
     report.latency_ms = _summary([l * 1000.0 for l in latencies_s])
@@ -147,10 +195,17 @@ def analyze(
     for buffer_s in sorted(buffers):
         in_time = sum(1 for l in latencies_s if l < buffer_s) / len(usable)
         muteable = float(np.mean([muteable_fraction(d, sent_at, buffer_s) for d in usable]))
+        utterance = float(np.mean([utterance_muteable_fraction(g, sent_at, buffer_s) for g in groups]))
+        flagged_share = (
+            round(100.0 * float(np.mean([utterance_muteable_fraction(g, sent_at, buffer_s) for g in flagged])), 1)
+            if flagged else None
+        )
         report.buffers.append(BufferOutcome(
             buffer_s=buffer_s,
             in_time_pct=round(100.0 * in_time, 1),
             mean_muteable_pct=round(100.0 * muteable, 1),
+            utterance_muteable_pct=round(100.0 * utterance, 1),
+            flagged_muteable_pct=flagged_share,
         ))
         if report.recommended_buffer_s is None and in_time >= IN_TIME_TARGET:
             report.recommended_buffer_s = buffer_s
@@ -171,7 +226,8 @@ def format_report(report: LatencyReport, hardware: str = "") -> str:
     lines = ["Decision latency (end of flagged audio -> decision at the shell)"]
     if hardware:
         lines.append(f"Hardware: {hardware}")
-    lines.append(f"Decisions: {report.decisions}")
+    lines.append(f"Decisions: {report.decisions} (+ {report.partial_decisions} early partial); "
+                 f"masked or muted utterances: {report.flagged_utterances}")
     if report.latency_ms:
         l = report.latency_ms
         lines.append(f"Latency ms: p50 {l['p50']}  p95 {l['p95']}  max {l['max']}")
@@ -180,9 +236,11 @@ def format_report(report: LatencyReport, hardware: str = "") -> str:
         lines.append(f"Pipeline ms (model time only): p50 {p['p50']}  p95 {p['p95']}")
     if report.buffers:
         lines.append("")
-        lines.append("Buffer   In time   Avg. range still muteable")
+        lines.append("Buffer   In time   Avg. range still muteable   per utterance   masked/muted utterances")
         for b in report.buffers:
-            lines.append(f"{b.buffer_s:>4.2f} s   {b.in_time_pct:>6.1f}%   {b.mean_muteable_pct:>6.1f}%")
+            flagged = f"{b.flagged_muteable_pct:>6.1f}%" if b.flagged_muteable_pct is not None else "     –"
+            lines.append(f"{b.buffer_s:>4.2f} s   {b.in_time_pct:>6.1f}%   {b.mean_muteable_pct:>6.1f}%"
+                         f"                     {b.utterance_muteable_pct:>6.1f}%         {flagged}")
     if report.recommended_buffer_s is not None:
         lines.append(f"\nSmallest buffer with >= {IN_TIME_TARGET:.0%} in time: {report.recommended_buffer_s:.2f} s")
     if report.note:
@@ -296,6 +354,7 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
                         end_slot=int(msg["end_chunk_idx"]),
                         action=str(msg["action"]),
                         received_at=time.monotonic(),
+                        partial=bool(msg.get("partial", False)),
                     ))
                     chunk_of_decision.append(str(msg.get("chunk_id", "")))
                 elif msg.get("type") == "moderation_event":
@@ -305,6 +364,8 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
                     if str(payload.get("transcript") or "").strip():
                         shown["moderation_events_with_text"] += 1
                 elif msg.get("type") == "transcript":  # live transcript (D22)
+                    if msg.get("payload", {}).get("partial"):
+                        continue  # D23: the whole-utterance line replaces it
                     shown["transcript_messages"] += 1
                     if str(msg.get("payload", {}).get("text") or "").strip():
                         shown["transcripts_with_text"] += 1
@@ -322,7 +383,8 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
     async with httpx.AsyncClient(base_url=base, timeout=30) as http:
         counters = (await http.get("/health")).json().get("counters", {})
     for decision, chunk_id in zip(decisions, chunk_of_decision):
-        decision.pipeline_ms = pipeline_by_chunk.get(chunk_id)
+        if not decision.partial:
+            decision.pipeline_ms = pipeline_by_chunk.get(chunk_id)
     return sent_at, decisions, transcript_coverage(shown, counters)
 
 

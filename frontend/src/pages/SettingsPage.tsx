@@ -529,6 +529,12 @@ const SettingsPage: React.FC = () => {
                   <span className="font-mono text-white/80">{engineConfig.transcribeAll ? 'on' : 'off'}</span>
                 </p>
               )}
+              {engineConfig.partialAsr && (
+                <p>
+                  <span className="text-white/50">Early decisions (partial transcripts) </span>
+                  <span className="font-mono text-white/80">{engineConfig.partialAsr}</span>
+                </p>
+              )}
             </div>
           )}
           <table className="w-full text-left text-xs">

@@ -27,7 +27,8 @@ const FLAGGED_STYLE: Record<string, string> = {
  *
  * Everything the backend transcribed this session (D22), newest last. Clean
  * lines are muted grey; warned, masked and muted ones are tinted and carry
- * their action. Follows new lines unless the reader has scrolled up.
+ * their action. A partial line (the utterance so far, D23) is italic until the
+ * whole-utterance line replaces it. Follows new lines unless the reader has scrolled up.
  */
 const LiveTranscript: React.FC<LiveTranscriptProps> = ({ lines, emptyHint, className = '' }) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -78,8 +79,9 @@ const LiveTranscript: React.FC<LiveTranscriptProps> = ({ lines, emptyHint, class
               <time dateTime={line.timestamp} className="shrink-0 font-mono text-xs tabular-nums text-white/40">
                 {formatTimestamp(line.timestamp)}
               </time>
-              <p className="min-w-0 flex-1 break-words">
+              <p className={`min-w-0 flex-1 break-words ${line.partial ? 'italic opacity-70' : ''}`}>
                 {line.text || <span className="italic text-white/50">[no words recognised]</span>}
+                {line.partial && <span aria-label="still speaking">…</span>}
               </p>
               {!clean && (
                 <span

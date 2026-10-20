@@ -465,6 +465,10 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   message for the Console's live transcript (D22). Clean fallback lines are
   not persisted unless `PERSIST_CLEAN_TRANSCRIPTS`; `PIPELINE_TRANSCRIBE_ALL`
   transcribes every utterance (fallback `always`).
+- `PIPELINE_PARTIAL_ASR` (D23) also transcribes an utterance while it is still
+  open, when the worker is idle; a masked or muted partial is sent at once as
+  a `chunk_decision` with `"partial": true`, and the final decision never
+  falls below it.
 - Pending jobs are discarded when the client disconnects, but an in-flight
   decision write always completes: the worker persists in a shielded task and
   the endpoint's cleanup (worker stop, final session stats) uses shielded,
@@ -478,7 +482,8 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   when the upload ends).
 - Counters (`speech_chunks`, `ser_invocations`, `asr_invocations`,
   `asr_debounced`, `asr_fallback_invocations`, `asr_fallback_skipped`,
-  `utterances`, `transcripts_emitted`, `inference_dropped_overflow`,
+  `utterances`, `transcripts_emitted`, `asr_partial_invocations`,
+  `asr_partial_skipped`, `partial_decisions_emitted`, `inference_dropped_overflow`,
   `inference_dropped_stale`, `decisions_emitted`) are kept per session and cumulatively, exposed via
   `GET /status` (`metrics.pipeline_counters`) and `GET /health` (`counters`).
   `asr_per_speech_chunk` measures the compute saved by SER gating.

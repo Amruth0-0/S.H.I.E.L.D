@@ -16,6 +16,9 @@ LIFETIME_COUNTERS = (
     "asr_fallback_skipped",
     "utterances",
     "transcripts_emitted",
+    "asr_partial_invocations",
+    "asr_partial_skipped",
+    "partial_decisions_emitted",
     "inference_dropped_overflow",
     "inference_dropped_stale",
     "decisions_emitted",
@@ -43,6 +46,11 @@ class SessionStats(BaseModel):
     # and ``transcript`` messages sent; their ratio is the transcript coverage.
     utterances: int = 0
     transcripts_emitted: int = 0
+    # Streaming partials (D23): partial ASR calls (included in asr_invocations),
+    # partials refused because the worker was busy, early mask/mute decisions.
+    asr_partial_invocations: int = 0
+    asr_partial_skipped: int = 0
+    partial_decisions_emitted: int = 0
     inference_dropped_overflow: int = 0
     inference_dropped_stale: int = 0
     decisions_emitted: int = 0

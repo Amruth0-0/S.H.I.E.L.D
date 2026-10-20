@@ -36,4 +36,11 @@ describe('LiveTranscript', () => {
     expect(items[2].textContent).toContain('[no words recognised]');
     expect(screen.getByRole('log').getAttribute('aria-label')).toBe('Live transcript, newest last');
   });
+
+  it('marks a partial line as still being spoken', () => {
+    render(<LiveTranscript lines={[{ ...line('a', 'you absolute', 'mute'), partial: true }]} />);
+    const item = screen.getByRole('listitem');
+    expect(item.querySelector('[aria-label="still speaking"]')).toBeTruthy();
+    expect(item.querySelector('p')?.className).toContain('italic');
+  });
 });

@@ -192,7 +192,9 @@ Decisions flow backend → webview → shell. The backend's per-session inferenc
   "start_chunk_idx": 0, "end_chunk_idx": 3, "action": "mute" }
 ```
 
-The range is inclusive and absolute (shell seqs). When ASR ran, it is extended back over the transcribed window, so it ends at the triggering window's last slot. `frontend/src/services/chunkDecisionBridge.ts` forwards it to the shell:
+The range is inclusive and absolute (shell seqs). When ASR ran, it is extended back over the transcribed window, so it ends at the triggering window's last slot.
+
+With streaming partials (`PIPELINE_PARTIAL_ASR`, D23) an utterance that is still being spoken can get an early decision first: `"partial": true`, action `mask` or `mute`, range = the utterance so far. The whole-utterance decision follows with the full range. It is never weaker than a partial action already sent. The shell also never downgrades a pending Silence/Beep (`decision_sync.rs`), so a false early mask stays applied. The webview forwards both decisions unchanged (`partial` is not passed to the shell). `frontend/src/services/chunkDecisionBridge.ts` forwards it to the shell:
 
 ```typescript
 invoke('register_moderation_decision', {

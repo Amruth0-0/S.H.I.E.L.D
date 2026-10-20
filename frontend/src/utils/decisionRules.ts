@@ -2,7 +2,7 @@ import type { EngineConfig } from '../hooks/useHealthCheck';
 
 // Backend decision rules (decisions.md D4). Built from /health `pipeline.config`
 // when the backend reports it, else from the defaults in backend/app/config.py.
-const DEFAULT_ENGINE: Required<Omit<EngineConfig, 'toxicityModel' | 'asrFallback' | 'vadEngine' | 'transcribeAll'>> = {
+const DEFAULT_ENGINE: Required<Omit<EngineConfig, 'toxicityModel' | 'asrFallback' | 'vadEngine' | 'transcribeAll' | 'partialAsr'>> = {
   toxicityThreshold: 0.7,
   offensiveThreshold: 0.5,
   fusionMuteThreshold: 0.7,

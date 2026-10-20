@@ -60,6 +60,22 @@ show everything that was said.  ``PIPELINE_TRANSCRIBE_ALL`` makes the fallback
 ``always``, so no calm utterance is skipped.  Clean fallback transcripts are
 shown but stored only with ``PERSIST_CLEAN_TRANSCRIPTS`` (:func:`should_persist`).
 
+Streaming partials (D23)
+────────────────────────
+With ``PIPELINE_PARTIAL_ASR`` on, the utterance segmenter also offers a
+*partial* request while an utterance is still open: the audio so far, once it
+holds ``PIPELINE_PARTIAL_MIN_SECONDS`` and then every
+``PIPELINE_PARTIAL_INTERVAL_SECONDS`` of new audio.  :func:`run_partial` runs
+it, inline, only when the session queue is empty and no ASR call is in
+flight.  It then holds the worker like any ASR call (measured cost in D23).  A
+partial that is masked or muted is sent at once as a ``chunk_decision``
+(``"partial": true``) for the audio so far, so the shell can act before the
+utterance ends.  It is not persisted and gets no ``moderation_event``.  Its
+text also reaches the live transcript as a ``partial`` line.  The
+whole-utterance decision then follows as usual.  It is never weaker than a
+partial action already sent (:func:`keep_applied_action`), matching the shell,
+which never downgrades a pending substitution (``decision_sync.rs``).
+
 Shutdown
 ────────
 :meth:`SessionInferenceWorker.stop` discards pending jobs but lets an in-flight
@@ -88,6 +104,13 @@ from pipeline.latency_logger import latency_logger
 from pipeline.audio_level import normalize_level
 from pipeline.moderation_pipeline import ModerationPipeline, StageCallback
 from pipeline.ser_service import SERResult, aggression_result, ser_analysis_audio
+
+
+#: Most → least severe; a later decision never lowers an action already sent (D23).
+ACTION_RANK = {"mute": 4, "mask": 3, "flag_for_review": 2, "warn": 1, "allow": 0}
+#: Actions the shell applies to audio (``decision_sync.rs``).
+INTERCEPT_ACTIONS = ("mask", "mute")
+_PAST = {"mask": "masked", "mute": "muted"}
 
 
 @dataclass
@@ -131,6 +154,10 @@ class AsrRequest:
     """``utterance_end`` | ``max_length`` | ``flush`` | ``debounce``."""
     untriggered: bool = False
     """No chunk triggered SER: sent by the calm-speech ASR fallback (D16)."""
+    partial: bool = False
+    """The utterance is still open: transcribe the audio so far (D23)."""
+    applied_action: Optional[str] = None
+    """Strongest action (``mask`` / ``mute``) partials of this utterance already sent (D23)."""
 
     @property
     def event_job(self) -> InferenceJob:
@@ -161,6 +188,15 @@ class AsrSegmenter(Protocol):
     def on_silence(self, end_byte: int) -> Optional[AsrRequest]: ...
 
     def flush(self) -> Optional[AsrRequest]: ...
+
+    def partial(self) -> Optional[AsrRequest]:
+        """The open utterance so far, when a partial transcript is due (D23)."""
+
+    def start_partial(self, request: AsrRequest) -> None:
+        """``request`` (from :meth:`partial`) is being transcribed."""
+
+    def record_partial(self, action: str) -> None:
+        """Action the partial decision took; a ``mask`` / ``mute`` is sent to the shell."""
 
 
 class AsrDebouncer:
@@ -203,6 +239,15 @@ class AsrDebouncer:
     def flush(self) -> Optional[AsrRequest]:
         return None
 
+    def partial(self) -> Optional[AsrRequest]:
+        return None
+
+    def start_partial(self, request: AsrRequest) -> None:
+        pass
+
+    def record_partial(self, action: str) -> None:
+        pass
+
 
 class UtteranceSegmenter:
     """Transcribes whole utterances instead of fixed windows.
@@ -221,10 +266,22 @@ class UtteranceSegmenter:
     transcribed audio.  Untriggered utterances never reach Whisper unless
     ``fallback`` is set; they are then returned as ``untriggered`` requests
     carrying the chunk with the strongest aggression probability.
+
+    With ``partial_mode`` (D23) :meth:`partial` also offers the open utterance
+    so far, from ``partial_min_bytes`` and then every ``partial_interval_bytes``
+    of new audio.  Partial actions recorded with :meth:`record_partial` travel
+    on the utterance's final request as ``applied_action``.
     """
 
     def __init__(
-        self, end_silence_bytes: int, max_bytes: int, overlap_bytes: int, fallback: bool = False
+        self,
+        end_silence_bytes: int,
+        max_bytes: int,
+        overlap_bytes: int,
+        fallback: bool = False,
+        partial_mode: str = "off",
+        partial_min_bytes: int = 0,
+        partial_interval_bytes: int = 0,
     ) -> None:
         self._end_silence_bytes = max(0, end_silence_bytes)
         self._max_bytes = max(1, max_bytes)
@@ -234,6 +291,11 @@ class UtteranceSegmenter:
         self._last_job: Optional[InferenceJob] = None
         self._best: Optional[SERResult] = None
         self._calm: Optional[SERResult] = None
+        self._partial_mode = partial_mode
+        self._partial_min_bytes = max(1, partial_min_bytes)
+        self._partial_interval_bytes = max(1, partial_interval_bytes)
+        self._partial_end: Optional[int] = None
+        self._applied: Optional[str] = None
 
     @property
     def pending(self) -> bool:
@@ -258,7 +320,7 @@ class UtteranceSegmenter:
         request = self._request("max_length")
         # The utterance goes on: keep the tail as context for the next window.
         self._start_byte = job.end_byte - self._overlap_bytes
-        self._best, self._calm = None, None
+        self._best, self._calm, self._partial_end, self._applied = None, None, None, None
         return request
 
     def on_silence(self, end_byte: int) -> Optional[AsrRequest]:
@@ -269,7 +331,28 @@ class UtteranceSegmenter:
     def flush(self, reason: str = "flush") -> Optional[AsrRequest]:
         request = self._request(reason)
         self._start_byte, self._last_job, self._best, self._calm = None, None, None, None
+        self._partial_end, self._applied = None, None
         return request
+
+    def partial(self) -> Optional[AsrRequest]:
+        if self._partial_mode == "off" or self._last_job is None or self._start_byte is None:
+            return None
+        if self._best is None and self._partial_mode != "all":
+            return None
+        end = self._last_job.end_byte
+        if end - self._start_byte < self._partial_min_bytes:
+            return None
+        if self._partial_end is not None and end - self._partial_end < self._partial_interval_bytes:
+            return None
+        request = self._request("partial")
+        return replace(request, partial=True, applied_action=None) if request is not None else None
+
+    def start_partial(self, request: AsrRequest) -> None:
+        self._partial_end = request.job.end_byte
+
+    def record_partial(self, action: str) -> None:
+        if action in INTERCEPT_ACTIONS and ACTION_RANK[action] > ACTION_RANK.get(self._applied, 0):
+            self._applied = action
 
     def _request(self, reason: str) -> Optional[AsrRequest]:
         if self._last_job is None or self._start_byte is None:
@@ -278,11 +361,13 @@ class UtteranceSegmenter:
             return None
         audio, start = _slice_window(self._last_job, self._start_byte)
         if self._best is not None:
-            return AsrRequest(self._last_job, audio, start, self._best, reason)
+            return AsrRequest(self._last_job, audio, start, self._best, reason, applied_action=self._applied)
         # Every chunk was scored, so _calm is set unless the window held no speech.
         if self._calm is None:
             return None
-        return AsrRequest(self._last_job, audio, start, self._calm, reason, untriggered=True)
+        return AsrRequest(
+            self._last_job, audio, start, self._calm, reason, untriggered=True, applied_action=self._applied
+        )
 
 
 def build_segmenter() -> AsrSegmenter:
@@ -301,6 +386,9 @@ def build_segmenter() -> AsrSegmenter:
         max_bytes=to_bytes(settings.PIPELINE_UTTERANCE_MAX_SECONDS),
         overlap_bytes=to_bytes(settings.PIPELINE_UTTERANCE_OVERLAP_SECONDS),
         fallback=settings.asr_fallback_mode != "off",
+        partial_mode=settings.PIPELINE_PARTIAL_ASR,
+        partial_min_bytes=to_bytes(settings.PIPELINE_PARTIAL_MIN_SECONDS),
+        partial_interval_bytes=to_bytes(settings.PIPELINE_PARTIAL_INTERVAL_SECONDS),
     )
 
 
@@ -330,13 +418,34 @@ def admit_request(
 
 
 def should_emit(decision: ModerationDecision, request: AsrRequest) -> bool:
-    """Whether a window's decision is sent as ``chunk_decision`` / ``moderation_event``: not a fallback ``allow``."""
-    return not (request.untriggered and decision.action == "allow")
+    """Whether a window's decision is sent as ``chunk_decision`` / ``moderation_event``: not a fallback ``allow``.
+
+    Partial decisions (D23) never are; only their mask / mute reaches the shell
+    (see :meth:`SessionInferenceWorker._emit_partial`).
+    """
+    return not request.partial and not (request.untriggered and decision.action == "allow")
 
 
 def should_persist(decision: ModerationDecision, request: AsrRequest) -> bool:
     """Emitted decisions are stored; clean fallback ones only with PERSIST_CLEAN_TRANSCRIPTS (D22)."""
+    if request.partial:
+        return False
     return should_emit(decision, request) or settings.PERSIST_CLEAN_TRANSCRIPTS
+
+
+def keep_applied_action(decision: ModerationDecision, applied: Optional[str]) -> ModerationDecision:
+    """Raise a whole-utterance decision to the partial action already sent for it (D23).
+
+    The shell never downgrades a pending mask / mute, so the stored and shown
+    decision says what actually happened to the audio.
+    """
+    if applied is None or ACTION_RANK.get(decision.action, 0) >= ACTION_RANK[applied]:
+        return decision
+    return replace(
+        decision,
+        action=applied,
+        reason=f"{decision.reason} Kept at {applied}: a partial transcript of this utterance was already {_PAST[applied]}.",
+    )
 
 
 def build_transcript_message(
@@ -362,6 +471,7 @@ def build_transcript_message(
             event_id=event_id,
             persisted=persisted,
             untriggered=request.untriggered,
+            partial=request.partial,
         ),
     }
 
@@ -398,14 +508,16 @@ def build_moderation_event(
     }
 
 
-def build_chunk_decision(decision: ModerationDecision, job: InferenceJob) -> dict:
+def build_chunk_decision(decision: ModerationDecision, job: InferenceJob, partial: bool = False) -> dict:
     """Serialise a decision for the native shell's delay-buffer intercept.
 
     Uses backend action names (``mute`` / ``mask`` / ...) and the decision's
     inclusive absolute shell-seq range, which the webview forwards unchanged to
-    the ``register_moderation_decision`` IPC command.
+    the ``register_moderation_decision`` IPC command.  An early decision from a
+    partial transcript (D23) carries ``"partial": true``; the key is absent
+    otherwise.
     """
-    return {
+    message = {
         "type": "chunk_decision",
         "chunk_id": job.chunk_id,
         "session_id": decision.session_id,
@@ -413,6 +525,9 @@ def build_chunk_decision(decision: ModerationDecision, job: InferenceJob) -> dic
         "end_chunk_idx": decision.end_chunk_idx,
         "action": decision.action,
     }
+    if partial:
+        message["partial"] = True
+    return message
 
 
 async def run_inference_job(
@@ -424,16 +539,20 @@ async def run_inference_job(
     count: Callable[[str], None] = lambda _name: None,
     on_stage: Optional[StageCallback] = None,
     queue_empty: Callable[[], bool] = lambda: True,
+    partials: bool = True,
 ) -> tuple[SERResult, Optional[ModerationDecision], Optional[AsrRequest]]:
     """Run SER on one speech job, feed the segmenter, and run ASR if it asks for it.
 
     Shared by the live worker and ``POST /sessions/{id}/analyze``.
-    ``queue_empty`` feeds :func:`admit_request` for ``PIPELINE_ASR_FALLBACK=idle``.
+    ``queue_empty`` feeds :func:`admit_request` for ``PIPELINE_ASR_FALLBACK=idle``
+    and :func:`run_partial`; ``partials=False`` skips partial transcripts
+    (uploads have no delay buffer to beat).
 
     Returns:
         (ser_result, decision, request) — ``decision`` and ``request`` are None
-        unless this chunk closed an ASR window.  SER fast-path decisions are
-        logged for latency analysis only.
+        unless this chunk closed an ASR window or ran a partial
+        (``request.partial``).  SER fast-path decisions are logged for latency
+        analysis only.
     """
     if on_stage is not None:
         await on_stage("emotion_detection")
@@ -459,7 +578,12 @@ async def run_inference_job(
     if request is None:
         if ser_result.triggered:
             count("asr_debounced")
-        return ser_result, None, None
+        if not partials:
+            return ser_result, None, None
+        decision, request = await run_partial(
+            pipeline, session_id, segmenter, sample_rate, count, on_stage, queue_empty()
+        )
+        return ser_result, decision, request
     request = admit_request(request, pipeline, count, queue_empty())
     if request is None:
         return ser_result, None, None
@@ -474,6 +598,35 @@ def asr_input_audio(pcm: bytes) -> bytes:
     return normalize_level(pcm, settings.PIPELINE_INPUT_TARGET_DBFS, settings.PIPELINE_INPUT_MAX_GAIN_DB)
 
 
+async def run_partial(
+    pipeline: ModerationPipeline,
+    session_id: str,
+    segmenter: AsrSegmenter,
+    sample_rate: int,
+    count: Callable[[str], None] = lambda _name: None,
+    on_stage: Optional[StageCallback] = None,
+    queue_empty: bool = True,
+) -> tuple[Optional[ModerationDecision], Optional[AsrRequest]]:
+    """Transcribe the open utterance so far when a partial is due and nothing waits (D23).
+
+    A due partial is skipped (``asr_partial_skipped``) while a chunk is queued
+    or any ASR call is in flight; the next chunk offers it again.  It runs
+    inline: the worker waits for it like any other ASR call.  Run beside the job
+    loop instead, partials mostly finished after their utterance had closed and
+    slowed every other stage on a loaded laptop (D23).
+    """
+    request = segmenter.partial()
+    if request is None:
+        return None, None
+    if not queue_empty or pipeline.asr_busy:
+        count("asr_partial_skipped")
+        return None, None
+    segmenter.start_partial(request)
+    decision = await run_asr_request(pipeline, session_id, request, sample_rate, count, on_stage)
+    segmenter.record_partial(decision.action)
+    return decision, request
+
+
 async def run_asr_request(
     pipeline: ModerationPipeline,
     session_id: str,
@@ -484,7 +637,9 @@ async def run_asr_request(
 ) -> ModerationDecision:
     """Transcribe one segmenter window and run toxicity + decision on it."""
     count("asr_invocations")
-    if request.untriggered:
+    if request.partial:
+        count("asr_partial_invocations")
+    elif request.untriggered:
         count("asr_fallback_invocations")
     job = request.job
     logger.debug(
@@ -502,6 +657,7 @@ async def run_asr_request(
         on_stage=on_stage,
         transcribe_untriggered=request.untriggered,
     )
+    decision = keep_applied_action(decision, request.applied_action)
     latency_logger.record(decision, chunk_index=job.chunk_index)
     if on_stage is not None:
         await on_stage("decision")
@@ -698,6 +854,9 @@ class SessionInferenceWorker:
             await self._emit_stage("idle", request.job)
 
     async def _emit_decision(self, decision: ModerationDecision, request: AsrRequest) -> None:
+        if request.partial:
+            await self._emit_partial(decision, request)
+            return
         emit = should_emit(decision, request)
         decision_id = await self._persist_shielded(decision) if should_persist(decision, request) else None
         event_id = str(decision_id) if decision_id is not None else None
@@ -713,3 +872,12 @@ class SessionInferenceWorker:
         if transcript is not None:
             await self._send(transcript)
             self._count("transcripts_emitted")
+
+    async def _emit_partial(self, decision: ModerationDecision, request: AsrRequest) -> None:
+        """Early ``chunk_decision`` for a masked / muted partial, and its live transcript line (D23)."""
+        if decision.action in INTERCEPT_ACTIONS:
+            await self._send(build_chunk_decision(decision, request.event_job, partial=True))
+            self._count("partial_decisions_emitted")
+        transcript = build_transcript_message(decision, request)
+        if transcript is not None and decision.transcript.strip():
+            await self._send(transcript)
