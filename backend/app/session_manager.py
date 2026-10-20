@@ -14,6 +14,8 @@ LIFETIME_COUNTERS = (
     "asr_debounced",
     "asr_fallback_invocations",
     "asr_fallback_skipped",
+    "utterances",
+    "transcripts_emitted",
     "inference_dropped_overflow",
     "inference_dropped_stale",
     "decisions_emitted",
@@ -37,6 +39,10 @@ class SessionStats(BaseModel):
     # (included in asr_invocations) and refused in idle mode.
     asr_fallback_invocations: int = 0
     asr_fallback_skipped: int = 0
+    # Live transcript (D22): ASR windows the segmenter closed (admitted or not)
+    # and ``transcript`` messages sent; their ratio is the transcript coverage.
+    utterances: int = 0
+    transcripts_emitted: int = 0
     inference_dropped_overflow: int = 0
     inference_dropped_stale: int = 0
     decisions_emitted: int = 0

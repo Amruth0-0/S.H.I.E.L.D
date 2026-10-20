@@ -97,6 +97,7 @@ export type WsMessageType =
   | 'chunk_processed'
   | 'chunk_filtered'
   | 'chunk_decision'
+  | 'transcript'
   | 'connection_established';
 
 export interface WsMessage<T = unknown> {
@@ -133,6 +134,32 @@ export interface ChunkDecisionEvent {
   start_chunk_idx: number;
   end_chunk_idx: number;
   action: BackendModerationAction;
+}
+
+/**
+ * Payload of `transcript` WebSocket messages (live transcript, D22): one per
+ * transcribed utterance, clean ones included. Clean lines are shown but not
+ * stored by default (`persisted` false); flagged ones also arrive as a
+ * `moderation_event` with id `eventId`.
+ */
+export interface TranscriptEvent {
+  /** Stable per utterance window: `<sessionId>:<startChunkIdx>` (its first seq). */
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  /** Empty only for a window that was acted on without words (e.g. an SER-only warn). */
+  text: string;
+  action: ModerationAction;
+  severity: Severity;
+  toxicityScore: number;
+  startSec: number;
+  endSec: number;
+  startChunkIdx: number;
+  endChunkIdx: number;
+  eventId: string | null;
+  persisted: boolean;
+  /** Transcribed although SER did not trigger (calm-speech fallback / live transcript mode). */
+  untriggered: boolean;
 }
 
 // ─── API Responses ────────────────────────────────────────────────────────────

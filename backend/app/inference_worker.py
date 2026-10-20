@@ -52,6 +52,14 @@ so a calm utterance never delays a triggered decision.  They are counted in
 ``asr_fallback_skipped``; their ``allow`` decisions are not emitted
 (:func:`should_emit`).
 
+Live transcript (D22)
+─────────────────────
+Every transcribed window is also sent as a ``transcript`` message
+(:func:`build_transcript_message`), clean ones included, so the Console can
+show everything that was said.  ``PIPELINE_TRANSCRIBE_ALL`` makes the fallback
+``always``, so no calm utterance is skipped.  Clean fallback transcripts are
+shown but stored only with ``PERSIST_CLEAN_TRANSCRIPTS`` (:func:`should_persist`).
+
 Shutdown
 ────────
 :meth:`SessionInferenceWorker.stop` discards pending jobs but lets an in-flight
@@ -74,7 +82,7 @@ import anyio
 
 from app.config import settings
 from app.logger import logger
-from app.moderation_events import moderation_event_payload, processing_status_message
+from app.moderation_events import moderation_event_payload, processing_status_message, transcript_payload
 from pipeline.decision_engine import ModerationDecision
 from pipeline.latency_logger import latency_logger
 from pipeline.audio_level import normalize_level
@@ -292,7 +300,7 @@ def build_segmenter() -> AsrSegmenter:
         end_silence_bytes=to_bytes(settings.PIPELINE_UTTERANCE_END_SILENCE_SECONDS),
         max_bytes=to_bytes(settings.PIPELINE_UTTERANCE_MAX_SECONDS),
         overlap_bytes=to_bytes(settings.PIPELINE_UTTERANCE_OVERLAP_SECONDS),
-        fallback=settings.PIPELINE_ASR_FALLBACK != "off",
+        fallback=settings.asr_fallback_mode != "off",
     )
 
 
@@ -302,14 +310,19 @@ def admit_request(
     count: Callable[[str], None] = lambda _name: None,
     queue_empty: bool = True,
 ) -> Optional[AsrRequest]:
-    """Apply ``PIPELINE_ASR_FALLBACK`` to an untriggered request; triggered ones always pass.
+    """Apply the calm-speech fallback to an untriggered request; triggered ones always pass.
 
-    ``idle`` admits only when ``queue_empty`` (no chunk is waiting for this
-    session) and no ASR call is in flight; a refused utterance is dropped.
+    The mode is ``settings.asr_fallback_mode`` (``always`` in live transcript
+    mode, D22).  ``idle`` admits only when ``queue_empty`` (no chunk is waiting
+    for this session) and no ASR call is in flight; a refused utterance is
+    dropped.  Every closed window counts as one of the session's ``utterances``.
     """
-    if request is None or not request.untriggered:
+    if request is None:
+        return None
+    count("utterances")
+    if not request.untriggered:
         return request
-    mode = settings.PIPELINE_ASR_FALLBACK
+    mode = settings.asr_fallback_mode
     if mode == "always" or (mode == "idle" and queue_empty and not pipeline.asr_busy):
         return request
     count("asr_fallback_skipped")
@@ -317,8 +330,40 @@ def admit_request(
 
 
 def should_emit(decision: ModerationDecision, request: AsrRequest) -> bool:
-    """Whether a window's decision is persisted and sent: not a fallback ``allow``."""
+    """Whether a window's decision is sent as ``chunk_decision`` / ``moderation_event``: not a fallback ``allow``."""
     return not (request.untriggered and decision.action == "allow")
+
+
+def should_persist(decision: ModerationDecision, request: AsrRequest) -> bool:
+    """Emitted decisions are stored; clean fallback ones only with PERSIST_CLEAN_TRANSCRIPTS (D22)."""
+    return should_emit(decision, request) or settings.PERSIST_CLEAN_TRANSCRIPTS
+
+
+def build_transcript_message(
+    decision: ModerationDecision,
+    request: AsrRequest,
+    event_id: Optional[str] = None,
+    persisted: bool = False,
+) -> Optional[dict]:
+    """The live ``transcript`` message for one ASR window (D22), or None if there is nothing to show.
+
+    Sent for every transcribed window, clean or not; a window without text is
+    shown only when it was acted on (e.g. an SER-only ``warn``).
+    """
+    if not decision.transcript.strip() and decision.action == "allow":
+        return None
+    job = request.event_job
+    return {
+        "type": "transcript",
+        "payload": transcript_payload(
+            decision,
+            start_sec=job.start_ms / 1000.0,
+            end_sec=job.end_ms / 1000.0,
+            event_id=event_id,
+            persisted=persisted,
+            untriggered=request.untriggered,
+        ),
+    }
 
 
 def asr_context_seconds() -> float:
@@ -653,12 +698,18 @@ class SessionInferenceWorker:
             await self._emit_stage("idle", request.job)
 
     async def _emit_decision(self, decision: ModerationDecision, request: AsrRequest) -> None:
-        if not should_emit(decision, request):
-            return
-        job = request.event_job
-        decision_id = await self._persist_shielded(decision)
-        await self._send(build_chunk_decision(decision, job))
-        await self._send(build_moderation_event(
-            decision, job, event_id=str(decision_id) if decision_id is not None else None
-        ))
-        self._count("decisions_emitted")
+        emit = should_emit(decision, request)
+        decision_id = await self._persist_shielded(decision) if should_persist(decision, request) else None
+        event_id = str(decision_id) if decision_id is not None else None
+        if emit:
+            job = request.event_job
+            event_id = event_id or str(uuid.uuid4())
+            await self._send(build_chunk_decision(decision, job))
+            await self._send(build_moderation_event(decision, job, event_id=event_id))
+            self._count("decisions_emitted")
+        transcript = build_transcript_message(
+            decision, request, event_id=event_id if emit else None, persisted=decision_id is not None
+        )
+        if transcript is not None:
+            await self._send(transcript)
+            self._count("transcripts_emitted")

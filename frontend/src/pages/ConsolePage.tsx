@@ -7,6 +7,8 @@ import { useProcessingStatus } from '../hooks/useProcessingStatus';
 import AudioSessionControls from '../components/AudioSessionControls';
 import ProcessingPipeline from '../components/ProcessingPipeline';
 import InputLevelMeter from '../components/InputLevelMeter';
+import LiveTranscript from '../components/LiveTranscript';
+import { useHealthCheck } from '../hooks/useHealthCheck';
 import { useAudioStreamContext } from '../context/AudioStreamContext';
 import { moderationApi } from '../services/api.service';
 import { useProtectionStatus } from '../hooks/useProtectionStatus';
@@ -200,7 +202,9 @@ function TranscriptItem({ event }: { event: ModerationEvent }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 const ConsolePage: React.FC = () => {
-  const { events, latestEvent, addEvents, clearEvents } = useModerationContext();
+  const { events, latestEvent, addEvents, clearEvents, transcript, clearTranscript } = useModerationContext();
+  const { engineConfig } = useHealthCheck();
+  const [feedTab, setFeedTab] = useState<'transcript' | 'decisions'>('transcript');
   const { activeSession, startSession, endSession, error: sessionError } = useSessionContext();
   const { isDemoMode, demoSessionId } = useDemoContext();
   const capture = useAudioStreamContext();
@@ -370,15 +374,37 @@ const ConsolePage: React.FC = () => {
 
         {/* Right — Transcript Feed */}
         <div className="flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-white/6 px-5 py-3">
-            <p className="text-xs font-medium tracking-widest text-white/60">TRANSCRIPT FEED</p>
+          <div className="flex items-center justify-between border-b border-white/6 px-5 py-2">
+            <div role="tablist" aria-label="Console feed" className="flex items-center gap-1">
+              {([
+                ['transcript', 'LIVE TRANSCRIPT'],
+                ['decisions', 'DECISIONS'],
+              ] as const).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  id={`feed-tab-${tab}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={feedTab === tab}
+                  aria-controls={`feed-panel-${tab}`}
+                  onClick={() => setFeedTab(tab)}
+                  className={`rounded px-2 py-1 text-xs font-medium tracking-widest transition-colors ${
+                    feedTab === tab ? 'bg-white/8 text-white/80' : 'text-white/50 hover:text-white/70'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-white/50">{events.length} utterances</span>
+              <span className="text-xs text-white/50">
+                {feedTab === 'transcript' ? `${transcript.length} lines` : `${events.length} decisions`}
+              </span>
               {/* Clears the on-screen feed only; decisions stay in Sessions / History. */}
               <button
                 type="button"
-                onClick={clearEvents}
-                disabled={events.length === 0}
+                onClick={feedTab === 'transcript' ? clearTranscript : clearEvents}
+                disabled={(feedTab === 'transcript' ? transcript.length : events.length) === 0}
                 title="Clear the feed (saved sessions are kept)"
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-white/60 transition-colors hover:bg-white/6 hover:text-white/70 disabled:pointer-events-none disabled:opacity-30"
               >
@@ -388,7 +414,35 @@ const ConsolePage: React.FC = () => {
             </div>
           </div>
 
-          <div ref={feedRef} className="flex-1 overflow-y-auto px-5 py-3">
+          {feedTab === 'transcript' && (
+            <div id="feed-panel-transcript" role="tabpanel" aria-labelledby="feed-tab-transcript" className="flex min-h-0 flex-1 flex-col">
+              <LiveTranscript
+                lines={transcript}
+                className="min-h-0 flex-1 px-5 py-3"
+                emptyHint={
+                  isDemoMode
+                    ? 'The demo script sends a line for every utterance.'
+                    : engineConfig?.transcribeAll === false
+                      ? 'Calm speech is transcribed only while the backend is idle. Set PIPELINE_TRANSCRIBE_ALL=true in backend/.env to see every utterance.'
+                      : 'Every utterance you say appears here; flagged ones are highlighted.'
+                }
+              />
+              {!isDemoMode && engineConfig?.transcribeAll === false && transcript.length > 0 && (
+                <p className="border-t border-white/6 px-5 py-2 text-xs text-white/50">
+                  Some calm sentences may be missing: live transcript mode is off (PIPELINE_TRANSCRIBE_ALL).
+                </p>
+              )}
+            </div>
+          )}
+
+          <div
+            ref={feedRef}
+            id="feed-panel-decisions"
+            role="tabpanel"
+            aria-labelledby="feed-tab-decisions"
+            hidden={feedTab !== 'decisions'}
+            className="flex-1 overflow-y-auto px-5 py-3"
+          >
             {events.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 <Shield className="h-8 w-8 text-white/50" />

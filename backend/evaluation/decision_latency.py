@@ -279,6 +279,7 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
     decisions: list[Decision] = []
     pipeline_by_chunk: dict[str, float] = {}
     chunk_of_decision: list[str] = []
+    shown = {"transcript_messages": 0, "transcripts_with_text": 0, "moderation_events_with_text": 0}
 
     url = f"ws://127.0.0.1:{port}/ws/audio/{session_id}?token={token}"
     async with websockets.connect(url, max_size=None) as ws:
@@ -301,6 +302,12 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
                     payload = msg.get("payload", {})
                     if payload.get("latencyMs") is not None:
                         pipeline_by_chunk[str(payload.get("chunkId", ""))] = float(payload["latencyMs"])
+                    if str(payload.get("transcript") or "").strip():
+                        shown["moderation_events_with_text"] += 1
+                elif msg.get("type") == "transcript":  # live transcript (D22)
+                    shown["transcript_messages"] += 1
+                    if str(msg.get("payload", {}).get("text") or "").strip():
+                        shown["transcripts_with_text"] += 1
 
         receiver = asyncio.create_task(receive())
         t0 = time.monotonic()
@@ -312,9 +319,29 @@ async def _stream(port: int, frames: list[bytes], drain_s: float, ready_timeout_
         await asyncio.sleep(drain_s)
         receiver.cancel()
 
+    async with httpx.AsyncClient(base_url=base, timeout=30) as http:
+        counters = (await http.get("/health")).json().get("counters", {})
     for decision, chunk_id in zip(decisions, chunk_of_decision):
         decision.pipeline_ms = pipeline_by_chunk.get(chunk_id)
-    return sent_at, decisions
+    return sent_at, decisions, transcript_coverage(shown, counters)
+
+
+def transcript_coverage(shown: dict, counters: dict) -> dict:
+    """Shown transcripts ÷ utterances closed by the segmenter (D22), plus the ASR counters."""
+    utterances = counters.get("utterances") or 0
+
+    def share(n: int) -> Optional[float]:
+        return round(n / utterances, 4) if utterances else None
+
+    speech = counters.get("speech_chunks") or 0
+    asr = counters.get("asr_invocations") or 0
+    return shown | {
+        "utterances": utterances,
+        "coverage": share(shown["transcripts_with_text"]),
+        "coverage_flagged_only": share(shown["moderation_events_with_text"]),
+        "compute_savings": round(1 - asr / speech, 4) if speech else None,
+        "counters": counters,
+    }
 
 
 def _hardware() -> str:
@@ -355,7 +382,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     port = _free_port()
     server, thread = _start_server(port)
     try:
-        sent_at, decisions = asyncio.run(_stream(port, frames, args.drain, args.ready_timeout))
+        sent_at, decisions, coverage = asyncio.run(_stream(port, frames, args.drain, args.ready_timeout))
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -363,11 +390,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     report = analyze(decisions, sent_at, args.buffers)
     hardware = _hardware()
     print(format_report(report, hardware))
+    print(
+        f"Transcripts shown: {coverage['transcripts_with_text']} / {coverage['utterances']} utterances "
+        f"(coverage {coverage['coverage']}; flagged only {coverage['coverage_flagged_only']}); "
+        f"compute savings {coverage['compute_savings']}"
+    )
     if args.output:
         payload = asdict(report) | {
             "hardware": hardware,
             "clip_seconds": round(len(frames) * SLOT_SECONDS, 2),
             "source": str(args.wav) if args.wav else f"synthetic:{args.synthetic}",
+            "transcripts": coverage,
         }
         args.output.write_text(json.dumps(payload, indent=2))
     return 0

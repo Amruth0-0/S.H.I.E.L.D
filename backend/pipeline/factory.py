@@ -109,7 +109,8 @@ def engine_config(cfg: Settings, pipeline_cfg: PipelineConfig) -> Dict[str, obje
     """
     return {
         "toxicity_model": cfg.PIPELINE_TOXICITY_MODEL,
-        "asr_fallback": cfg.PIPELINE_ASR_FALLBACK,
+        "asr_fallback": cfg.asr_fallback_mode,
+        "transcribe_all": cfg.PIPELINE_TRANSCRIBE_ALL,
         "vad_engine": vad_engine_name(cfg),
         "input_normalize": cfg.PIPELINE_INPUT_NORMALIZE,
         "toxicity_threshold": pipeline_cfg.toxicity_threshold,

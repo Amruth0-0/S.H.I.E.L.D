@@ -10,6 +10,8 @@ const POLL_INTERVAL_MS = 15_000;
 export interface EngineConfig {
   toxicityModel?: string;
   asrFallback?: string;
+  /** Live transcript mode (`PIPELINE_TRANSCRIBE_ALL`, D22): every utterance is transcribed. */
+  transcribeAll?: boolean;
   toxicityThreshold?: number;
   offensiveThreshold?: number;
   fusionMuteThreshold?: number;
@@ -55,6 +57,7 @@ export function parseEngineConfig(raw: unknown): EngineConfig | null {
   return {
     toxicityModel: str(c.toxicity_model),
     asrFallback: str(c.asr_fallback),
+    transcribeAll: typeof c.transcribe_all === 'boolean' ? c.transcribe_all : undefined,
     toxicityThreshold: num(c.toxicity_threshold),
     offensiveThreshold: num(c.offensive_threshold),
     fusionMuteThreshold: num(c.fusion_mute_threshold),

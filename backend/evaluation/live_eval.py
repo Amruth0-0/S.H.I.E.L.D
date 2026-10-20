@@ -33,6 +33,11 @@ Metrics (written to ``summary.json`` / ``summary.md``)
 - **Trigger rate** (triggered ÷ speech chunks, and share of clips with any
   trigger), **compute savings** = 1 − ASR calls ÷ speech chunks, also without
   the calm-speech fallback calls (``PIPELINE_ASR_FALLBACK``, D16).
+- **Transcript coverage** (D22): share of utterances (ASR windows the
+  segmenter closed) whose non-empty transcript reaches the UI as a live
+  ``transcript`` message, and the same share for the pre-D22 rule that showed
+  only emitted ``moderation_event`` messages (``flagged_only``: no clean fallback
+  transcripts), with the pipeline WER of each.
 - **Latency** p50/p95 per stage (SER per speech chunk; ASR, toxicity and
   pipeline total per decision), model time only — delivery latency through the
   WebSocket and delay buffer is ``decision_latency.py``'s job.
@@ -417,6 +422,12 @@ class ClipRun:
     """Of ``asr_calls``: untriggered utterances (calm-speech fallback, D16)."""
     asr_debounced: int = 0
     wall_ms: float = 0.0
+    utterances: int = 0
+    """ASR windows closed by the segmenter, admitted or not (D22 coverage denominator)."""
+    shown: list[str] = field(default_factory=list)
+    """Non-empty transcripts sent as live ``transcript`` messages (D22)."""
+    shown_flagged_only: list[str] = field(default_factory=list)
+    """Of ``shown``: those also emitted as ``moderation_event`` (all the UI showed before D22)."""
 
     @property
     def speech_chunks(self) -> list[ChunkResult]:
@@ -455,8 +466,10 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
         admit_request,
         asr_context_seconds,
         build_segmenter,
+        build_transcript_message,
         run_asr_request,
         run_inference_job,
+        should_emit,
     )
     from app.vad import build_vad  # noqa: PLC0415
 
@@ -484,6 +497,10 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
         result.asr_ms = decision.asr_latency_ms
         result.toxicity_ms = decision.toxicity_latency_ms
         result.total_ms = decision.total_latency_ms
+        if decision.transcript.strip() and build_transcript_message(decision, request) is not None:
+            run.shown.append(decision.transcript)
+            if should_emit(decision, request):
+                run.shown_flagged_only.append(decision.transcript)
 
     async def run_request(request) -> None:
         request = admit_request(request, pipeline, count)
@@ -533,6 +550,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     run.asr_calls = counters["asr_invocations"]
     run.asr_fallback_calls = counters["asr_fallback_invocations"]
     run.asr_debounced = counters["asr_debounced"]
+    run.utterances = counters["utterances"]
     run.wall_ms = round((time.perf_counter() - started) * 1000.0, 1)
     return run
 
@@ -594,6 +612,11 @@ async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None, 
         "wer": round(wer(ann.transcript, asr_text), 4),
         "transcript_pipeline": run.pipeline_transcript,
         "wer_pipeline": round(wer(ann.transcript, run.pipeline_transcript), 4),
+        "utterances": run.utterances,
+        "transcripts_shown": len(run.shown),
+        "transcripts_shown_flagged_only": len(run.shown_flagged_only),
+        "transcript_shown": " ".join(run.shown),
+        "transcript_shown_flagged_only": " ".join(run.shown_flagged_only),
         "audio_s": round(len(audio) / SAMPLE_RATE, 2),
         "wall_ms": run.wall_ms,
         "full_asr_ms": round(full_asr.latency_ms, 1),
@@ -667,7 +690,30 @@ def summarise(records: Sequence[dict]) -> dict:
             "asr_fallback_calls": fallback_calls,
             "savings_without_fallback": _ratio(speech - (asr_calls - fallback_calls), speech),
         },
+        "transcripts": _coverage(records),
         "latency_ms": _latency(records),
+    }
+
+
+def _coverage(records: Sequence[dict]) -> dict:
+    """Transcript coverage (D22): shown transcripts ÷ utterances, now and under the pre-D22 rule."""
+    utterances = sum(r.get("utterances", 0) for r in records)
+    shown = sum(r.get("transcripts_shown", 0) for r in records)
+    flagged = sum(r.get("transcripts_shown_flagged_only", 0) for r in records)
+    return {
+        "utterances": utterances,
+        "shown": shown,
+        "coverage": _ratio(shown, utterances),
+        "wer_shown": _round(corpus_wer((r["transcript_gt"], r.get("transcript_shown", "")) for r in records)),
+        "shown_flagged_only": flagged,
+        "coverage_flagged_only": _ratio(flagged, utterances),
+        "wer_shown_flagged_only": _round(corpus_wer(
+            (r["transcript_gt"], r.get("transcript_shown_flagged_only", "")) for r in records
+        )),
+        "clips_with_a_shown_transcript": sum(1 for r in records if r.get("transcripts_shown", 0)),
+        "clips_with_a_shown_transcript_flagged_only": sum(
+            1 for r in records if r.get("transcripts_shown_flagged_only", 0)
+        ),
     }
 
 
@@ -730,6 +776,7 @@ CSV_FIELDS = (
     "toxic_pred_pipeline", "action", "expected_actions", "action_correct", "chunks", "speech_chunks",
     "triggered_chunks", "asr_calls", "asr_fallback_calls", "asr_debounced", "any_trigger", "wer", "asr_failed",
     "transcript_gt", "transcript_asr", "transcript_pipeline", "wer_pipeline", "audio_s", "wall_ms", "full_asr_ms",
+    "utterances", "transcripts_shown", "transcripts_shown_flagged_only",
 )
 
 
@@ -800,6 +847,17 @@ def format_summary(report: dict) -> str:
         f"({m['compute']['asr_calls']} / {m['compute']['speech_chunks']}) |",
         f"| … SER-gated calls only (excluding {m['compute']['asr_fallback_calls']} calm-speech "
         f"fallback calls) | {_fmt(m['compute']['savings_without_fallback'])} |",
+    ]
+    cov = m.get("transcripts")
+    if cov:
+        lines += [
+            f"| Transcript coverage, live transcript / flagged only (pre-D22) | {_fmt(cov['coverage'])} "
+            f"({cov['shown']} / {cov['utterances']}) / {_fmt(cov['coverage_flagged_only'])} "
+            f"({cov['shown_flagged_only']} / {cov['utterances']}) |",
+            f"| WER of the shown transcripts, live transcript / flagged only | {_fmt(cov['wer_shown'])} / "
+            f"{_fmt(cov['wer_shown_flagged_only'])} |",
+        ]
+    lines += [
         "", "## Toxicity (toxic = label toxic or offensive)", "",
         "| Input | n | TP | FP | FN | TN | Precision | Recall | F1 |", "|---|---|---|---|---|---|---|---|---|",
     ]

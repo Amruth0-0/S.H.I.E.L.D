@@ -12,6 +12,7 @@ from evaluation.decision_latency import (
     muteable_fraction,
     synthetic_clip,
     to_frames,
+    transcript_coverage,
 )
 
 # Slot s finishes (enters the shell buffer) at s * 0.25 s.
@@ -68,3 +69,11 @@ def test_synthetic_clip_and_framing():
     frames = to_frames(audio)
     assert len(frames) == 12  # 3 s / 250 ms
     assert all(len(f) == SLOT_SAMPLES * 2 for f in frames)  # i16 bytes
+
+
+def test_transcript_coverage_against_segmenter_utterances():
+    shown = {"transcript_messages": 9, "transcripts_with_text": 8, "moderation_events_with_text": 2}
+    counters = {"utterances": 10, "speech_chunks": 100, "asr_invocations": 12}
+    cov = transcript_coverage(shown, counters)
+    assert (cov["coverage"], cov["coverage_flagged_only"], cov["compute_savings"]) == (0.8, 0.2, 0.88)
+    assert transcript_coverage(shown, {})["coverage"] is None
