@@ -10,9 +10,20 @@
 #   scripts/shield.sh call   [options]   solo + routing for a live call: the call
 #                                        app's microphone is SHIELD_mic
 #   scripts/shield.sh stop               stop what shield.sh started, undo routing
-#   scripts/shield.sh status             backend health, models, routing, loopback
+#   scripts/shield.sh status             backend health, models, demo profile, routing
+#
+# Live demo (docs/demo-script.md):
+#   scripts/shield.sh solo --demo        demo profile + the app hears your mic AND
+#                                        shield_in (mic loopback into shield_in)
+#   scripts/shield.sh build-reel         build datasets/raw/demo/caller_reel.wav
+#   scripts/shield.sh play-caller [wav]  play the angry-caller reel into shield_in
+#   scripts/shield.sh record             record your rehearsal lines once (arecord)
+#   scripts/shield.sh rehearse           offline check of the reel and your lines
+#                                        through the real pipeline (demo profile)
 #
 # Options:
+#   --demo             solo/call: start the backend with the demo profile (below)
+#                      and capture mic + shield_in
 #   --gain <percent>   set the default microphone's volume (190 for the AB13X
 #                      headset); the old value is restored on stop
 #   --port <n>         backend port (default 8000)
@@ -28,8 +39,9 @@
 # changes the mic volume, and puts it back).
 # Environment: SHIELD_READY_TIMEOUT (s, default 180) for the models to load,
 # SHIELD_STREAM_TIMEOUT (s, default 600) for you to press Start in the app,
-# SHIELD_STATE_DIR (default <repo>/.shield-run) for PIDs and logs.
-# Windows/macOS: follow the VB-Cable / BlackHole steps in the README.
+# SHIELD_STATE_DIR (default <repo>/.shield-run) for PIDs and logs,
+# SHIELD_DEMO_DIR (default <repo>/datasets/raw/demo) for the demo audio.
+# Windows: scripts/shield.ps1. macOS: follow the BlackHole steps in the README.
 
 set -euo pipefail
 
@@ -40,6 +52,18 @@ STATE_DIR="${SHIELD_STATE_DIR:-$REPO_ROOT/.shield-run}"
 READY_TIMEOUT="${SHIELD_READY_TIMEOUT:-180}"
 STREAM_TIMEOUT="${SHIELD_STREAM_TIMEOUT:-600}"
 SINK_OUT="shield_out"
+SINK_IN="shield_in"
+DEMO_DIR="${SHIELD_DEMO_DIR:-$REPO_ROOT/datasets/raw/demo}"
+BUILDER="$SCRIPT_DIR/demo/build_caller_reel.py"
+
+# Demo profile: environment for the backend process started with --demo (and for
+# 'rehearse'). backend/.env and the defaults in config.py stay as measured (D15,
+# D19). One entry per setting, "VAR=value|why"; add new demo settings here (e.g.
+# the live-transcript switch once it exists).
+DEMO_PROFILE=(
+  "PIPELINE_ASR_FALLBACK=always|transcribe calm speech too, so a calmly spoken insult is caught (D16)"
+  "PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true|a toxic line is masked (beep) whatever the emotion (D16)"
+)
 
 # Built-in defaults the backend refuses (backend/app/config.py).
 DEFAULT_JWT="shield_jwt_secret_key_change_in_production"
@@ -50,13 +74,15 @@ PORT=8000
 GAIN=""
 MONITOR=""
 NO_APP=0
+DEMO=0
+FILE_ARG=""
 DRY_RUN=0
 STOPPED_LAUNCHER=0
 
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 info() { echo "==> $*"; }
-usage() { sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
 usage_error() { echo "error: $*" >&2; echo "Run 'scripts/shield.sh --help' for usage." >&2; exit 2; }
 
 # Run a command, or print it in dry-run mode.
@@ -70,7 +96,7 @@ run() {
 parse_args() {
   while (( $# )); do
     case "$1" in
-      solo|call|stop|status)
+      solo|call|stop|status|play-caller|record|rehearse|build-reel)
         [[ -z "$CMD" ]] || usage_error "only one command allowed (got '$CMD' and '$1')"
         CMD="$1" ;;
       --gain)
@@ -87,16 +113,20 @@ parse_args() {
         [[ $# -ge 2 && -n "$2" ]] || usage_error "--monitor needs a sink name (see: pactl list short sinks)"
         MONITOR="$2"; shift ;;
       --no-app)  NO_APP=1 ;;
+      --demo)    DEMO=1 ;;
       --dry-run) DRY_RUN=1 ;;
       -h|--help) usage; exit 0 ;;
-      *) usage_error "unknown argument '$1'" ;;
+      -*) usage_error "unknown argument '$1'" ;;
+      *)
+        [[ "$CMD" == "play-caller" && -z "$FILE_ARG" ]] || usage_error "unknown argument '$1'"
+        FILE_ARG="$1" ;;
     esac
     shift
   done
-  [[ -n "$CMD" ]] || usage_error "missing command: solo, call, stop or status"
+  [[ -n "$CMD" ]] || usage_error "missing command: solo, call, stop, status, play-caller, record, rehearse or build-reel"
   if [[ -n "$MONITOR" && "$CMD" != "call" ]]; then usage_error "--monitor only applies to 'call'"; fi
-  if [[ -n "$GAIN" || "$NO_APP" == 1 ]] && [[ "$CMD" == "stop" || "$CMD" == "status" ]]; then
-    usage_error "--gain/--no-app only apply to 'solo' and 'call'"
+  if [[ -n "$GAIN" || "$NO_APP" == 1 || "$DEMO" == 1 ]] && [[ "$CMD" != "solo" && "$CMD" != "call" ]]; then
+    usage_error "--gain/--no-app/--demo only apply to 'solo' and 'call' (rehearse always uses the demo profile)"
   fi
 }
 
@@ -215,7 +245,7 @@ preflight() {
     fi
   fi
 
-  if [[ "$CMD" == "call" || -n "$GAIN" ]]; then
+  if [[ "$CMD" == "call" || -n "$GAIN" ]] || (( DEMO )); then
     if ! command -v pactl >/dev/null 2>&1; then
       echo "  [x] pactl not found. Fix: sudo apt install pulseaudio-utils (works with PipeWire too)."
       problems=1
@@ -242,15 +272,48 @@ is_shield_backend() { curl -s -m 3 "$(health_url)" 2>/dev/null | grep -q '"pipel
 
 backend_ready() { curl -s -m 3 "$(health_url)/ready" 2>/dev/null | grep -q '"ready": *true'; }
 
+# "VAR=value" of every demo-profile entry (the part before "|").
+demo_env() { local e; for e in "${DEMO_PROFILE[@]}"; do printf '%s\n' "${e%%|*}"; done; }
+
+demo_banner() {
+  local e
+  echo "┌──────────────────────────────────────────────────────────────────"
+  echo "│ DEMO PROFILE ON: $1"
+  for e in "${DEMO_PROFILE[@]}"; do printf '│   %-40s %s\n' "${e%%|*}" "${e#*|}"; done
+  echo "│ backend/.env and the defaults in backend/app/config.py are unchanged."
+  echo "└──────────────────────────────────────────────────────────────────"
+}
+
+# /health → "on" when the running backend uses the demo profile, "off" when not,
+# "unknown" when it does not report its engine settings.
+health_demo_state() {
+  curl -s -m 3 "$(health_url)" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    c = json.load(sys.stdin)["pipeline"]["config"]
+    on = c["asr_fallback"] == "always" and c["toxic_mask_ignores_emotion"] is True
+    print("on" if on else "off")
+except (ValueError, KeyError, TypeError):
+    print("unknown")
+' 2>/dev/null || echo unknown
+}
+
 start_backend() {
-  local pid code
+  local pid code env_args=()
+  if (( DEMO )); then mapfile -t env_args < <(demo_env); fi
   if pid=$(owned_pid backend.pid); then
+    if (( DEMO )) && [[ -z "$(state_get backend.demo)" ]]; then
+      die "the backend shield.sh started (pid $pid) runs without the demo profile; run 'scripts/shield.sh stop' first."
+    fi
     info "Backend already started by shield.sh (pid $pid); reusing it."
   else
     state_del backend.pid
     code=$(health_code)
     if [[ "$code" != "000" && -n "$code" ]]; then
       if is_shield_backend; then
+        if (( DEMO )) && [[ "$(health_demo_state)" != "on" ]]; then
+          die "the S.H.I.E.L.D. backend already on port $PORT was not started with the demo profile (it is not shield.sh's, so it is left running). Stop it, or pass --port <n> for a demo backend."
+        fi
         info "A S.H.I.E.L.D. backend not started by shield.sh is already on port $PORT; reusing it (it will not be stopped)."
       else
         die "port $PORT is in use by something that is not the S.H.I.E.L.D. backend (HTTP $code on /health). Stop it or pass --port <n>."
@@ -260,13 +323,14 @@ start_backend() {
       info "Starting backend on 127.0.0.1:$PORT (log: ${log#"$REPO_ROOT/"})"
       if (( DRY_RUN )); then
         run cd "$REPO_ROOT/backend"
-        run env HF_HUB_OFFLINE=1 setsid venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
+        run env HF_HUB_OFFLINE=1 "${env_args[@]}" setsid venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
       else
         mkdir -p "$STATE_DIR"
-        ( cd "$REPO_ROOT/backend" && exec env HF_HUB_OFFLINE=1 setsid venv/bin/uvicorn app.main:app \
+        ( cd "$REPO_ROOT/backend" && exec env HF_HUB_OFFLINE=1 "${env_args[@]}" setsid venv/bin/uvicorn app.main:app \
             --host 127.0.0.1 --port "$PORT" >>"$log" 2>&1 </dev/null ) &
         record_pid backend.pid "$!"
         state_set backend.port "$PORT"
+        if (( DEMO )); then state_set backend.demo 1; fi
       fi
     fi
   fi
@@ -349,9 +413,28 @@ have_devices() {
   ! grep -q missing <<<"$s"
 }
 
-setup_call_routing() {
-  if pactl get-default-source | grep -q '^shield_'; then
-    die "your default microphone is $(pactl get-default-source); pick your real mic as the default first."
+# Wait until the app has a stream of this kind ("playback:" or "capture:").
+wait_app_stream() {
+  if (( DRY_RUN )); then
+    echo "+ wait until the app's ${1%:} stream exists (press Start in the Live Console; timeout ${STREAM_TIMEOUT}s)"
+    return
+  fi
+  info "Sign in, open the Live Console and press Start. Waiting for the app's ${1%:} stream (up to ${STREAM_TIMEOUT}s)…"
+  local waited=0
+  while [[ -z "$(routing_status_line "$1" | sed "s/.*$1//" | tr -d '[:space:]')" ]]; do
+    (( waited < STREAM_TIMEOUT )) || die "no S.H.I.E.L.D. ${1%:} stream after ${STREAM_TIMEOUT}s; press Start in the app, then run: $2"
+    sleep 2; waited=$((waited + 2))
+  done
+}
+
+# call: the app plays into shield_out (= SHIELD_mic). --demo: the app captures
+# shield_in's monitor, which carries the real mic (loopback) plus whatever
+# play-caller plays into shield_in, all digital.
+setup_routing() {
+  local mic
+  mic=$(pactl get-default-source)
+  if [[ "$mic" == shield_* ]]; then
+    die "your default microphone is $mic; pick your real mic as the default first."
   fi
   if have_devices; then
     info "Virtual devices already exist (created elsewhere; left in place on stop)."
@@ -359,19 +442,36 @@ setup_call_routing() {
     run bash "$ROUTING" up
     state_set routing.created 1
   fi
+  if (( DEMO )); then add_mic_loopback "$mic"; fi
 
-  if (( DRY_RUN )); then
-    echo "+ wait until the app's playback stream exists (press Start in the Live Console; timeout ${STREAM_TIMEOUT}s)"
-  else
-    info "Sign in, open the Live Console and press Start. Waiting for the app's playback stream (up to ${STREAM_TIMEOUT}s)…"
-    local waited=0
-    while [[ -z "$(routing_status_line 'playback:' | sed 's/.*playback://' | tr -d '[:space:]')" ]]; do
-      (( waited < STREAM_TIMEOUT )) || die "no S.H.I.E.L.D. playback stream after ${STREAM_TIMEOUT}s; press Start in the app, then run: scripts/setup_virtual_sink.sh speak"
-      sleep 2; waited=$((waited + 2))
-    done
+  if [[ "$CMD" == "call" ]]; then
+    wait_app_stream "playback:" "scripts/setup_virtual_sink.sh speak"
+    run bash "$ROUTING" speak
+    add_loopback
   fi
-  run bash "$ROUTING" speak
-  add_loopback
+  if (( DEMO )); then
+    wait_app_stream "capture:" "scripts/setup_virtual_sink.sh listen"
+    if (( DRY_RUN )); then run bash "$ROUTING" listen; else
+      bash "$ROUTING" listen >/dev/null
+      info "The app now captures $SINK_IN (your mic + the caller reel)."
+    fi
+  fi
+}
+
+add_mic_loopback() {  # $1 = real microphone
+  local id
+  id=$(state_get demo_loopback.id)
+  if [[ -n "$id" ]] && pactl list short modules | awk '{print $1}' | grep -qx "$id"; then
+    info "Mic loopback already loaded (module $id)."; return
+  fi
+  info "Mic loopback: $1 → $SINK_IN (the app hears your voice and the caller reel together)"
+  if (( DRY_RUN )); then
+    run pactl load-module module-loopback source="$1" sink="$SINK_IN" latency_msec=30 source_dont_move=true sink_dont_move=true
+    return
+  fi
+  id=$(pactl load-module module-loopback source="$1" sink="$SINK_IN" latency_msec=30 \
+    source_dont_move=true sink_dont_move=true)
+  state_set demo_loopback.id "$id"
 }
 
 add_loopback() {
@@ -424,6 +524,13 @@ cleanup() {
     fi
     state_del loopback.id; did=1
   fi
+  id=$(state_get demo_loopback.id)
+  if [[ -n "$id" ]]; then
+    if pactl list short modules 2>/dev/null | awk '{print $1}' | grep -qx "$id"; then
+      run pactl unload-module "$id" && info "Removed mic loopback (module $id)"
+    fi
+    state_del demo_loopback.id; did=1
+  fi
   [[ -z "$(state_get app.pid)" ]] || did=1
   stop_pid app.pid "desktop app"
   if [[ -n "$(state_get routing.created)" ]]; then
@@ -432,7 +539,7 @@ cleanup() {
   fi
   [[ -z "$(state_get backend.pid)" ]] || did=1
   stop_pid backend.pid "backend"
-  state_del backend.port
+  state_del backend.port; state_del backend.demo
   src=$(state_get gain.source); old=$(state_get gain.old)
   if [[ -n "$src" && -n "$old" ]]; then
     run pactl set-source-volume "$src" "${old}%" && info "Restored $src volume to ${old}%"
@@ -460,14 +567,18 @@ cmd_stop() {
 # ─── status ───────────────────────────────────────────────────────────────────
 
 cmd_status() {
-  local pid code port
+  local pid code port loops
   port=$(state_get backend.port); [[ -n "$port" ]] && PORT="$port"
   echo "== backend (port $PORT)"
   code=$(health_code)
   if [[ "$code" == "000" || -z "$code" ]]; then
     echo "  not running"
   else
-    if pid=$(owned_pid backend.pid); then echo "  started by shield.sh (pid $pid)"; else echo "  not started by shield.sh"; fi
+    if pid=$(owned_pid backend.pid); then
+      echo "  started by shield.sh (pid $pid)$([[ -n "$(state_get backend.demo)" ]] && echo ' with --demo')"
+    else
+      echo "  not started by shield.sh"
+    fi
     curl -s -m 3 "$(health_url)" | python3 -c '
 import json, sys
 try:
@@ -484,6 +595,11 @@ for name, m in p.get("models", {}).items():
     if m.get("error"):
         line += " - " + str(m["error"])
     print(line)
+c = p.get("config") or {}
+if "asr_fallback" in c:
+    on = c.get("asr_fallback") == "always" and c.get("toxic_mask_ignores_emotion") is True
+    print("  demo profile %s (asr_fallback=%s, toxic_mask_ignores_emotion=%s)"
+          % ("ON" if on else "off", c.get("asr_fallback"), c.get("toxic_mask_ignores_emotion")))
 ' 2>/dev/null || echo "  HTTP $code (python3 needed to show models)"
   fi
   echo "== desktop app"
@@ -492,8 +608,14 @@ for name, m in p.get("models", {}).items():
     echo "== routing: pactl / audio server unavailable"; return 0
   fi
   bash "$ROUTING" status | sed 's/^==/== routing:/'
+  echo "== mic loopback (--demo)"
+  loops=$(pactl list short modules | grep -E "module-loopback.*sink=$SINK_IN( |$)" || true)
+  if [[ -n "$loops" ]]; then
+    while read -r id _ args; do echo "  module $id: $args"; done <<<"$loops"
+  else
+    echo "  none"
+  fi
   echo "== earphone loopback"
-  local loops
   loops=$(pactl list short modules | grep -E "module-loopback.*source=$SINK_OUT\.monitor" || true)
   if [[ -n "$loops" ]]; then
     while read -r id _ args; do echo "  module $id: $args"; done <<<"$loops"
@@ -536,6 +658,12 @@ next_steps() {
   else
     echo " Speak: the Live Console shows each decision; the censored copy plays on your default output."
   fi
+  if (( DEMO )); then
+    echo " Angry caller: scripts/shield.sh play-caller   (plays the recorded reel into SHIELD_in)"
+    echo " If you press Stop/Start in the app, re-route its capture: scripts/setup_virtual_sink.sh listen"
+    echo " Feedback: the censored copy on the speakers must not reach your mic (it would be"
+    echo " moderated again 3 s later). Use a headset/close mic, or keep the speaker away and low."
+  fi
   echo " No decisions? Watch Input level: the bar must pass the amber mark (raise --gain)."
   echo " Status: scripts/shield.sh status    Stop: Ctrl+C here or scripts/shield.sh stop"
   echo "────────────────────────────────────────────────────────────────"
@@ -557,12 +685,72 @@ cmd_run() {
     trap 'exit 130' INT TERM
   fi
 
+  if (( DEMO )); then demo_banner "backend started for this run only"; fi
   if [[ -n "$GAIN" ]]; then set_gain; fi
   start_backend
   (( NO_APP )) || start_app
-  if [[ "$CMD" == "call" ]]; then setup_call_routing; fi
+  if [[ "$CMD" == "call" ]] || (( DEMO )); then setup_routing; fi
   next_steps
   wait_foreground
+}
+
+# ─── live-demo helpers ────────────────────────────────────────────────────────
+
+cmd_build_reel() {
+  command -v python3 >/dev/null 2>&1 || die "python3 not found"
+  run python3 "$BUILDER" --out "$DEMO_DIR/caller_reel.wav"
+}
+
+cmd_play_caller() {
+  local file="${FILE_ARG:-$DEMO_DIR/caller_reel.wav}" cues
+  [[ -f "$file" ]] || die "$file not found; build it with: scripts/shield.sh build-reel"
+  command -v paplay >/dev/null 2>&1 || die "paplay not found. Fix: sudo apt install pulseaudio-utils"
+  pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$SINK_IN" \
+    || die "$SINK_IN does not exist; start the demo first: scripts/shield.sh solo --demo"
+  cues="${file%.wav}_cues.txt"
+  if [[ -f "$cues" ]]; then
+    info "Cue sheet (${cues#"$REPO_ROOT/"}):"
+    grep -v '^#' "$cues" | tail -n +2 | awk -F'\t' '{printf "  %6s s  expect %-9s %s: \"%s\"\n", $1, $3, $4, $6}'
+  fi
+  info "Playing ${file#"$REPO_ROOT/"} into $SINK_IN (digital, never speaker-to-mic)."
+  info "The app must capture $SINK_IN: started with --demo, or scripts/setup_virtual_sink.sh listen."
+  run paplay --device="$SINK_IN" "$file"
+}
+
+cmd_record() {
+  local tmp i=0 lines=() takes=() line
+  command -v arecord >/dev/null 2>&1 || die "arecord not found. Fix: sudo apt install alsa-utils"
+  command -v python3 >/dev/null 2>&1 || die "python3 not found"
+  mapfile -t lines < <(python3 "$BUILDER" presenter --list)
+  (( ${#lines[@]} )) || die "could not read the presenter lines from $BUILDER"
+  gain_hint
+  if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
+    info "Recording from $(pactl get-default-source) at $(pactl get-source-volume "$(pactl get-default-source)" | grep -oE '[0-9]+%' | head -n1)."
+  fi
+  info "Say each line in your normal, calm voice, as you will on stage. 5 s per line."
+  if (( DRY_RUN )); then tmp="$STATE_DIR/record-takes"; else
+    mkdir -p "$STATE_DIR"; tmp=$(mktemp -d "$STATE_DIR/record-takes.XXXXXX")
+  fi
+  for line in "${lines[@]}"; do
+    i=$((i + 1)); takes+=("$tmp/take$i.wav")
+    if (( ! DRY_RUN )); then read -r -p "Line $i: press Enter, then say: \"$line\" " _; fi
+    run arecord -q -f S16_LE -r 16000 -c 1 -d 5 "$tmp/take$i.wav"
+  done
+  run python3 "$BUILDER" presenter --out "$DEMO_DIR/presenter_lines.wav" "${takes[@]}"
+  (( DRY_RUN )) || rm -rf "$tmp"
+  info "Next: scripts/shield.sh rehearse"
+}
+
+cmd_rehearse() {
+  local env_args
+  mapfile -t env_args < <(demo_env)
+  [[ -x "$REPO_ROOT/backend/venv/bin/python" ]] \
+    || die "backend/venv missing. Fix: README → Getting Started step 2."
+  [[ -f "$DEMO_DIR/caller_reel.wav" ]] || die "no caller reel yet; build it with: scripts/shield.sh build-reel"
+  demo_banner "offline rehearsal (no server, no audio devices)"
+  run cd "$REPO_ROOT/backend"
+  run env HF_HUB_OFFLINE=1 PIPELINE_MODE=real "${env_args[@]}" PYTHONPATH="$REPO_ROOT:$REPO_ROOT/backend" \
+    venv/bin/python "$SCRIPT_DIR/demo/rehearse.py" --demo-dir "$DEMO_DIR"
 }
 
 main() {
@@ -571,6 +759,10 @@ main() {
     solo|call) cmd_run ;;
     stop) cmd_stop ;;
     status) cmd_status ;;
+    build-reel) cmd_build_reel ;;
+    play-caller) cmd_play_caller ;;
+    record) cmd_record ;;
+    rehearse) cmd_rehearse ;;
   esac
 }
 
