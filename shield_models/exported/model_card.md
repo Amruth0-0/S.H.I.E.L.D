@@ -9,7 +9,7 @@ source are listed as **not yet measured**. The SER model and the original Jigsaw
 outside this repository; the spoken toxicity model (Model 3, the default) was fine-tuned by
 `shield_models/training/train_toxicity.py` (see [Reproducibility](#reproducibility)).
 
-Card version 2.2 (2026-10-11): adds the identity-term [Bias audit](#bias-audit-identity-terms-2026-10-11). Version 2.1 (2026-10-10) added Model 3 (spoken toxicity). Version 2.0 (2026-10-09) replaced 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
+Card version 2.3 (2026-10-20): adds the [binary SER aggression gate](#binary-aggression-gate-default-since-d24), now the default SER head. Version 2.2 (2026-10-11) added the identity-term [Bias audit](#bias-audit-identity-terms-2026-10-11). Version 2.1 (2026-10-10) added Model 3 (spoken toxicity). Version 2.0 (2026-10-09) replaced 1.1.0, whose SER figures (CNN+LSTM, 87.2 %, < 25 ms), toxicity latency
 figures and listed `.h5` / `.keras` files had no source artifact.
 
 ---
@@ -24,6 +24,7 @@ figures and listed `.h5` / `.keras` files had no source artifact.
 | Training data | RAVDESS + TESS; augmented with white noise (5/10/20 dB) and a cheap-microphone model (training audio only) |
 | Selected head | `aug` (chosen on validation, clean + degraded) |
 | Files | `ser_w2v_full_int8.onnx` (58 MB, deployed) and `ser_w2v_full.onnx` (126 MB, fallback): single file, raw audio → logits, normalisation + backbone + head inside; `ser_w2v_meta.json`. Git LFS (`git lfs pull`) |
+| Default head (D24) | `ser_w2v_binary_full_int8.onnx` (58 MB, int8 only) + `ser_w2v_binary_meta.json`: same backbone, two-output head (`non_aggressive` / `aggressive`), trained by `train_ser.py --binary --crop-copies 4` on RAVDESS + TESS + 30 CREMA-D actors. `PIPELINE_SER_MODEL=binary`, 1.0 s window, P(aggressive) ≥ 0.85. Results: `ser_w2v_binary_evaluation.json`; see [below](#binary-aggression-gate-default-since-d24). The 7-emotion figures in this section are for `whole` (`PIPELINE_SER_MODEL=whole`) |
 | Alternative head | `ser_w2v_short_full_int8.onnx` (58 MB, int8 only) + `ser_w2v_short_meta.json`: same backbone, head re-trained by `train_ser.py --crop-copies 4 --variants crop` (adds 0.5–1 s crops). `PIPELINE_SER_MODEL=short`; not the default (decisions.md D17). Results: `ser_w2v_short_evaluation.json` (validation only) |
 | Sources | `shield_models/ser/docs/decisions_log_entry.md`, `ser_w2v_evaluation.json`, `ser_w2v_latency.json`, `layer_sweep_results.csv` |
 
@@ -111,6 +112,46 @@ thread. Backbone + head, layer 3.
 The original 30 ms target is **not met** in any configuration. The revised budget in the decisions log is
 p95 ≤ 700 ms for a 1 s window, to be re-measured on the demo machine. These figures are not from the demo
 machine.
+
+### Binary aggression gate (default since D24)
+
+The gate only needs "aggressive or not", so this head has two outputs:
+`aggressive` = angry, disgust or fearful; `non_aggressive` = the rest. The
+backbone and recipe are as above (frozen wav2vec2 layer 3, mean+std pooling,
+MLP, 2 degraded copies and 4 short crops per clip). The head was selected by
+mean validation balanced accuracy: `crop` 0.779, `aug` 0.746, `clean` 0.700.
+
+| Field | Value |
+|-------|-------|
+| Training data | RAVDESS + TESS `train` (3 091 clips) + CREMA-D, 30 actors not in the live test set (2 460 clips) |
+| Validation | CREMA-D, 11 other non-test actors (890 clips) + RAVDESS/TESS `val` (484) |
+| Operating point | 1.0 s window, P(aggressive) ≥ 0.85, T = 1.0; chosen on validation under a rule fixed in advance (decisions.md D24) |
+| Files | `ser_w2v_binary_full_int8.onnx`, `ser_w2v_binary_meta.json` (`trigger_labels`, `window_seconds`), `ser_w2v_binary_evaluation.json` |
+
+**Test split** (RAVDESS + TESS `test`, 664 clips, int8, argmax; computed once, never used for selection;
+`ser_w2v_binary_evaluation.json` → `test_ravdess_tess_once`):
+
+| Condition | Accuracy | Balanced accuracy | RAVDESS only (300) |
+|---|---|---|---|
+| Clean | 94.6 % | 93.9 % | 88.0 % |
+| White noise 10 dB | 91.1 % | 91.7 % | 80.7 % |
+| Simulated cheap mic | 91.4 % | 91.0 % | 83.3 % |
+| Noise + mic | 89.2 % | 89.8 % | 76.0 % |
+
+**Live gate on validation** (`live_trigger.py`, live chunking, mean of clean and degraded audio):
+
+| Head | Calm false triggers, CREMA-D val actors | Recall, CREMA-D val actors | Calm false triggers, RAVDESS/TESS val | Recall, RAVDESS/TESS val |
+|---|---|---|---|---|
+| `whole` @0.50, 1.5 s | 56.3 % | 75.5 % | 38.0 % | 97.3 % |
+| **`binary` @0.85, 1.0 s** | **37.2 %** | 73.6 % | **12.3 %** | **98.8 %** |
+
+**Frozen live test set** (584 clips, report only): calm CREMA-D sentences allowed rise from 16 / 50 to
+31 / 50, and CREMA-D clips classified aggressive-vs-not rise from 57.0 % to 74.7 %. SER triggers fall from
+84.3 % to 74.0 % of clips. MuTox insults masked or muted: 41 / 134 (43 with `whole`), with no false
+positives. Full table: decisions.md D24.
+
+**Limits.** The data is still acted speech only. On degraded CREMA-D validation audio the gate catches 58 %
+of aggressive clips. The CREMA-D sentences also occur in the live test set (its speakers do not).
 
 ### Earlier SER models (baselines, not deployed)
 

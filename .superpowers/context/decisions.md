@@ -29,6 +29,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D21 | 2026-10-17 | WebRTC VAD (mode 0) replaces the silent fixed-RMS fallback; adaptive energy fallback; Whisper input normalization kept off | — |
 | D22 | 2026-10-20 | Live transcript: every transcribed utterance sent as a `transcript` line; `PIPELINE_TRANSCRIBE_ALL` opt-in; clean lines not stored; hallucination guard unchanged | — |
 | D23 | 2026-10-20 | Streaming partial transcripts (`PIPELINE_PARTIAL_ASR`) shipped as an option, off by default | — |
+| D24 | 2026-10-20 | Binary SER aggression gate trained with CREMA-D becomes the default SER head (`binary`, 1.0 s window, threshold 0.85) | — |
 
 ---
 
@@ -910,6 +911,111 @@ re-run is the next step: `partials_d23/run.sh lat_off lat_partial eval_partial`
 (results in `datasets/raw/live_eval/partials_d23/`, gitignored). Raising
 `PIPELINE_PARTIAL_MIN_SECONDS` or the interval trades early decisions for CPU.
 That was not tuned here.
+
+---
+
+## D24. Binary SER aggression gate (default)
+
+**Problem.** The 7-emotion SER head (D2) was trained on RAVDESS and TESS, about
+4.2 k acted clips from 26 speakers. On unseen CREMA-D actors it is close to
+chance: 21% clip accuracy on the frozen set, and only 16 of 50 calm sentences
+allowed after D21. The gate only needs one decision, "aggressive or not", but
+the head spends its capacity on seven classes.
+
+**Decision.** `PIPELINE_SER_MODEL` defaults to `binary`
+(`ser_w2v_binary_full_int8.onnx` + `ser_w2v_binary_meta.json`): the same frozen
+wav2vec2 layer-3 backbone with a two-output head (`non_aggressive`,
+`aggressive` = angry, disgust or fearful). It triggers when
+P(aggressive) ≥ **0.85** on a **1.0 s** window. Both values are in its metadata,
+and the factory uses them unless `PIPELINE_SER_AGGRESSION_THRESHOLD` or
+`PIPELINE_SER_WINDOW_SECONDS` is set explicitly. The 7-emotion heads keep 0.50
+and 1.5 s (D14, D15). `whole` and `short` stay selectable. To restore the
+pre-D24 behaviour, set `PIPELINE_SER_MODEL=whole`.
+
+**Training** (`train_ser.py --binary --crop-copies 4`, seed 42, backbone frozen
+as before):
+- Data: RAVDESS + TESS `train` (3 091 clips) and CREMA-D `train`: 30 of the 41
+  actors outside the live test set, 2 460 clips (`datasets.md` → *CREMA-D
+  training split*). The other 11 actors (890 clips) are validation. None of the
+  50 live-test actors was downloaded or used.
+- The recipe is unchanged otherwise: 2 degraded copies and 4 short crops per
+  clip, head variants `clean` / `aug` / `crop`, early stopping on mean
+  validation balanced accuracy (clean, degraded, 0.5 s and 1 s windows).
+  `crop` won (0.779 against 0.746 for `aug`).
+- RAVDESS/TESS `test`, computed once and not used for any choice: binary
+  accuracy 94.6% clean and 89.2% with mic + noise (RAVDESS alone: 88.0% and 76.0%).
+- Feature extraction now checkpoints every 200 clips and resumes after an
+  interruption with identical features. The run survived two laptop reboots
+  this way.
+
+**Selection** (rule fixed on 2026-10-18, before any binary result was seen;
+`live_trigger.py` replay, int8, T = 1.0, `single` rule, validation only):
+- V1 = the 11 CREMA-D validation actors (890 clips); V2 = RAVDESS + TESS `val`
+  (484). Each rate is the mean of clean and degraded audio.
+- Among windows 1.0 / 1.5 s and thresholds 0.30–0.90, take the lowest V1 calm
+  false-trigger rate with V1 recall ≥ the current gate's − 2 points and
+  V2 recall ≥ 90%.
+- `binary` becomes the default only if that cell has fewer V1 false triggers
+  than the current gate and V2 false triggers no more than 5 points higher.
+
+| Head, window, threshold | V1 false trigger, calm (clean / degraded) | V1 recall, angry/disgust/fearful (clean / degraded) | V2 false trigger | V2 recall |
+|---|---|---|---|---|
+| `whole`, 1.5 s, 0.50 (D15 default) | 56.3% (76.7 / 35.9) | 75.5% (86.4 / 64.7) | 38.0% | 97.3% |
+| `whole`, 1.5 s, 0.70 | 21.1% (35.0 / 7.1) | 40.8% (57.5 / 24.1) | 14.5% | 87.3% |
+| `binary`, 1.5 s, 0.80 | 38.6% (52.1 / 25.1) | 74.3% (86.4 / 62.3) | 11.6% | 98.5% |
+| **`binary`, 1.0 s, 0.85 (chosen)** | **37.2% (52.5 / 21.9)** | **73.6% (88.8 / 58.3)** | **12.3%** | **98.8%** |
+| `binary`, 1.0 s, 0.80 | 42.1% (58.3 / 25.8) | 76.7% (91.2 / 62.1) | 13.6% | 99.0% |
+
+The binary gate cuts calm false triggers by about a third on unseen CREMA-D
+actors (56.3% → 37.2%) and by two thirds on RAVDESS/TESS (38.0% → 12.3%) at
+nearly the same recall. Raising the old head's threshold does not do this:
+at 0.70 it loses almost half its recall. The 1.5 s / 0.80 cell is within
+noise of the chosen one (about ±5 points per rate); the rule broke the tie.
+Full grids: `shield_models/exported/ser_w2v_binary_evaluation.json`.
+
+**Frozen 584-clip set** (`live_eval.py`, report only, nothing tuned; both rows
+on the same commit with faster-whisper `tiny.en`, spoken toxicity, WebRTC VAD,
+fallback `idle`; results in `datasets/raw/live_eval/ser_d24/`, git-ignored).
+The `whole` row reproduces D21 "after, 0 dB" exactly.
+
+| Measure | `whole` @0.50, 1.5 s | **`binary` @0.85, 1.0 s** |
+|---|---|---|
+| SER trigger rate per speech chunk / per clip | 37.0% / 84.3% | **29.9% / 74.0%** |
+| Calm CREMA-D sentences allowed | 16 / 50 | **31 / 50** |
+| Angry CREMA-D sentences warned | 43 / 50 | **48 / 50** |
+| CREMA-D clips, aggressive vs not (clip argmax, 300) | 57.0% | **74.7%** (recall 81.3%, calm 68.0%) |
+| MuTox toxic clips masked or muted | **43 / 134** | 41 / 134 |
+| MuTox clean clips masked or muted | 0 / 150 | 0 / 150 |
+| CREMA-D clips masked or muted | 0 / 300 | 0 / 300 |
+| Pipeline toxicity P / R / F1 | 1.000 / 0.321 / 0.486 | 1.000 / 0.321 / 0.486 |
+| ASR calls (calm-speech fallback) | 740 (174) | 740 (250) |
+| Compute savings, all calls / SER-gated only | 88.9% / 91.5% | 88.9% / **92.7%** |
+| Expected-action accuracy | 77.4% | **80.5%** |
+| SER latency p50 / p95 (ms) | 47.5 / 69.2 | 36.4 / 58.9 |
+
+**Result.** The gate does what it is for: calm speech is allowed far more often
+(31 against 16 of 50) and angry speech is caught more often (48 against 43 of 50).
+Toxicity detection is unchanged: the same 43 insults are found in the
+transcripts. Two of them now get `warn` instead of `mask`. In both, the
+utterance did not trigger SER and was transcribed by the calm-speech fallback
+(D16). The fallback's emotion term is P(aggressive), and the binary head
+gives calm-sounding speech a lower value than the old head's
+P(angry | disgust | fearful). So 0.4 × emotion + 0.6 × P(toxic) stays under
+the 0.55 mask band. The D15 rule (≥ 60% of insults masked or muted) is still
+far away; it is limited by toxicity recall (D16, D18), not by the gate.
+`PIPELINE_TOXIC_MASK_IGNORES_EMOTION` (D16 C) masks a `toxic` label whatever
+the emotion. It was not measured here and stays off.
+
+**Trade-offs.**
+- The labels the backend reports change from seven emotions to `aggressive` /
+  `non_aggressive`. The frontend shows unknown labels as plain text (no emoji,
+  not in the emotion chart). Dashboards that relied on per-emotion counts need
+  `PIPELINE_SER_MODEL=whole`.
+- CREMA-D shares its 12 sentences with the live test set, and 30 of its
+  non-test actors are now training speakers. The live set's speakers are
+  still unseen, but its sentences are not.
+- Not re-measured: decision latency on the 1 480 s stream (`decision_latency.py`).
+  The shorter window makes SER cheaper per chunk, so it should not get worse.
 
 ---
 

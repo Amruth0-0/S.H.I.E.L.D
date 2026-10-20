@@ -228,6 +228,31 @@ acted sentences, which SER now hears in full (limitation 2).
 
 ---
 
+# Binary SER Gate (D24, 2026-10-20)
+
+The default SER head is now a two-class aggression gate (`binary`, 1.0 s
+window, P(aggressive) ≥ 0.85), also trained on 30 CREMA-D actors outside the
+live test set. Its window and threshold were chosen on validation only
+(`decisions.md` D24). Frozen set, report only, same commit for both rows:
+
+| Measure | `whole` @0.50, 1.5 s (D21) | `binary` @0.85, 1.0 s |
+|---|---|---|
+| CREMA-D calm allowed | 16 / 50 | **31 / 50** |
+| CREMA-D angry warned | 43 / 50 | **48 / 50** |
+| SER trigger rate per chunk / per clip | 37.0% / 84.3% | **29.9% / 74.0%** |
+| MuTox toxic masked or muted | **43 / 134** | 41 / 134 |
+| MuTox clean masked or muted | 0 / 150 | 0 / 150 |
+| Pipeline toxicity F1 | 0.486 | 0.486 |
+| Compute savings, all / SER-gated | 88.9% / 91.5% | 88.9% / **92.7%** |
+| Expected-action accuracy | 77.4% | **80.5%** |
+
+Calm acted speech is allowed about twice as often, at the cost of two insults
+that drop from `mask` to `warn`. Both were heard by the calm-speech fallback,
+whose emotion term is now the lower P(aggressive). Toxicity detection itself
+is unchanged.
+
+---
+
 # Limitations
 
 1. **Calm-voiced abuse is transcribed only when the CPU is free.** ASR runs on
@@ -239,11 +264,14 @@ acted sentences, which SER now hears in full (limitation 2).
    false positive (compute savings 90.6% → 86.5%).
    Even then most natural insults pass, because the toxicity model labels their
    transcripts safe (38.8% recall on ground-truth text).
-2. **SER trained on acted speech.** RAVDESS and TESS contain a few dozen actors
-   reading fixed sentences. On CREMA-D accuracy is near chance, so the SER gate acts
-   mostly as a loudness and arousal detector. Since D21 the VAD passes whole quiet
-   sentences, and 34 of 50 calm CREMA-D sentences get `warn`, against 21 before.
-   Before D21 many of them were never heard, so they were "allowed" by accident.
+2. **SER trained on acted speech.** All SER training data is acted: RAVDESS,
+   TESS and, since D24, 30 CREMA-D actors, all reading fixed sentences. The
+   7-emotion head is near chance on CREMA-D. The binary gate (D24) separates
+   aggressive from calm speech better: 74.7% on the frozen CREMA-D clips, against
+   57.0% for the old head mapped the same way. Still, 19 of 50 calm sentences get
+   `warn`, and on degraded validation audio it catches only 58% of aggressive
+   clips. Spontaneous speech is untested, because MuTox has no emotion labels. The
+   CREMA-D sentences are shared with the live test set, but its speakers are not.
 3. **Identity-term bias.** Audited on 2026-10-11 (`model_card.md`, *Bias audit*,
    PR #68).
    - The default spoken model is much less biased than the Jigsaw model it

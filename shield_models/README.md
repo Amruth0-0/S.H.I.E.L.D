@@ -223,6 +223,18 @@ python -m shield_models.preprocessing.ser_datasets manifest \
 python -m shield_models.training.train_ser --manifest datasets/metadata/ser_manifest.csv \
     --data-root datasets/raw --out-dir runs/ser/v2
 
+# 3b. Binary aggression gate (D24): RAVDESS + TESS + CREMA-D (30 train actors), 2-output head;
+#     the threshold/window are then chosen with live_trigger on the validation split
+python -m shield_models.preprocessing.ser_datasets cremad-split --out datasets/metadata/ser_cremad_split.csv
+python -m shield_models.training.train_ser --binary --crop-copies 4 \
+    --manifest datasets/metadata/ser_manifest.csv datasets/metadata/ser_cremad_split.csv \
+    --data-root datasets/raw --out-dir runs/ser/binary --features-dir runs/ser/features
+python -m shield_models.ser.live_trigger \
+    --manifest datasets/metadata/ser_cremad_split.csv datasets/metadata/ser_manifest.csv \
+    --model runs/ser/binary/ser_w2v_full_int8.onnx --windows 1.0 1.5 \
+    --thresholds 0.30 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 \
+    --out runs/ser/lt_binary.json
+
 # 4. Re-calibrate any SER ONNX on the validation split only
 python -m shield_models.ser.calibrate_thresholds --manifest datasets/metadata/ser_manifest.csv \
     --model shield_models/exported/ser_w2v_full_int8.onnx --out runs/ser/thresholds.json
