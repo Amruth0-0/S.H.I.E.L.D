@@ -11,14 +11,20 @@ One self-contained ONNX graph per head variant and precision:
 
     raw 16 kHz float32 audio ──► ser_w2v_full_int8.onnx          (variant "whole", default; fp32: ser_w2v_full.onnx)
                                  ser_w2v_short_full_int8.onnx    (variant "short")
+                                 ser_w2v_binary_full_int8.onnx   (variant "binary")
         [wav2vec2-base layer 3 ─► mean+std pool ─► z-normalise ─► MLP head]
-    ──► 7 logits ──► logits / T ──► softmax
+    ──► 7 logits (2 for "binary") ──► logits / T ──► softmax
 
 Both variants share the frozen backbone and recipe (``train_ser.py``); "whole"
 was trained on whole clips only, "short" also on 0.5–1 s crops.  "short" is
 better on short validation windows but fires on far more calm speech on the
 live test set, so it is not the default (decisions.md D17).  Each variant has its own
 metadata (``ser_w2v_short_meta.json`` / ``ser_w2v_meta.json``).
+
+"binary" is the aggression gate of decisions.md D24: the same backbone with a
+two-output head (``non_aggressive`` / ``aggressive``), trained on RAVDESS, TESS
+and CREMA-D.  Its metadata lists ``trigger_labels: ["aggressive"]``, so the
+trigger score is P(aggressive) instead of max P(angry, disgust, fearful).
 
 No Hugging Face download is needed; the backbone is inside the ONNX file.
 
@@ -29,8 +35,8 @@ module cannot tell clean from degraded audio, and the threshold is only
 valid at the temperature it was chosen with.
 
 The trigger is emotion-aware: it fires when the probability of any
-aggression-related emotion (angry, disgust, fearful) reaches
-``anger_threshold``, not when *any* emotion is confident.
+aggression-related label (``meta["trigger_labels"]``, by default angry,
+disgust, fearful) reaches ``anger_threshold``, not when *any* label is confident.
 
 There is no mock fallback: missing weights, Git LFS pointers or a missing
 onnxruntime raise :class:`ModelUnavailableError` at construction time.
@@ -70,7 +76,10 @@ SHORT_META_PATH = EXPORTED_DIR / "ser_w2v_short_meta.json"
 WHOLE_MODEL_PATH = EXPORTED_DIR / "ser_w2v_full_int8.onnx"
 WHOLE_FALLBACK_PATH = EXPORTED_DIR / "ser_w2v_full.onnx"
 WHOLE_META_PATH = EXPORTED_DIR / "ser_w2v_meta.json"
-MODEL_VARIANTS = ("whole", "short")
+#   binary — two-class aggression gate, also trained on CREMA-D; see D24
+BINARY_MODEL_PATH = EXPORTED_DIR / "ser_w2v_binary_full_int8.onnx"
+BINARY_META_PATH = EXPORTED_DIR / "ser_w2v_binary_meta.json"
+MODEL_VARIANTS = ("whole", "short", "binary")
 DEFAULT_VARIANT = "whole"
 
 SAMPLE_RATE = 16_000
@@ -88,6 +97,8 @@ def variant_files(variant: str) -> Tuple[List[Path], Path]:
     """Weight candidates and metadata path of a head variant."""
     if variant == "short":
         return [SHORT_MODEL_PATH], SHORT_META_PATH
+    if variant == "binary":
+        return [BINARY_MODEL_PATH], BINARY_META_PATH
     if variant == "whole":
         return [WHOLE_MODEL_PATH, WHOLE_FALLBACK_PATH], WHOLE_META_PATH
     raise ValueError(f"Unknown SER model variant '{variant}'; use one of {list(MODEL_VARIANTS)}.")
@@ -101,7 +112,7 @@ class SERInference:
             ``variant``'s weights.
         meta_path: JSON metadata (labels, temperatures, anger_threshold).
             Defaults to ``variant``'s metadata.
-        variant: ``"whole"`` (default) or ``"short"``; see ``MODEL_VARIANTS``.
+        variant: ``"whole"`` (default), ``"short"`` or ``"binary"``; see ``MODEL_VARIANTS``.
         trigger_threshold: Aggression probability needed to trigger. Defaults
             to the calibrated ``anger_threshold`` from the metadata.
         temperature_condition: Key into ``meta["temperature"]``. Defaults to
@@ -155,7 +166,12 @@ class SERInference:
                 "the trigger rate will differ from the calibrated one.",
                 condition, self.temperature, self.trigger_threshold, threshold_condition,
             )
-        self._trigger_indices = [self.emotions.index(e) for e in TRIGGER_EMOTIONS if e in self.emotions]
+        self.trigger_labels = tuple(self.meta.get("trigger_labels", TRIGGER_EMOTIONS))
+        self._trigger_indices = [self.emotions.index(e) for e in self.trigger_labels if e in self.emotions]
+        if not self._trigger_indices:
+            raise ModelUnavailableError(
+                f"None of the trigger labels {list(self.trigger_labels)} is in {self.emotions}."
+            )
 
         self._session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
         self._input_name = self._session.get_inputs()[0].name
@@ -171,7 +187,7 @@ class SERInference:
 
         logger.info(
             "SERInference ready: %s T(%s)=%.3f trigger=%.2f on %s",
-            self.model_path.name, condition, self.temperature, self.trigger_threshold, TRIGGER_EMOTIONS,
+            self.model_path.name, condition, self.temperature, self.trigger_threshold, self.trigger_labels,
         )
 
     def predict(self, waveform: np.ndarray, sample_rate: int = SAMPLE_RATE) -> Dict[str, Any]:

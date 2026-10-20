@@ -32,10 +32,21 @@ Pipeline (``SERTrainer.train``)::
 Outputs go to ``--out-dir`` (default ``runs/ser/<timestamp>``), never straight
 into ``shield_models/exported``; copy the files there after review.
 
+Binary aggression gate (``--binary``, decisions.md D24): the same backbone and
+recipe, but the head has two outputs (``BINARY_LABELS``: angry/disgust/fearful
+→ ``aggressive``, every other emotion → ``non_aggressive``) and early stopping
+uses balanced accuracy. Several manifests can be combined (``--manifest a.csv
+b.csv``; features are cached per manifest, so a corpus is embedded once). The
+7-class calibration is skipped: the trigger threshold and window are chosen
+afterwards on validation with ``shield_models.ser.live_trigger``.
+
 Usage::
 
     python -m shield_models.training.train_ser --manifest datasets/metadata/ser_manifest.csv \\
         --data-root datasets/raw --out-dir runs/ser/v2
+    python -m shield_models.training.train_ser --binary --crop-copies 4 \\
+        --manifest datasets/metadata/ser_manifest.csv datasets/metadata/ser_cremad_split.csv \\
+        --data-root datasets/raw --out-dir runs/ser/binary
     python -m shield_models.training.train_ser --smoke-test
 """
 
@@ -68,13 +79,29 @@ VAL_CONDITIONS = ("clean", "both")
 # Live analysis windows (seconds) scored on validation when crop augmentation is on.
 VAL_WINDOWS = (0.5, 1.0)
 TEST_CONDITIONS = ("clean", "noise10", "mic", "both")
+# Feature extraction saves its progress every this many clips (resumable).
+CHECKPOINT_CLIPS = 200
+# Two-class head of the binary aggression gate (index 1 is the trigger class).
+BINARY_LABELS = ("non_aggressive", "aggressive")
+
+
+def to_binary(y: np.ndarray) -> np.ndarray:
+    """7-class label indices → 1 for angry/disgust/fearful, else 0."""
+    from shield_models.ser.evaluation import TRIGGER_INDICES
+
+    return np.isin(y, TRIGGER_INDICES).astype(np.int64)
+
+
+def balanced_accuracy(pred: np.ndarray, y: np.ndarray) -> float:
+    """Mean per-class recall over the classes present in ``y``."""
+    return float(np.mean([np.mean(pred[y == c] == c) for c in np.unique(y)]))
 
 
 @dataclass
 class SERTrainConfig:
     """Recipe hyperparameters (all recorded in the run's ``train_config.json``)."""
 
-    manifest: Optional[str] = None
+    manifest: Optional[Any] = None  # one path, or a list of paths (combined)
     data_root: str = "datasets/raw"
     out_dir: Optional[str] = None
     backbone: str = "facebook/wav2vec2-base"
@@ -93,6 +120,14 @@ class SERTrainConfig:
     crop_seconds: Tuple[float, float] = (0.5, 1.0)
     features_dir: Optional[str] = None
     variants: Tuple[str, ...] = field(default_factory=lambda: ("clean", "aug"))
+    binary: bool = False
+
+    @property
+    def manifests(self) -> List[Path]:
+        if not self.manifest:
+            return []
+        items = [self.manifest] if isinstance(self.manifest, (str, Path)) else list(self.manifest)
+        return [Path(m) for m in items]
 
 
 # ─── Short-window inputs ──────────────────────────────────────────────────────
@@ -159,7 +194,8 @@ def train_head(x_train: np.ndarray, y_train: np.ndarray, val: Dict[str, Tuple[np
 
     Args:
         x_train, y_train: raw pooled features (N, 1536) and label indices.
-        val: ``{condition: (features, labels)}``; the score is the mean accuracy over them.
+        val: ``{condition: (features, labels)}``; the score is the mean accuracy over them
+            (balanced accuracy with ``cfg.binary``).
         mu, sd: training feature statistics used to standardise every input.
     """
     from shield_models.ser.model import SERHead
@@ -170,7 +206,8 @@ def train_head(x_train: np.ndarray, y_train: np.ndarray, val: Dict[str, Tuple[np
     yt = torch.from_numpy(y_train.astype(np.int64))
     vt = {c: (torch.from_numpy(((x - mu) / sd).astype(np.float32)), y) for c, (x, y) in val.items()}
 
-    head = SERHead(in_dim=xt.shape[1], dropout=cfg.dropout)
+    head = SERHead(in_dim=xt.shape[1], num_classes=2 if cfg.binary else 7, dropout=cfg.dropout)
+    metric = balanced_accuracy if cfg.binary else (lambda pred, y: float((pred == y).mean()))
     opt = torch.optim.AdamW(head.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     loss_fn = nn.CrossEntropyLoss()
     best: Dict[str, Any] = {"score": -1.0}
@@ -191,7 +228,7 @@ def train_head(x_train: np.ndarray, y_train: np.ndarray, val: Dict[str, Tuple[np
             total += loss.item() * len(idx)
         head.eval()
         with torch.no_grad():
-            accs = {c: float((head(x).argmax(1).numpy() == y).mean()) for c, (x, y) in vt.items()}
+            accs = {c: metric(head(x).argmax(1).numpy(), y) for c, (x, y) in vt.items()}
         score = float(np.mean(list(accs.values())))
         history.append({"epoch": epoch, "train_loss": total / len(xt), **{f"val_{c}": a for c, a in accs.items()}})
         if score > best["score"]:
@@ -242,7 +279,23 @@ class SERTrainer:
             return data["x"], data["y"]
         rng = np.random.default_rng([self.cfg.seed, len(clips), copies])
         xs, ys = [], []
+        # Progress is checkpointed every CHECKPOINT_CLIPS clips (with the RNG state, so a
+        # resumed run yields the same features) and resumed after an interruption.
+        partial = path.with_name(path.stem + ".partial.npz")
+        start = 0
+        if partial.exists():
+            data = np.load(partial, allow_pickle=True)
+            xs, ys, start = list(data["x"]), list(data["y"]), int(data["done"])
+            rng.bit_generator.state = json.loads(str(data["rng"]))
+            logger.info("features %s: resuming at %d/%d clips", condition, start, len(clips))
         for n, clip in enumerate(clips):
+            if n < start:
+                continue
+            if n > start and n % CHECKPOINT_CLIPS == 0:
+                cache.mkdir(parents=True, exist_ok=True)
+                np.savez(partial, x=np.stack(xs).astype(np.float32) if xs else np.zeros((0, 1)),
+                         y=np.array(ys, dtype=np.int64), done=n,
+                         rng=json.dumps(rng.bit_generator.state))
             audio = load_audio(Path(self.cfg.data_root) / clip.path)
             if condition == "crop":
                 inputs = random_crops(audio, copies, self.cfg.crop_seconds, rng)
@@ -260,7 +313,16 @@ class SERTrainer:
         x, y = np.stack(xs).astype(np.float32), np.array(ys, dtype=np.int64)
         cache.mkdir(parents=True, exist_ok=True)
         np.savez(path, x=x, y=y)
+        partial.unlink(missing_ok=True)
         return x, y
+
+    def _all_features(self, backbone: Any, groups: Sequence[Sequence[Any]], condition: str,
+                      copies: int, cache: Path) -> Tuple[np.ndarray, np.ndarray]:
+        """:meth:`_features` per manifest (each cached on its own), concatenated."""
+        parts = [self._features(backbone, g, condition, copies, cache) for g in groups if g]
+        x = np.concatenate([p[0] for p in parts])
+        y = np.concatenate([p[1] for p in parts])
+        return x, (to_binary(y) if self.cfg.binary else y)
 
     # -- main ------------------------------------------------------------------
     def train(self, backbone: Any = None) -> Dict[str, Any]:
@@ -279,31 +341,32 @@ class SERTrainer:
         from shield_models.ser.model import SERFullModel, load_backbone
 
         cfg = self.cfg
-        if not cfg.manifest:
+        if not cfg.manifests:
             raise ValueError("SERTrainConfig.manifest is required (see ser_datasets.py manifest).")
         torch.set_num_threads(cfg.threads)
         out = Path(cfg.out_dir or f"runs/ser/{time.strftime('%Y%m%d-%H%M%S')}")
         out.mkdir(parents=True, exist_ok=True)
-        write_json({k: (list(v) if isinstance(v, tuple) else v) for k, v in asdict(cfg).items()},
-                   out / "train_config.json")
+        write_json({k: ([str(i) for i in v] if isinstance(v, (tuple, list)) else v)
+                    for k, v in asdict(cfg).items()}, out / "train_config.json")
 
-        clips = {s: read_manifest(Path(cfg.manifest), split=s) for s in ("train", "val", "test")}
+        groups = {s: [read_manifest(m, split=s) for m in cfg.manifests] for s in ("train", "val", "test")}
+        clips = {s: [c for g in gs for c in g] for s, gs in groups.items()}
         if not clips["train"] or not clips["val"]:
             raise ValueError("The manifest needs non-empty train and val splits.")
         backbone = backbone if backbone is not None else load_backbone(cfg.backbone, cfg.layer, cfg.backbone_revision)
         cache = Path(cfg.features_dir) if cfg.features_dir else out / "features"
 
-        x_clean, y_clean = self._features(backbone, clips["train"], "clean", 1, cache)
-        x_aug, y_aug = self._features(backbone, clips["train"], "augment", cfg.aug_copies, cache)
+        x_clean, y_clean = self._all_features(backbone, groups["train"], "clean", 1, cache)
+        x_aug, y_aug = self._all_features(backbone, groups["train"], "augment", cfg.aug_copies, cache)
         val_conditions = list(VAL_CONDITIONS)
         variants = list(cfg.variants)
         if cfg.crop_copies > 0:
-            x_crop, y_crop = self._features(backbone, clips["train"], "crop", cfg.crop_copies, cache)
+            x_crop, y_crop = self._all_features(backbone, groups["train"], "crop", cfg.crop_copies, cache)
             val_conditions += [f"win{w:g}" for w in VAL_WINDOWS]
             variants += [] if "crop" in variants else ["crop"]
         elif "crop" in variants:
             raise ValueError("The 'crop' variant needs crop_copies > 0.")
-        val = {c: self._features(backbone, clips["val"], c, 1, cache) for c in val_conditions}
+        val = {c: self._all_features(backbone, groups["val"], c, 1, cache) for c in val_conditions}
 
         runs = {}
         for variant in variants:
@@ -328,6 +391,8 @@ class SERTrainer:
         probe = np.random.default_rng(0).standard_normal(16_000).astype(np.float32) * 0.1
         export_diff = check_export(model, fp32, probe)
         int8 = quantize_int8(fp32, out / "ser_w2v_full_int8.onnx")
+        if cfg.binary:
+            return self._finish_binary(runs, final, export_diff, int8, clips, out)
 
         # Calibrate on validation with the int8 file the backend runs.
         meta_path = write_json(build_meta({"clean": 1.0, "degraded": 1.0}, 0.5, final_model=final),
@@ -349,6 +414,31 @@ class SERTrainer:
         logger.info("SER v2 run written to %s (final=%s)", out, final)
         return {"out_dir": str(out), **report}
 
+    def _finish_binary(self, runs: Dict[str, Any], final: str, export_diff: float, int8: Path,
+                       clips: Dict[str, Sequence[Any]], out: Path) -> Dict[str, Any]:
+        """Meta + reports of a binary head; its threshold is chosen later (live_trigger)."""
+        from shield_models.ser.export import build_meta, write_json
+
+        write_json(build_meta({"clean": 1.0, "degraded": 1.0}, 0.5, final_model=final,
+                              labels=BINARY_LABELS,
+                              extra={"trigger_labels": [BINARY_LABELS[1]],
+                                     "anger_threshold_source": "placeholder; set from live_trigger "
+                                                               "on validation (decisions.md D24)"}),
+                   out / "ser_w2v_meta.json")
+        report = {
+            "final_model": final,
+            "labels": list(BINARY_LABELS),
+            "comparison_table": {v: {"val_" + c: a for c, a in r["val"].items()} for v, r in runs.items()},
+            "best_epoch": {v: r["best_epoch"] for v, r in runs.items()},
+            "export_max_abs_logit_diff": export_diff,
+            "test": self._test_report(int8, clips["test"]) if clips["test"] else None,
+            "n_clips": {s: len(c) for s, c in clips.items()},
+        }
+        write_json(report, out / "ser_w2v_evaluation.json")
+        write_json({v: r["history"] for v, r in runs.items()}, out / "training_history.json")
+        logger.info("SER binary run written to %s (final=%s)", out, final)
+        return {"out_dir": str(out), **report}
+
     def _test_report(self, model_path: Path, clips: Sequence[Any]) -> Dict[str, Any]:
         """Held-out test accuracy per condition (computed once, never used for selection)."""
         from shield_models.ser.calibrate_thresholds import score_clips
@@ -356,12 +446,16 @@ class SERTrainer:
 
         runner = OnnxSER(model_path)
         labels = label_indices(clips)
+        if self.cfg.binary:
+            labels = to_binary(labels)
         corpus = np.array([c.corpus for c in clips])
         report = {}
         for cond in TEST_CONDITIONS:
             # Top-1 is temperature-invariant, so raw logits suffice.
             pred = score_clips(runner, clips, Path(self.cfg.data_root), cond, self.cfg.seed).argmax(1)
             entry = {"acc": float(np.mean(pred == labels)), "macro_f1": macro_f1(pred, labels)}
+            if self.cfg.binary:
+                entry["balanced_acc"] = balanced_accuracy(pred, labels)
             for name in ("ravdess", "tess"):
                 m = corpus == name
                 if m.any():
@@ -396,7 +490,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="S.H.I.E.L.D. SER v2 training (wav2vec2 layer 3 + MLP)")
     parser.add_argument("--smoke-test", action="store_true",
                         help="Train the head on random features for a few epochs; writes only to a temp dir.")
-    parser.add_argument("--manifest", type=str, help="ser_manifest.csv from ser_datasets.py.")
+    parser.add_argument("--manifest", type=str, nargs="+",
+                        help="ser_manifest.csv from ser_datasets.py (several are combined).")
+    parser.add_argument("--binary", action="store_true",
+                        help="Two-class aggression head (angry/disgust/fearful vs the rest), D24.")
     parser.add_argument("--data-root", type=str, default=SERTrainConfig.data_root)
     parser.add_argument("--out-dir", type=str, default=None)
     parser.add_argument("--epochs", type=int, default=SERTrainConfig.epochs)
@@ -421,11 +518,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if not args.manifest:
         parser.error("--manifest is required (python -m shield_models.preprocessing.ser_datasets manifest)")
 
-    cfg = SERTrainConfig(manifest=args.manifest, data_root=args.data_root, out_dir=args.out_dir,
+    cfg = SERTrainConfig(manifest=args.manifest, binary=args.binary, data_root=args.data_root, out_dir=args.out_dir,
                          epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
                          aug_copies=args.aug_copies, seed=args.seed, threads=args.threads,
                          crop_copies=args.crop_copies, variants=tuple(args.variants),
                          features_dir=args.features_dir)
+    if len(args.manifest) == 1:
+        cfg.manifest = args.manifest[0]
     res = SERTrainer(cfg).train()
     print(json.dumps({k: res[k] for k in ("out_dir", "final_model", "comparison_table", "test")}, indent=2))
 

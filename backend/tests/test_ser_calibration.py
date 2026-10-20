@@ -51,17 +51,19 @@ def test_live_engine_runs_at_threshold_temperature():
     assert engine.trigger_threshold == pytest.approx(0.50)
 
 
-def test_default_ser_model_is_the_whole_clip_head():
-    """D17: the crop-trained head is selectable but not the default."""
+def test_default_ser_model_is_the_binary_gate():
+    """D24: the binary aggression gate is the default; "whole" (D15) and "short" (D17) stay selectable."""
     from pydantic import ValidationError
 
-    assert Settings.model_fields["PIPELINE_SER_MODEL"].default == "whole"
+    assert Settings.model_fields["PIPELINE_SER_MODEL"].default == "binary"
+    assert Settings(PIPELINE_SER_MODEL="whole").PIPELINE_SER_MODEL == "whole"
     assert Settings(PIPELINE_SER_MODEL="short").PIPELINE_SER_MODEL == "short"
+    assert Settings(PIPELINE_SER_MODEL="binary").PIPELINE_SER_MODEL == "binary"
     with pytest.raises(ValidationError):
         Settings(PIPELINE_SER_MODEL="nope")
 
 
-@pytest.mark.parametrize("variant", ["short", "whole"])
+@pytest.mark.parametrize("variant", ["short", "whole", "binary"])
 def test_factory_passes_ser_variant(monkeypatch, variant):
     import shield_models.inference.ser_inference as ser_mod
     import shield_models.inference.toxicity_inference as tox_mod
@@ -74,6 +76,7 @@ def test_factory_passes_ser_variant(monkeypatch, variant):
             seen.update(kwargs)
             self.model_path = Path(f"ser_{kwargs['variant']}.onnx")
             self.temperature_condition, self.temperature, self.trigger_threshold = "degraded", 1.0, 0.6
+            self.trigger_labels = ("aggressive",) if kwargs["variant"] == "binary" else ("angry",)
 
     def fail(*_args, **_kwargs):
         raise RuntimeError("not loaded in this test")
@@ -86,8 +89,20 @@ def test_factory_passes_ser_variant(monkeypatch, variant):
     try:
         assert seen["variant"] == variant
         assert runtime.models["ser"].detail.startswith(f"ser_{variant}.onnx")
+        # D24: the binary head keeps its own validated threshold unless one is set explicitly
+        assert seen["trigger_threshold"] == (None if variant == "binary" else pytest.approx(0.50))
     finally:
         runtime.executor.shutdown(wait=False)
+
+
+def test_binary_head_threshold_comes_from_its_metadata_unless_set(monkeypatch):
+    monkeypatch.delenv("PIPELINE_SER_AGGRESSION_THRESHOLD", raising=False)
+    assert factory.ser_trigger_threshold(Settings(PIPELINE_SER_MODEL="binary")) is None
+    assert factory.ser_trigger_threshold(
+        Settings(PIPELINE_SER_MODEL="binary", PIPELINE_SER_AGGRESSION_THRESHOLD=0.7)) == pytest.approx(0.7)
+    monkeypatch.setenv("PIPELINE_SER_AGGRESSION_THRESHOLD", "0.65")
+    assert factory.ser_trigger_threshold(Settings(PIPELINE_SER_MODEL="binary")) == pytest.approx(0.65)
+    assert factory.ser_trigger_threshold(Settings(PIPELINE_SER_MODEL="whole")) == pytest.approx(0.65)
 
 
 def test_short_head_is_calibrated_like_the_live_default():
@@ -98,3 +113,28 @@ def test_short_head_is_calibrated_like_the_live_default():
     assert short["labels"] == META["labels"]
     assert short["anger_threshold_condition"] == DEFAULT_CONDITION
     assert short["temperature"][DEFAULT_CONDITION] == pytest.approx(1.0)
+
+
+def test_binary_head_window_comes_from_its_metadata_unless_set(monkeypatch):
+    """D24: the binary head runs at the window it was validated with (1.0 s)."""
+    from shield_models.inference.ser_inference import BINARY_META_PATH
+
+    monkeypatch.delenv("PIPELINE_SER_WINDOW_SECONDS", raising=False)
+    binary = json.loads(BINARY_META_PATH.read_text())
+    assert factory.ser_window_seconds(Settings(PIPELINE_SER_MODEL="binary")) == binary["window_seconds"] == 1.0
+    assert factory.ser_window_seconds(Settings(PIPELINE_SER_MODEL="whole")) == pytest.approx(1.5)
+    assert factory.ser_window_seconds(
+        Settings(PIPELINE_SER_MODEL="binary", PIPELINE_SER_WINDOW_SECONDS=2.0)) == pytest.approx(2.0)
+    assert factory.build_pipeline_config(Settings()).ser_window_seconds == 1.0
+
+
+def test_binary_meta_is_calibrated_like_the_live_default():
+    """The binary gate keeps T = 1.0 at "degraded" and lists P(aggressive) as its trigger."""
+    from shield_models.inference.ser_inference import BINARY_META_PATH
+
+    binary = json.loads(BINARY_META_PATH.read_text())
+    assert binary["labels"] == ["non_aggressive", "aggressive"]
+    assert binary["trigger_labels"] == ["aggressive"]
+    assert binary["anger_threshold_condition"] == DEFAULT_CONDITION
+    assert binary["temperature"][DEFAULT_CONDITION] == pytest.approx(1.0)
+    assert binary["anger_threshold"] == pytest.approx(0.85)

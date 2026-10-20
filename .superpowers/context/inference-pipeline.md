@@ -169,8 +169,9 @@ live WebSocket path this happens on a per-session worker task, never on the
 receive loop (see "Live Scheduling" below).
 
 The model does not see only the 0.5 s chunk: it scores the last
-`PIPELINE_SER_WINDOW_SECONDS` (default **1.5 s**) of audio ending at the
-chunk's end, cut from the job's rolling window
+**1.0 s** (the default `binary` head's window, from its metadata) or
+`PIPELINE_SER_WINDOW_SECONDS` (**1.5 s**, the 7-emotion heads, or whenever it is
+set explicitly) of audio ending at the chunk's end, cut from the job's rolling window
 (`ser_service.ser_analysis_audio`).  Chunks still arrive every 250 ms, and
 the window only looks back, so no decision waits longer; the cost is SER
 compute (≈ 2.5× a 0.5 s window, see *Short-window trigger* below).
@@ -188,8 +189,9 @@ PCM int16 ─► float waveform (16 kHz, ≥ 1 600 samples = 0.1 s)
                                    default "degraded" = 1.0
 ```
 
-`PIPELINE_SER_MODEL` selects the head: `whole` (default, the file above,
-trained on whole clips) or `short` (`ser_w2v_short_full_int8.onnx` +
+`PIPELINE_SER_MODEL` selects the head: `binary` (default since D24, see
+*Binary aggression gate* below), `whole` (the file above, trained on whole
+clips) or `short` (`ser_w2v_short_full_int8.onnx` +
 `ser_w2v_short_meta.json`, int8 only, the same recipe also trained on
 0.5–1 s crops).  Both have T("degraded") = 1.0, so switching the head alone
 keeps the trigger at the same temperature.  `short` is not the default: see
@@ -233,6 +235,32 @@ Example output:
 ```
 
 The backend treats the model as a black box behind `RealSERInference`.
+
+## Binary aggression gate (default, D24)
+
+`PIPELINE_SER_MODEL=binary` (the default) loads `ser_w2v_binary_full_int8.onnx`
++ `ser_w2v_binary_meta.json`: the same frozen backbone and recipe with a
+two-output head (`non_aggressive`, `aggressive`), trained on RAVDESS, TESS and
+30 CREMA-D actors outside the live test set (`train_ser.py --binary`).
+
+```text
+PCM ─► last 1.0 s ─► ser_w2v_binary_full_int8.onnx ─► 2 logits ─► softmax (T = 1.0)
+    ─► trigger when P(aggressive) ≥ 0.85
+```
+
+- The metadata carries `trigger_labels: ["aggressive"]`, `anger_threshold`
+  0.85 and `window_seconds` 1.0. `pipeline/factory.py` uses them unless
+  `PIPELINE_SER_AGGRESSION_THRESHOLD` / `PIPELINE_SER_WINDOW_SECONDS` are set
+  explicitly (`ser_trigger_threshold`, `ser_window_seconds`).
+- `SERResult.emotion` is `aggressive` or `non_aggressive`. The calm-speech
+  fallback (D16) uses P(aggressive) as its emotion term.
+- Chosen on validation with `live_trigger.py` under a rule fixed in advance:
+  on the 11 held-out CREMA-D validation actors, calm false triggers fall from
+  56.3% to 37.2% at 73.6% recall (old gate 75.5%); on RAVDESS/TESS validation
+  from 38.0% to 12.3% at 98.8% recall. On the frozen set (report only), 31 of
+  50 calm CREMA-D sentences are allowed (16 before). Tables: decisions.md D24.
+- `live_trigger.py` scores P(aggressive) for any two-output model; it caches
+  logits by model file name, so give each model its own name.
 
 ## Short-window trigger
 
@@ -369,7 +397,11 @@ What the table shows:
   output on unfamiliar speakers. In-domain, degraded audio raised false
   triggers instead.
 
-The recommended setting (shipped head, 1.5 s, 0.50; D14, D15) is unchanged.
+The recommended setting for the 7-emotion head (1.5 s, 0.50; D14, D15) is
+unchanged. The default head is now the binary gate (D24), which separates
+CREMA-D better; it is compared on the 11 CREMA-D validation actors of
+`ser_cremad_split.csv`, because the other 30 of these 41 actors are its
+training speakers.
 The thresholds trade calm false triggers against recall as in D15, and this
 split does not favour another threshold or head. Before a new SER head or
 gate setting replaces the shipped one, check it on this split as well as on

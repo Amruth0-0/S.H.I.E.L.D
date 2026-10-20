@@ -175,6 +175,34 @@ python -m shield_models.preprocessing.ser_datasets cremad-val \
 Trigger rates of both SER heads on this split: `inference-pipeline.md` →
 *Short-window trigger*.
 
+### CREMA-D training split (binary aggression gate, D24)
+
+The binary SER gate (`PIPELINE_SER_MODEL=binary`, `decisions.md` D24) is the
+first head **trained** on CREMA-D. It uses every clip of the same 41 non-test
+actors, split by actor:
+
+| Split | Actors | Clips | Use |
+|---|---|---|---|
+| `train` | 30 | 2 460 | head training (with RAVDESS + TESS `train`) |
+| `val` | 11 (seed 42) | 890 | early stopping, threshold and window choice |
+
+- Clips: the 738 in `datasets/raw/cremad_val/` plus the other 2 612 clips of
+  these actors in `datasets/raw/cremad_train/` (about 211 MB, downloaded on
+  2026-10-18 with the team's approval, git-ignored). None of the 50 live test
+  set actors was downloaded.
+- Manifest: `datasets/metadata/ser_cremad_split.csv` (tracked). The builder
+  refuses any live test set speaker.
+- 30 of the 41 actors are now training speakers, so the 738-clip
+  `ser_cremad_val.csv` above is no longer out-of-domain for the binary head.
+  Compare heads on the 890 `val` clips of this manifest instead.
+
+```bash
+# --fetch downloads the missing clips of the 41 actors first (about 215 MB; ask before running)
+python -m shield_models.preprocessing.ser_datasets cremad-split --fetch \
+    --dirs datasets/raw/cremad_val datasets/raw/cremad_train \
+    --out datasets/metadata/ser_cremad_split.csv
+```
+
 
 ---
 

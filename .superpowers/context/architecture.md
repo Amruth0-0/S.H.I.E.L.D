@@ -745,7 +745,7 @@ Production inference wrappers live in `shield_models/inference/`:
 | Module | Responsibility |
 |--------|----------------|
 | `artifacts.py` | Package-relative `EXPORTED_DIR`, LFS-pointer detection, `ModelUnavailableError` |
-| `ser_inference.py` | SER v2: raw 16 kHz audio → single-file `ser_w2v_full_int8.onnx` (fp32 `ser_w2v_full.onnx` fallback; wav2vec2-base layer 3 + pooling + normalisation + MLP inside) → temperature-scaled softmax; emotion-aware trigger. `variant="short"` loads the crop-trained head `ser_w2v_short_full_int8.onnx` instead (`PIPELINE_SER_MODEL`, D17). No Hugging Face download. |
+| `ser_inference.py` | SER v2: raw 16 kHz audio → single-file `ser_w2v_full_int8.onnx` (fp32 `ser_w2v_full.onnx` fallback; wav2vec2-base layer 3 + pooling + normalisation + MLP inside) → temperature-scaled softmax; emotion-aware trigger. `PIPELINE_SER_MODEL` picks the head: `binary` (default, `ser_w2v_binary_full_int8.onnx`, two outputs, trigger on P(aggressive) with the threshold and window from its metadata, D24), `whole` (the file above) or `short` (crop-trained `ser_w2v_short_full_int8.onnx`, D17). No Hugging Face download. |
 | `toxicity_inference.py` | DistilBERT toxicity ONNX (`toxicity_spoken_int8.onnx`, or `toxicity_model_int8.onnx` with `variant="jigsaw"`) → P(toxic) |
 
 Artifact paths resolve relative to the package, never the CWD.  Missing

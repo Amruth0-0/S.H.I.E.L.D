@@ -1,0 +1,44 @@
+{
+  "labels": [
+    "non_aggressive",
+    "aggressive"
+  ],
+  "temperature": {
+    "clean": 1.0,
+    "degraded": 1.0
+  },
+  "anger_threshold": 0.85,
+  "anger_threshold_condition": "degraded",
+  "backbone": "facebook/wav2vec2-base",
+  "layer": 3,
+  "pooling": "mean+std",
+  "embedding_dim": 1536,
+  "final_model": "crop",
+  "onnx_file": null,
+  "onnx_int8": "ser_w2v_binary_full_int8.onnx",
+  "normalisation_inside_onnx": true,
+  "input": {
+    "name": "audio",
+    "shape": [
+      1,
+      "samples"
+    ],
+    "sample_rate": 16000,
+    "dtype": "float32"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [
+      1,
+      2
+    ]
+  },
+  "trigger_labels": [
+    "aggressive"
+  ],
+  "window_seconds": 1.0,
+  "selection": {
+    "rule": "decisions.md D24 (fixed before results): lowest calm false-trigger rate on the CREMA-D val actors with recall >= baseline - 2 points and RAVDESS/TESS val recall >= 90%; live_trigger replay, single rule, T = 1.0",
+    "split": "val only: ser_cremad_split.csv val (11 actors, 890 clips) + ser_manifest.csv val (484 clips)"
+  }
+}

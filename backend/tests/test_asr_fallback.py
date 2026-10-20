@@ -55,6 +55,14 @@ def test_aggression_result_without_scores_ignores_calm_top1():
     assert aggression_result(fear).confidence == 0.4
 
 
+def test_aggression_result_reads_the_binary_gate_score():
+    """The binary SER head (D24) reports P(aggressive), not per-emotion scores."""
+    calm = SERResult(emotion="non_aggressive", confidence=0.7, triggered=False, latency_ms=1.0,
+                     raw_scores={"non_aggressive": 0.7, "aggressive": 0.3})
+    view = aggression_result(calm)
+    assert (view.emotion, view.confidence) == ("aggressive", 0.3)
+
+
 # ── UtteranceSegmenter with fallback ───────────────────────────────────────────
 
 def test_fallback_transcribes_untriggered_utterance():

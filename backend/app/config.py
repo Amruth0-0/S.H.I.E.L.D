@@ -101,15 +101,19 @@ class Settings(BaseSettings):
     PIPELINE_MODE: Literal["real", "mock"] = "real"
     # SER trigger for mock SER: minimum emotion confidence to forward audio to ASR
     PIPELINE_SER_TRIGGER_THRESHOLD: float = 0.60
-    # SER head: "whole" (trained on whole clips, ser_w2v_full_int8.onnx) or "short"
-    # (also trained on 0.5–1 s crops, ser_w2v_short_full_int8.onnx). "short" wins on
-    # validation windows but fires on most calm live-test speech (decisions.md D17).
-    PIPELINE_SER_MODEL: Literal["whole", "short"] = "whole"
+    # SER head. "binary" (default since D24): two-class aggression gate, also
+    # trained on CREMA-D (ser_w2v_binary_full_int8.onnx); it runs at the threshold
+    # and window in its metadata (0.85, 1.0 s) unless PIPELINE_SER_AGGRESSION_THRESHOLD
+    # / PIPELINE_SER_WINDOW_SECONDS are set explicitly. "whole": the 7-emotion head
+    # trained on whole clips (ser_w2v_full_int8.onnx, D14/D15). "short": also trained
+    # on 0.5–1 s crops; fires on most calm live-test speech (decisions.md D17).
+    PIPELINE_SER_MODEL: Literal["whole", "short", "binary"] = "binary"
     # SER trigger for the real model: P(angry|disgust|fearful) needed to forward
     # audio to ASR. None = anger_threshold from the model's metadata (tuned on
     # whole clips). With PIPELINE_SER_WINDOW_SECONDS = 1.5, 0.50 and 0.60 are the
-    # two validation-backed values (decisions.md D14); 0.50 is the default since
-    # the operating-point study (D15). Change the window and threshold together.
+    # two validation-backed values for the 7-emotion heads (decisions.md D14); 0.50
+    # is their default since the operating-point study (D15). The "binary" head
+    # ignores this default and uses its own (D24). Change window and threshold together.
     PIPELINE_SER_AGGRESSION_THRESHOLD: Optional[float] = 0.50
     # Calibrated temperature condition from the model's metadata ("clean" | "degraded").
     # anger_threshold was tuned at "degraded" (T=1.0) and the live path cannot
@@ -119,7 +123,9 @@ class Settings(BaseSettings):
     # Audio SER scores for each live chunk: the last N seconds ending at the
     # chunk's end (taken from the job's rolling window), never less than the
     # 0.5 s chunk itself.  Longer windows see more of the utterance; they look
-    # back, so they add SER compute but no decision delay.
+    # back, so they add SER compute but no decision delay. 1.5 s is the 7-emotion
+    # heads' window (D14); the "binary" head uses 1.0 s from its metadata unless
+    # this is set explicitly (D24). The worker keeps at least this much context.
     PIPELINE_SER_WINDOW_SECONDS: float = 1.5
     # Toxicity: the binary classifier's P(toxic) is labelled "toxic" at/above
     # PIPELINE_TOXICITY_THRESHOLD, "offensive" at/above PIPELINE_OFFENSIVE_THRESHOLD,

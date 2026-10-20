@@ -20,6 +20,7 @@ and cached; model loading is blocking, so async callers should use
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -135,6 +136,39 @@ def build_mock_runtime(cfg: Settings = global_settings) -> PipelineRuntime:
     )
 
 
+def ser_trigger_threshold(cfg: Settings) -> Optional[float]:
+    """SER trigger threshold for the selected head.
+
+    The ``binary`` head (D24) was tuned on its own validation run, so it uses
+    the threshold in its metadata (``None``) unless
+    ``PIPELINE_SER_AGGRESSION_THRESHOLD`` is set explicitly; the 0.50 default
+    belongs to the 7-class heads (D15).
+    """
+    if cfg.PIPELINE_SER_MODEL == "binary" and "PIPELINE_SER_AGGRESSION_THRESHOLD" not in cfg.model_fields_set:
+        return None
+    return cfg.PIPELINE_SER_AGGRESSION_THRESHOLD
+
+
+def ser_window_seconds(cfg: Settings) -> float:
+    """SER analysis window for the selected head.
+
+    Like the threshold, the ``binary`` head's window was chosen with it on
+    validation (D24) and is read from its metadata (``window_seconds``) unless
+    ``PIPELINE_SER_WINDOW_SECONDS`` is set explicitly; the 1.5 s default
+    belongs to the 7-class heads (D14).
+    """
+    if cfg.PIPELINE_SER_MODEL == "binary" and "PIPELINE_SER_WINDOW_SECONDS" not in cfg.model_fields_set:
+        _ensure_shield_models_importable()
+        try:
+            from shield_models.inference.ser_inference import BINARY_META_PATH
+
+            return float(json.loads(BINARY_META_PATH.read_text())["window_seconds"])
+        except (ImportError, OSError, KeyError, ValueError) as exc:
+            logger.warning(f"[factory] binary SER window unavailable ({exc}); using "
+                           f"PIPELINE_SER_WINDOW_SECONDS={cfg.PIPELINE_SER_WINDOW_SECONDS}")
+    return cfg.PIPELINE_SER_WINDOW_SECONDS
+
+
 def build_real_runtime(cfg: Settings) -> PipelineRuntime:
     _ensure_shield_models_importable()
     executor = ThreadPoolExecutor(
@@ -145,13 +179,13 @@ def build_real_runtime(cfg: Settings) -> PipelineRuntime:
         from shield_models.inference.ser_inference import SERInference as SEREngine
 
         engine = SEREngine(
-            trigger_threshold=cfg.PIPELINE_SER_AGGRESSION_THRESHOLD,
+            trigger_threshold=ser_trigger_threshold(cfg),
             temperature_condition=cfg.PIPELINE_SER_TEMPERATURE,
             variant=cfg.PIPELINE_SER_MODEL,
         )
         detail = (
             f"{engine.model_path.name}, T({engine.temperature_condition})={engine.temperature:.3f}, "
-            f"trigger P(angry|disgust|fearful)>={engine.trigger_threshold:.2f}"
+            f"trigger P({'|'.join(engine.trigger_labels)})>={engine.trigger_threshold:.2f}"
         )
         return RealSERInference(engine, executor), ModelStatus(True, "RealSERInference", detail=detail)
 
@@ -250,7 +284,7 @@ def build_pipeline_config(cfg: Settings) -> PipelineConfig:
     return PipelineConfig(
         ser_trigger_threshold=cfg.PIPELINE_SER_TRIGGER_THRESHOLD,
         ser_timeout_seconds=cfg.PIPELINE_SER_TIMEOUT_SECONDS,
-        ser_window_seconds=cfg.PIPELINE_SER_WINDOW_SECONDS,
+        ser_window_seconds=ser_window_seconds(cfg),
         asr_window_seconds=cfg.PIPELINE_ASR_WINDOW_SECONDS,
         asr_timeout_seconds=cfg.PIPELINE_ASR_TIMEOUT_SECONDS,
         whisper_model_size=cfg.WHISPER_MODEL_SIZE,
