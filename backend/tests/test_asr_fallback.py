@@ -132,7 +132,7 @@ def test_admit_request_modes(monkeypatch, mode, queue_empty, asr_busy, admitted)
     pipeline = SimpleNamespace(asr_busy=asr_busy)
     result = admit_request(_request(True), pipeline, counts.append, queue_empty)
     assert (result is not None) is admitted
-    assert counts == ([] if admitted else ["asr_fallback_skipped"])
+    assert counts == (["utterances"] if admitted else ["utterances", "asr_fallback_skipped"])
 
 
 @pytest.mark.parametrize("mode", ["off", "idle"])

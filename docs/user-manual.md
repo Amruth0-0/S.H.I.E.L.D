@@ -15,7 +15,8 @@ running and using the desktop app. Developers should start from `README.md` and
    tone (speech emotion recognition).
 3. When the tone is aggressive, it transcribes the whole utterance with Whisper and
    scores the transcript for toxicity. Calm utterances are transcribed too, but only
-   when no other transcription is waiting.
+   when no other transcription is waiting, unless **live transcript mode** is on
+   (see *Live transcript*, below), which transcribes every utterance.
 4. The decision engine picks one action per utterance:
 
 | Action | What you hear | When |
@@ -134,7 +135,7 @@ restart the app.
 
 | Page | Use it to |
 |------|-----------|
-| **Live Console** (`/console`) | Start or stop capture; the status line says whether speech is really being moderated, the input meter whether the mic is loud enough. **Clear** empties the on-screen feed; saved sessions stay in History |
+| **Live Console** (`/console`) | Start or stop capture; the status line says whether speech is really being moderated, the input meter whether the mic is loud enough. **Live transcript** shows what was said, **Decisions** what was acted on. **Clear** empties the on-screen feed; saved sessions stay in History |
 | **Live Dashboard** (`/dashboard`) | Emotion and toxicity charts, event details, export |
 | **Upload** (`/upload`) | Analyse a recorded file (≤ 25 MB, ≤ 120 s) through the same pipeline |
 | **History** (`/history`) | Past sessions; open one for its decisions and transcripts (`/sessions` links redirect here) |
@@ -148,6 +149,20 @@ BACKEND OFFLINE*, *MODELS NOT LOADED*, *NO SESSION*, *RECONNECTING…*, with a
 **Retry** button when the connection was lost. Capture never starts if the
 session could not be created.
 
+**Live transcript** (Live Console, first tab): one line per utterance, newest at
+the bottom, with the time it was decided. Clean lines are grey; warned, masked
+and muted lines are coloured and carry their action. The feed follows new lines
+unless you scroll up. By default calm sentences are transcribed only while the
+backend is not busy, so some may be missing (the tab says so). To see every
+utterance, add this line to `backend/.env` and restart the backend:
+
+```text
+PIPELINE_TRANSCRIBE_ALL=true
+```
+
+Settings shows *Live transcript (every utterance) on* when it is active. It costs
+more CPU: one Whisper call per utterance instead of only for aggressive ones.
+
 **Delay** (Settings): 3 s is the default. A longer delay gives decisions more
 time to arrive but makes conversation feel slower. If you saved a delay in Settings
 before the default changed (it was 2 s), your saved value is kept; set it to 3 s
@@ -159,6 +174,9 @@ by hand to use the new default.
 
 - Transcripts of flagged utterances are stored in the local database so you can
   review them. Nothing is sent to any server other than your own backend.
+- Clean lines in the live transcript are shown on screen only; they are not
+  stored, and **Clear** or signing out removes them. Set
+  `PERSIST_CLEAN_TRANSCRIPTS=true` in `backend/.env` to store them in History too.
 - Transcript text is not written to the logs, and the backend log shows the
   sign-in token in WebSocket addresses as `token=***`.
 - Set `TRANSCRIPT_RETENTION_DAYS` in `backend/.env` to blank stored transcripts
@@ -196,4 +214,5 @@ Full measurements: `.superpowers/context/results-and-limitations.md`.
 | `shield.sh` says port 8000 is in use | Another program has the port: stop it or pass `--port <n>`. A S.H.I.E.L.D. backend already running there is reused |
 | Call partner hears nothing | Run `scripts/shield.sh status`: the playback stream must be listed. Press Start in the app, then `scripts/setup_virtual_sink.sh speak` |
 | Echo while testing | Do not capture system audio and play to the same speakers; use a virtual device |
+| Only some sentences appear in the Live transcript | Calm speech is transcribed only while the backend is idle: set `PIPELINE_TRANSCRIBE_ALL=true` in `backend/.env` and restart. A very short reply ("ok") can still be dropped if Whisper is unsure of it |
 | Upload rejected | Files must be ≤ 25 MB and ≤ 120 s, in WAV/FLAC/MP3 or raw 16 kHz PCM |

@@ -189,6 +189,10 @@ class Settings(BaseSettings):
     # this many days, at startup and via db.retention.purge_expired_transcripts.
     # None (default) keeps transcripts until their session is deleted.
     TRANSCRIPT_RETENTION_DAYS: Optional[int] = Field(default=None, ge=1)
+    # Clean transcripts of untriggered utterances (calm-speech fallback /
+    # live transcript mode, D22) are shown live in the ``transcript`` message
+    # but not stored.  True also stores them as ``allow`` decisions.
+    PERSIST_CLEAN_TRANSCRIPTS: bool = False
 
     # ── Live inference scheduling (per WebSocket session) ─────────────────────
     # Bounded queue between the receive loop and the inference worker; when
@@ -220,6 +224,10 @@ class Settings(BaseSettings):
     #              flight, so the fallback never delays a triggered decision
     #              (default since D19).
     PIPELINE_ASR_FALLBACK: Literal["off", "always", "idle"] = "idle"
+    # Live transcript mode (D22): transcribe every utterance, whatever SER says,
+    # so the Console's live transcript shows everything that was said.  Implies
+    # PIPELINE_ASR_FALLBACK="always" (see ``asr_fallback_mode``).
+    PIPELINE_TRANSCRIBE_ALL: bool = False
     # Hallucination guard (pipeline/asr_guard.py): Whisper output failing any
     # check is treated as an empty transcript (no toxicity call).  The first
     # two mirror Whisper's own decode-failure thresholds.
@@ -230,6 +238,11 @@ class Settings(BaseSettings):
     PIPELINE_ASR_MAX_WORD_REPEATS: int = 5
     # Threads shared by all sessions for blocking model calls.
     PIPELINE_INFERENCE_THREADS: int = 2
+
+    @property
+    def asr_fallback_mode(self) -> str:
+        """Calm-speech fallback in effect: ``always`` in live transcript mode (D22)."""
+        return "always" if self.PIPELINE_TRANSCRIBE_ALL else self.PIPELINE_ASR_FALLBACK
 
     @property
     def max_audio_bytes(self) -> int:

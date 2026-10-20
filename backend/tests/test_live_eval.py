@@ -295,6 +295,26 @@ def test_run_clip_transcribes_whole_utterance():
     assert run.asr_calls == 1 and len(run.decisions) == 1
     assert run.decisions[0] is run.chunks[-1]            # decision lands on the utterance's last chunk
     assert run.pipeline_toxic == 1 and run.action in ("mask", "mute")
+    # D22 coverage: the one utterance is shown, and as a flagged one also before D22.
+    assert run.utterances == 1 and len(run.shown) == 1 and len(run.shown_flagged_only) == 1
+
+
+def test_coverage_counts_clean_transcripts_only_in_live_transcript_mode():
+    from evaluation.live_eval import _coverage  # noqa: PLC0415
+
+    records = [
+        {"transcript_gt": "see you at eight", "utterances": 2, "transcripts_shown": 1,
+         "transcripts_shown_flagged_only": 0, "transcript_shown": "see you at eight",
+         "transcript_shown_flagged_only": ""},
+        {"transcript_gt": "you idiot", "utterances": 1, "transcripts_shown": 1,
+         "transcripts_shown_flagged_only": 1, "transcript_shown": "you idiot",
+         "transcript_shown_flagged_only": "you idiot"},
+    ]
+    cov = _coverage(records)
+    assert (cov["utterances"], cov["shown"], cov["shown_flagged_only"]) == (3, 2, 1)
+    assert (cov["coverage"], cov["coverage_flagged_only"]) == (0.6667, 0.3333)
+    assert cov["wer_shown"] == 0.0 and cov["wer_shown_flagged_only"] == 0.6667
+    assert cov["clips_with_a_shown_transcript_flagged_only"] == 1
 
 
 def test_run_clip_follows_legacy_asr_debounce(monkeypatch):

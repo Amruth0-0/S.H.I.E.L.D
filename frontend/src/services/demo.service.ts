@@ -8,7 +8,7 @@
  *   2. Cycles through curated scenarios from demo-scenarios.ts
  *   3. For each scenario, animates through pipeline stages:
  *        capturing → emotion_detection → transcription → toxicity_analysis → decision
- *   4. Emits the final `moderation_event` via wsService._dispatch
+ *   4. Emits the final `moderation_event` and a live `transcript` line via wsService._dispatch
  *   5. Supports start / pause / stop lifecycle
  *
  * All events are dispatched through the existing wsService singleton so that
@@ -22,7 +22,9 @@ import type {
   ModerationEvent,
   ProcessingStage,
   AudioUploadResult,
+  TranscriptEvent,
 } from '../types';
+import { toxicityScore } from '../utils/formatters';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -69,6 +71,27 @@ function dispatchModerationEvent(event: ModerationEvent) {
     'moderation_event',
     event,
   );
+}
+
+/** The live `transcript` line the backend would send with `event` (D22). */
+function dispatchTranscript(event: ModerationEvent) {
+  const line: TranscriptEvent = {
+    id: `${event.id}-line`,
+    sessionId: event.sessionId,
+    timestamp: event.timestamp,
+    text: event.transcript,
+    action: event.action,
+    severity: event.severity,
+    toxicityScore: toxicityScore(event.toxicity),
+    startSec: 0,
+    endSec: 0,
+    startChunkIdx: 0,
+    endChunkIdx: 0,
+    eventId: event.id,
+    persisted: false,
+    untriggered: event.action === 'allow',
+  };
+  (wsService as unknown as { _dispatch: (t: string, p: unknown) => void })._dispatch('transcript', line);
 }
 
 function buildEventFromScenario(index: number): ModerationEvent {
@@ -130,6 +153,7 @@ function scheduleNextEvent() {
     animatePipeline(() => {
       const event = buildEventFromScenario(_scenarioIndex);
       dispatchModerationEvent(event);
+      dispatchTranscript(event);
 
       _scenarioIndex++;
       // Loop back to start when all scenarios are exhausted

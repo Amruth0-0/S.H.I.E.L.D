@@ -523,6 +523,12 @@ const SettingsPage: React.FC = () => {
                   <span className="font-mono text-white/80">{engineConfig.asrFallback}</span>
                 </p>
               )}
+              {engineConfig.transcribeAll !== undefined && (
+                <p>
+                  <span className="text-white/50">Live transcript (every utterance) </span>
+                  <span className="font-mono text-white/80">{engineConfig.transcribeAll ? 'on' : 'off'}</span>
+                </p>
+              )}
             </div>
           )}
           <table className="w-full text-left text-xs">

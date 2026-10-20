@@ -21,6 +21,7 @@ from pipeline import factory
 EXPECTED_KEYS = {
     "toxicity_model",
     "asr_fallback",
+    "transcribe_all",
     "toxicity_threshold",
     "offensive_threshold",
     "fusion_mute_threshold",
@@ -46,7 +47,8 @@ def test_health_reports_engine_config(settings_runtime):
     assert set(config) == EXPECTED_KEYS
     assert config == {
         "toxicity_model": settings.PIPELINE_TOXICITY_MODEL,
-        "asr_fallback": settings.PIPELINE_ASR_FALLBACK,
+        "asr_fallback": settings.asr_fallback_mode,
+        "transcribe_all": settings.PIPELINE_TRANSCRIBE_ALL,
         "toxicity_threshold": settings.PIPELINE_TOXICITY_THRESHOLD,
         "offensive_threshold": settings.PIPELINE_OFFENSIVE_THRESHOLD,
         "fusion_mute_threshold": settings.PIPELINE_FUSION_MUTE_THRESHOLD,
@@ -79,6 +81,7 @@ def test_engine_config_follows_settings():
     assert config == {
         "toxicity_model": "jigsaw",
         "asr_fallback": "off",
+        "transcribe_all": False,
         "toxicity_threshold": 0.8,
         "offensive_threshold": 0.4,
         "fusion_mute_threshold": 0.75,

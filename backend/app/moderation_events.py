@@ -79,6 +79,41 @@ def moderation_event_payload(
     }
 
 
+def transcript_payload(
+    record: Any,
+    *,
+    start_sec: float,
+    end_sec: float,
+    event_id: Optional[str] = None,
+    persisted: bool = False,
+    untriggered: bool = False,
+) -> dict:
+    """Payload of the live ``transcript`` message (frontend ``TranscriptEvent``, D22).
+
+    One per transcribed window, clean or not; ``id`` is the window's first
+    seq, which no other window of the session starts at.  ``eventId`` is the matching
+    ``moderation_event`` id (None when the window was not emitted as one);
+    ``persisted`` says whether the text was stored.
+    """
+    timestamp = datetime.fromtimestamp(record.timestamp, tz=timezone.utc).isoformat()
+    return {
+        "id": f"{record.session_id}:{record.start_chunk_idx}",
+        "sessionId": record.session_id,
+        "timestamp": timestamp,
+        "text": record.transcript,
+        "action": _FRONTEND_ACTION.get(record.action, record.action),
+        "severity": _SEVERITY.get(record.action, "flag"),
+        "toxicityScore": toxicity_score(record.toxicity_label, record.toxicity_confidence),
+        "startSec": round(start_sec, 3),
+        "endSec": round(end_sec, 3),
+        "startChunkIdx": record.start_chunk_idx,
+        "endChunkIdx": record.end_chunk_idx,
+        "eventId": event_id,
+        "persisted": persisted,
+        "untriggered": untriggered,
+    }
+
+
 def decision_row_event(row: Any) -> dict:
     """``ModerationEvent`` for a persisted Decision row; times derive from its slot range."""
     return moderation_event_payload(

@@ -588,6 +588,56 @@ Fast-path allows (SER not triggered) are only latency-logged — they are
 neither persisted nor emitted, to avoid four DB rows and UI events per
 second of speech.
 
+### Live transcript (D22)
+
+Every transcribed window is also sent as a `transcript` message, clean ones
+included, after its `chunk_decision` / `moderation_event` (if any). It is
+built by `inference_worker.build_transcript_message` and serialised by
+`moderation_events.transcript_payload`. It matches
+`frontend/src/types/index.ts → TranscriptEvent`:
+
+```json
+{
+  "type": "transcript",
+  "payload": {
+    "id": "abc123:8",
+    "sessionId": "abc123",
+    "timestamp": "2026-10-18T12:00:00+00:00",
+    "text": "see you at eight",
+    "action": "allow",
+    "severity": "safe",
+    "toxicityScore": 0.004,
+    "startSec": 2.0, "endSec": 3.75,
+    "startChunkIdx": 8, "endChunkIdx": 14,
+    "eventId": null,
+    "persisted": false,
+    "untriggered": true
+  }
+}
+```
+
+- `id` is stable per window (`<session>:<first seq>`; after a max-length cut the
+  next window starts earlier than the cut, never at the same seq). The client
+  replaces a line with the same id in place.
+- `eventId` is the matching `moderation_event` id, or null when the window was
+  not emitted as one (a clean fallback `allow`).
+- A window with no text is sent only when it was acted on (e.g. an SER-only
+  `warn`, shown as "[no words recognised]").
+- `chunk_decision`, `moderation_event` and their seq ranges are unchanged.
+  Clients that ignore unknown message types (the shell bridge, older
+  dashboards) are unaffected.
+- **Privacy:** a clean fallback transcript is shown but not persisted.
+  `PERSIST_CLEAN_TRANSCRIPTS=true` stores it as an `allow` decision row with
+  its audit entry (`inference_worker.should_persist`), still without a
+  `moderation_event`. Flagged windows and triggered `allow`s are persisted as
+  before (D10 retention applies). Transcript text never reaches the INFO log
+  (`LOG_TRANSCRIPTS` adds it at DEBUG only).
+- Without `PIPELINE_TRANSCRIBE_ALL`, the `idle` fallback skips calm
+  utterances while another ASR call runs, so the transcript has gaps. The
+  Console says so when `/health` reports `transcribe_all: false`.
+- Only the live WebSocket path sends it; `POST /sessions/{id}/analyze` is
+  unchanged.
+
 The worker also reports its progress as `processing_status` messages, sent
 only when the stage changes:
 
@@ -760,10 +810,16 @@ triggered ones, with the same seq-range semantics:
 | `always` | every time (evaluation) |
 | `idle` | only when the session queue is empty and no ASR call is in flight in any session (`ModerationPipeline.asr_busy`); otherwise it is dropped and counted as `asr_fallback_skipped`, so a triggered decision is never delayed |
 
+`PIPELINE_TRANSCRIBE_ALL=true` (live transcript mode, D22) overrides the
+setting with `always` (`settings.asr_fallback_mode`, also reported as
+`/health` `pipeline.config.asr_fallback`, with `transcribe_all`).
+
 - Fallback calls go through the same hallucination guard and toxicity model,
   and count in `asr_invocations` and in `asr_fallback_invocations`.
-- Their `allow` decisions are neither persisted nor emitted (`should_emit`); any
-  other action is emitted as a normal `chunk_decision` / `moderation_event`.
+- Their `allow` decisions are not emitted as decisions (`should_emit`) and not
+  persisted unless `PERSIST_CLEAN_TRANSCRIPTS`. Their text still reaches the
+  live transcript (`transcript` message, D22). Any other action is emitted as a
+  normal `chunk_decision` / `moderation_event`.
 - Untriggered utterances have low emotion, so most need the toxicity-first rule
   (Step 8) to reach `mask`.
 - Only the `utterance` segmentation supports it; `debounce` ignores it.
@@ -852,15 +908,20 @@ receive loop ──submit()──► per-session asyncio.Queue ──► Session
 | `PIPELINE_UTTERANCE_MAX_SECONDS` | 4.0 | Longest window sent to Whisper |
 | `PIPELINE_UTTERANCE_OVERLAP_SECONDS` | 0.5 | Overlap after a max-length cut |
 | `PIPELINE_ASR_FALLBACK` | `idle` | Calm-speech ASR fallback: `off`, `always` or `idle` (above, D19) |
+| `PIPELINE_TRANSCRIBE_ALL` | `false` | Live transcript mode: every utterance is transcribed (fallback `always`, D22) |
+| `PERSIST_CLEAN_TRANSCRIPTS` | `false` | Also store clean fallback transcripts (D22) |
 | `PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS` | 1.0 | Legacy `debounce` window length |
 | `PIPELINE_INFERENCE_THREADS` | 2 | Shared thread pool for blocking model calls |
 
 Measuring SER-gating savings: `GET /status` → `metrics.pipeline_counters`
 (also `GET /health` → `counters`) reports cumulative `speech_chunks`,
 `ser_invocations`, `asr_invocations`, `asr_debounced`,
-`asr_fallback_invocations`, `asr_fallback_skipped` and
+`asr_fallback_invocations`, `asr_fallback_skipped`, `utterances` (ASR windows
+the segmenter closed, admitted or not), `transcripts_emitted` and
 `asr_per_speech_chunk` (ASR calls per speech chunk, fallback included; 1.0 =
-no savings).
+no savings). `transcripts_emitted ÷ utterances` approximates the live
+transcript's coverage (it also counts text-less flagged lines);
+`decision_latency.py` reports the exact share with text.
 
 ---
 
@@ -979,6 +1040,7 @@ toxicity on the annotated transcript, and Whisper on the whole clip
 | Expected-action accuracy | Clip action = most severe decision (mute > mask > flag_for_review > warn > allow; allow if nothing triggered) vs the category's expected action; also reported without `calm_toxic`, and `calm_toxic_caught` = share of calm insults acted on anyway |
 | Trigger rate | Triggered ÷ speech chunks, and share of clips with any trigger |
 | Compute savings | 1 − ASR calls ÷ speech chunks (the gate plus the debounce) |
+| Transcript coverage (D22) | Utterances (ASR windows the segmenter closed) whose non-empty transcript is sent as a `transcript` line ÷ all utterances; also under the pre-D22 rule (`flagged_only`: only emitted `moderation_event`s showed text), with the WER of each shown text against the reference |
 | Latency p50/p95 | SER per speech chunk; ASR, toxicity, pipeline total per decision; whole-clip ASR; real-time factor. Model time only: queueing and delivery are `decision_latency.py`'s job |
 
 Every metric is also broken down per speaker, mic, noise and category. The
