@@ -5,6 +5,8 @@
 | `shield.sh` | Start and stop S.H.I.E.L.D. for live moderation with one command (Linux) |
 | `shield.ps1` | The same for Windows (PowerShell 5.1 or 7, VB-Cable) |
 | `setup_virtual_sink.sh` | Create or remove the virtual audio devices and move the app's streams by hand (Linux) |
+| `demo/build_caller_reel.py` | Build the live demo's angry-caller reel and join your rehearsal lines (standard library only) |
+| `demo/rehearse.py` | Offline check that every demo line gets its expected action (run via `shield.sh rehearse`) |
 | `fetch_models.sh` | One-time download of the model weights and caches for offline use |
 | `tests/test_shield.sh` | Tests for `shield.sh` (no audio devices needed; run in CI) |
 | `tests/test_shield.ps1` | Tests for `shield.ps1` (no audio devices needed; Windows PowerShell or `pwsh`) |
@@ -108,6 +110,52 @@ It behaves like `shield.sh`, with these differences:
 A S.H.I.E.L.D. backend already on the port is reused and not stopped, as with
 `shield.sh`. `SHIELD_READY_TIMEOUT` and `SHIELD_STATE_DIR` work the same way.
 
+## Live demo kit (Linux)
+
+The demo needs nobody to act angry. You speak calmly and live. The angry examples
+are recorded clips played digitally into the app. The full script is in
+[`docs/demo-script.md`](../docs/demo-script.md).
+
+```bash
+scripts/shield.sh build-reel          # once: datasets/raw/demo/caller_reel.wav + cue sheet
+scripts/shield.sh record              # once: your 3 lines, calm voice → presenter_lines.wav
+scripts/shield.sh rehearse            # offline pass/fail table, real models, demo profile
+scripts/shield.sh solo --demo --gain 190
+scripts/shield.sh play-caller         # during the demo: the reel into shield_in
+```
+
+**`--demo` (with `solo` or `call`)**
+1. Starts the backend with the **demo profile**: the `DEMO_PROFILE` list at the top of
+   `shield.sh`. The settings are environment variables of that one process:
+   - `PIPELINE_ASR_FALLBACK=always`: transcribe calm speech too.
+   - `PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true`: mask a toxic line whatever the emotion (D16).
+
+   `backend/.env` and the defaults in `config.py` (D15, D19) are not changed. A banner
+   lists the settings. To extend the profile, add one `"VAR=value|why"` entry to that list.
+2. Mixes your mic and `shield_in`. It creates the virtual devices and loads a loopback
+   from your default mic into `shield_in`. After you press **Start**, it moves the app's
+   capture to `shield_in`'s monitor (`setup_virtual_sink.sh listen`). The app then hears
+   your voice and anything played into `shield_in`, all digitally.
+3. Output: with `solo`, the censored copy plays on your default output (laptop or
+   Bluetooth speaker). With `call`, it also goes to `SHIELD_mic`, as before.
+4. Refuses to reuse a backend that is not in the demo profile. `status` shows
+   `demo profile ON/off`, read from `/health` → `pipeline.config`, and whether
+   shield.sh started the backend with `--demo`.
+5. Stop or Ctrl+C also removes the mic loopback.
+
+**Feedback.** The room speaker must not feed back into your mic: the censored copy
+would be moderated again 3 s later. Use a headset or close-talk mic, keep the speaker
+away and low, or use headphones for yourself and a separate speaker for the room.
+
+| Command | What it does |
+|---------|--------------|
+| `build-reel` | Runs `demo/build_caller_reel.py`. It takes 3 CREMA-D actor clips (angry/disgust → *warn*) and 1 MuTox natural clip (profanity → *mute*) from `datasets/raw/live_eval/clips`, the frozen set's local copies, used here only for the demo. Each clip is levelled to −20 dBFS RMS with the peak capped at −1 dBFS. The output is 16 kHz mono with 3 s gaps, plus `caller_reel_cues.txt`. Choose other clips with `--use NAME[=ACTION]`; `--list-alternates` lists the tested swaps |
+| `play-caller [wav]` | `paplay --device=shield_in` the reel (default `datasets/raw/demo/caller_reel.wav`) and prints its cue sheet. Needs `shield_in` (`solo --demo`) |
+| `record` | Guided `arecord` (16 kHz mono, 5 s per line) of the three presenter lines from your default mic, joined into `presenter_lines.wav` with a cue sheet. The takes are not levelled, like the live mic |
+| `rehearse` | Runs `demo/rehearse.py` in the backend venv with the demo profile (`HF_HUB_OFFLINE=1`, no server, no audio devices). It replays each WAV through `live_eval.run_clip`, the live path, and prints line → expected → actual with emotion, toxicity, transcript and decision time. For each failure it suggests a fix: a clip swap, re-recording, or a busy-CPU timeout. Exit code: 0 all pass, 1 a line failed, 2 nothing to check |
+
+`SHIELD_DEMO_DIR` moves the demo audio folder (default `datasets/raw/demo/`, gitignored).
+
 ## Manual fallback (what shield.sh runs)
 
 ```bash
@@ -126,6 +174,7 @@ scripts/setup_virtual_sink.sh down
 
 ```bash
 bash scripts/tests/test_shield.sh
+python3 -m unittest discover -s scripts/tests -p 'test_demo_kit.py'   # also run by test_shield.sh
 ```
 
 ```powershell
@@ -135,6 +184,10 @@ powershell -ExecutionPolicy Bypass -File scripts\tests\test_shield.ps1   # or: p
 The PowerShell tests do the same for `shield.ps1`. A stub `PnpDevice` module answers
 the VB-Cable check, and a local fake server answers `/health`. They also check that
 the script is pure ASCII, which Windows PowerShell 5.1 needs.
+
+`test_demo_kit.py` builds a reel from synthetic tones and checks the format, the gaps,
+the levels and the cue sheet. It also checks how `rehearse` matches decisions to lines
+and the advice it gives. It needs only the standard library.
 
 The bash tests copy the scripts into a temporary fake repository and replace `pactl`
 and `curl` with stubs. They check argument parsing, each preflight failure, and the

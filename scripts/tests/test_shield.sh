@@ -23,13 +23,16 @@ make_tree() {  # fresh fake repository at $ROOT that passes every preflight chec
   mkdir -p "$ROOT/scripts" "$ROOT/backend/venv/bin" "$ROOT/shield_models/exported/phase2" \
     "$ROOT/frontend/node_modules" "$ROOT/models_cache"
   cp "$REPO/scripts/shield.sh" "$REPO/scripts/setup_virtual_sink.sh" "$ROOT/scripts/"
+  cp -r "$REPO/scripts/demo" "$ROOT/scripts/"
   printf '#!/bin/sh\n' > "$ROOT/backend/venv/bin/uvicorn"; chmod +x "$ROOT/backend/venv/bin/uvicorn"
+  cp "$ROOT/backend/venv/bin/uvicorn" "$ROOT/backend/venv/bin/python"
   printf 'ONNX\0weights' > "$ROOT/shield_models/exported/ser_model_int8.onnx"
   printf 'ONNX\0weights' > "$ROOT/shield_models/exported/phase2/toxicity_model_int8.onnx"
   printf 'DEBUG=false\nJWT_SECRET_KEY=%s\nAUTH_SECRET_TOKEN="%s"\n' "$SECRET_JWT" "$SECRET_AUTH" > "$ROOT/backend/.env"
   printf 'VITE_API_BASE_URL=http://localhost:8000\n' > "$ROOT/frontend/.env.example"
   cp "$ROOT/frontend/.env.example" "$ROOT/frontend/.env"
   export SHIELD_STATE_DIR="$ROOT/.shield-run"
+  unset SHIELD_DEMO_DIR
 }
 
 STUBS="$TMP/bin"
@@ -44,7 +47,8 @@ case "$*" in
   get-default-sink) echo "alsa_output.pci-0000_00_1f.3.analog-stereo" ;;
   get-source-volume*) echo "Volume: mono: 65536 / 100% / 0.00 dB" ;;
   get-source-mute*) echo "Mute: no" ;;
-  "list short sinks") printf '1\talsa_output.pci-0000_00_1f.3.analog-stereo\tPipeWire\n2\tearbuds\tPipeWire\n' ;;
+  "list short sinks") printf '1\talsa_output.pci-0000_00_1f.3.analog-stereo\tPipeWire\n2\tearbuds\tPipeWire\n'
+    [[ -z "${FAKE_SHIELD_IN:-}" ]] || printf '3\tshield_in\tPipeWire\n' ;;
   "list short sources") printf '1\talsa_input.usb-AB13X_USB_Audio-00.mono-fallback\tPipeWire\n' ;;
   "list short modules"|"list sink-inputs"|"list source-outputs") ;;
   *) echo "WRITE pactl $*" >> "${PACTL_LOG:-/dev/null}" ;;
@@ -62,7 +66,9 @@ fi
 (( want_code )) && echo 000
 exit 7
 EOF
-chmod +x "$STUBS/pactl" "$STUBS/curl"
+# paplay / arecord: never touch audio devices.
+for tool in paplay arecord; do printf '#!/bin/sh\necho "WRITE %s $*" >> "${PACTL_LOG:-/dev/null}"\n' "$tool" > "$STUBS/$tool"; done
+chmod +x "$STUBS/pactl" "$STUBS/curl" "$STUBS/paplay" "$STUBS/arecord"
 export PATH="$STUBS:$PATH"
 export PACTL_LOG="$TMP/pactl.log"
 
@@ -235,10 +241,123 @@ FAKE_HEALTH='{"status":"ok","pipeline":{"mode":"real","ready":true,"models":{"se
 check "status: models listed"        has "ser        loaded: onnx-int8"
 check "status: model error shown"    has "toxicity   NOT loaded: unavailable - missing weights"
 
+# ─── --demo profile ───────────────────────────────────────────────────────────
+
+make_tree
+shield --help
+check "help lists --demo"            has "solo --demo"
+check "help lists rehearse"          has "scripts/shield.sh rehearse"
+shield status --demo;                check "--demo with status → 2"  code 2
+shield rehearse --gain 190;          check "--gain with rehearse → 2" code 2
+shield play-caller a.wav b.wav;      check "two files → 2"           code 2
+shield solo extra.wav;               check "file only for play-caller" code 2
+
+: > "$PACTL_LOG"
+shield solo --demo --dry-run
+check "solo --demo exits 0"          code 0
+check "demo banner"                  has "DEMO PROFILE ON"
+check "banner lists fallback"        has "PIPELINE_ASR_FALLBACK=always"
+check "banner says .env unchanged"   has "backend/.env and the defaults in backend/app/config.py are unchanged"
+check "demo env on backend only"     has "env HF_HUB_OFFLINE=1 PIPELINE_ASR_FALLBACK=always PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true setsid venv/bin/uvicorn"
+check "app has no demo env"          hasnt "PIPELINE_ASR_FALLBACK=always setsid npm"
+check "demo: creates devices"        has "setup_virtual_sink.sh up"
+check "demo: mic loopback"           has "module-loopback source=alsa_input.usb-AB13X_USB_Audio-00.mono-fallback sink=shield_in"
+check "demo: waits for capture"      has "wait until the app's capture stream exists"
+check "demo: capture → shield_in"    has "setup_virtual_sink.sh listen"
+check "demo solo: no speak"          hasnt "setup_virtual_sink.sh speak"
+check "demo: play-caller hint"       has "scripts/shield.sh play-caller"
+check "demo: feedback warning"       has "must not reach your mic"
+check "demo: dry-run changes nothing" no_writes
+check "demo: .env untouched"         grep -q "^DEBUG=false" "$ROOT/backend/.env"
+check "demo: nothing started"        test ! -e "$SHIELD_STATE_DIR"
+
+shield solo --dry-run
+check "no --demo: default profile"   hasnt "PIPELINE_ASR_FALLBACK"
+check "no --demo: no banner"         hasnt "DEMO PROFILE ON"
+
+shield call --demo --dry-run --no-app
+check "call --demo exits 0"          code 0
+check "call --demo: speak"           has "setup_virtual_sink.sh speak"
+check "call --demo: listen"          has "setup_virtual_sink.sh listen"
+check "call --demo: both loopbacks"  has "source=shield_out.monitor"
+check "call --demo: dry-run no writes" no_writes
+
+FAKE_SOURCE=shield_mic shield solo --demo --dry-run --no-app
+check "demo refuses shield_mic as mic" code 1
+
+DEMO_HEALTH='{"status":"ok","pipeline":{"mode":"real","ready":true,"models":{},"config":{"asr_fallback":"always","toxic_mask_ignores_emotion":true}}}'
+PLAIN_HEALTH='{"status":"ok","pipeline":{"mode":"real","ready":true,"models":{},"config":{"asr_fallback":"idle","toxic_mask_ignores_emotion":false}}}'
+FAKE_HEALTH="$PLAIN_HEALTH" shield solo --demo --dry-run --no-app
+check "non-demo backend on port → 1" code 1
+check "non-demo backend explained"   has "was not started with the demo profile"
+FAKE_HEALTH="$DEMO_HEALTH" shield solo --demo --dry-run --no-app
+check "demo backend on port reused"  code 0
+
+FAKE_HEALTH="$DEMO_HEALTH" shield status
+check "status: demo profile ON"      has "demo profile ON (asr_fallback=always, toxic_mask_ignores_emotion=True)"
+FAKE_HEALTH="$PLAIN_HEALTH" shield status
+check "status: demo profile off"     has "demo profile off (asr_fallback=idle"
+check "status: mic loopback shown"   has "== mic loopback (--demo)"
+mkdir -p "$SHIELD_STATE_DIR"; echo 1 > "$SHIELD_STATE_DIR/backend.demo"
+shield stop --dry-run
+check "stop clears the demo flag"    code 0
+
+# ─── demo helpers ─────────────────────────────────────────────────────────────
+
+make_tree
+export SHIELD_DEMO_DIR="$ROOT/demo"
+shield play-caller --dry-run
+check "play-caller without reel → 1" code 1
+check "play-caller build hint"       has "scripts/shield.sh build-reel"
+
+shield build-reel --dry-run
+check "build-reel dry-run exits 0"   code 0
+check "build-reel runs the builder"  has "scripts/demo/build_caller_reel.py --out $ROOT/demo/caller_reel.wav"
+
+mkdir -p "$ROOT/demo"; printf 'RIFF' > "$ROOT/demo/caller_reel.wav"
+printf '# cue sheet\nstart_s\tend_s\texpected\tlabel\tsource\ttext\n1.00\t3.74\twarn\tcaller: CREMA-D actor 1001, angry\ta.wav\tWe will stop\n' \
+  > "$ROOT/demo/caller_reel_cues.txt"
+shield play-caller --dry-run
+check "play-caller needs shield_in"  code 1
+check "play-caller shield_in hint"   has "solo --demo"
+: > "$PACTL_LOG"
+FAKE_SHIELD_IN=1 shield play-caller --dry-run
+check "play-caller exits 0"          code 0
+check "play-caller → shield_in"      has "+ paplay --device=shield_in $ROOT/demo/caller_reel.wav"
+check "play-caller shows cues"       has "expect warn"
+check "play-caller dry-run silent"   no_writes
+printf 'RIFF' > "$ROOT/other.wav"
+FAKE_SHIELD_IN=1 shield play-caller "$ROOT/other.wav" --dry-run
+check "play-caller [file]"           has "paplay --device=shield_in $ROOT/other.wav"
+
+: > "$PACTL_LOG"
+shield record --dry-run
+check "record exits 0"               code 0
+check "record: arecord 16 kHz mono"  has "arecord -q -f S16_LE -r 16000 -c 1 -d 5"
+check "record: three takes"          has "take3.wav"
+check "record: joins takes"          has "build_caller_reel.py presenter --out $ROOT/demo/presenter_lines.wav"
+check "record: dry-run records nothing" no_writes
+
+shield rehearse --dry-run
+check "rehearse exits 0"             code 0
+check "rehearse banner"              has "DEMO PROFILE ON: offline rehearsal"
+check "rehearse demo env"            has "PIPELINE_ASR_FALLBACK=always PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true"
+check "rehearse runs the script"     has "scripts/demo/rehearse.py --demo-dir $ROOT/demo"
+rm "$ROOT/demo/caller_reel.wav"
+shield rehearse --dry-run
+check "rehearse without reel → 1"    code 1
+unset SHIELD_DEMO_DIR
+
+# ─── demo kit (Python, standard library only) ─────────────────────────────────
+
+OUT=$(python3 -m unittest discover -s "$REPO/scripts/tests" -p 'test_demo_kit.py' 2>&1); CODE=$?
+check "reel builder + rehearse unit tests" code 0
+
 # ─── routing script ───────────────────────────────────────────────────────────
 
 check "setup_virtual_sink.sh executable" test -x "$REPO/scripts/setup_virtual_sink.sh"
 check "shield.sh executable"         test -x "$REPO/scripts/shield.sh"
+check "build_caller_reel.py executable" test -x "$REPO/scripts/demo/build_caller_reel.py"
 OUT=$(cd "$ROOT/backend" && ../scripts/setup_virtual_sink.sh status 2>&1); CODE=$?
 check "routing via relative path"    code 0
 
