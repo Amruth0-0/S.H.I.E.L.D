@@ -19,6 +19,8 @@ starts the backend with these settings, for that process only:
 - `PIPELINE_ASR_FALLBACK=always`: calm speech is transcribed too;
 - `PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true`: a toxic line is masked whatever the
   emotion (D16).
+- `PIPELINE_TRANSCRIBE_ALL=true`: every sentence, clean or not, appears in the Console's live
+  transcript (D22).
 
 `backend/.env` and the measured defaults (D15, D19) are not changed.
 
