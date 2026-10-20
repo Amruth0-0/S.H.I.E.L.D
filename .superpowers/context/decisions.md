@@ -28,6 +28,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
 | D21 | 2026-10-17 | WebRTC VAD (mode 0) replaces the silent fixed-RMS fallback; adaptive energy fallback; Whisper input normalization kept off | — |
 | D22 | 2026-10-20 | Live transcript: every transcribed utterance sent as a `transcript` line; `PIPELINE_TRANSCRIBE_ALL` opt-in; clean lines not stored; hallucination guard unchanged | — |
+| D23 | 2026-10-20 | Streaming partial transcripts (`PIPELINE_PARTIAL_ASR`) shipped as an option, off by default | — |
 
 ---
 
@@ -795,6 +796,94 @@ default run was lost to a laptop suspend and re-run.
   `PIPELINE_TRANSCRIBE_ALL=true` in `backend/.env`.
 - Clean lines reach the screen; set `PERSIST_CLEAN_TRANSCRIPTS=true` to keep them.
 - To re-measure on an idle machine: `transcript_d22/run.sh lat_before lat_after eval_after`.
+
+## D23. Streaming partial transcripts: an option, off by default
+
+**Problem.** An utterance is decided only after it ends (D11), so most of a long
+insult has already played when its mute arrives. Before this work, the mean
+share of a range still mutable at 3 s was about 70–73% (D19, `latency_d21`).
+Issue #82 asked for decisions while the utterance is still being spoken.
+
+**Decision.** `PIPELINE_PARTIAL_ASR` = `off` (default) | `triggered` | `all`.
+- While an utterance is open, it re-transcribes the audio so far: first at
+  `PIPELINE_PARTIAL_MIN_SECONDS` (1.5 s), then every
+  `PIPELINE_PARTIAL_INTERVAL_SECONDS` (1.0 s) of new audio.
+- A partial starts only when the session queue is empty and no ASR call is in
+  flight.
+- A masked or muted partial is sent at once as a `chunk_decision` with
+  `"partial": true`, covering the audio so far. It is not persisted and gets no
+  `moderation_event`. Its text appears as a `partial` line in the live
+  transcript (D22).
+- The whole-utterance decision follows. It is never weaker than a partial
+  action already sent (`keep_applied_action`), and its reason says so. This
+  matches `decision_sync.rs`, which never downgrades a pending mute or mask.
+  It may still escalate mask → mute.
+
+Details: `inference-pipeline.md` → *Streaming partial transcripts*.
+
+**Live path** (`decision_latency.py`, the 1 480 s `natural_clean+natural_toxic`
+stream; `triggered`, 1.5 s / 1.0 s). Another session's SER training kept the
+load average at 11–13 throughout, so compare the rows, not the absolute times.
+Two schedules were measured:
+
+| Run | Final decisions (early) | Latency p50 / p95 | In time at 3 / 4 s | Range still mutable at 3 s, masked/muted utterances (all decisions) | ASR calls (partial) | Chunks dropped (overflow + stale) | Compute savings |
+|---|---|---|---|---|---|---|---|
+| off | 365 (0) | 1 451 / 2 459 ms | 98.4% / 99.5% | 47.0% (50.8%) | 441 (0) | 55 | 91.6% |
+| partials inline (shipped) | 348 (23) | 1 981 / 3 076 ms | 94.0% / 98.3% | **50.9%** (34.5%) | 680 (279) | 192 | 87.0% |
+| partials as a side task | 345 (0) | 2 387 / 3 580 ms | 83.2% / 99.1% | 21.1% (23.1%) | 558 (177) | 333 | 89.4% |
+
+- The "masked/muted utterances" share counts, per masked or muted utterance,
+  the slots that some mask or mute decision (partial or final) reached while
+  still buffered. With partials off it equals the old per-decision share.
+- **Inline:** 23 early decisions raised the mutable share of flagged ranges by
+  3.9 points. But each partial holds the worker for a Whisper call (about 1 s
+  under this load): chunks queued behind it, final decisions arrived 0.5 s
+  later at p50, and decisions in time at 3 s fell from 98.4% to 94.0%.
+- **Side task:** running partials beside the job loop was measured to avoid that
+  queueing. It was worse. 161 of its 177 partials finished after their
+  utterance had closed (counted and dropped), so no early decision was sent,
+  and the parallel Whisper calls slowed every other stage. That design was
+  reverted.
+- 1 605 due partials were skipped because the worker was busy, so on this
+  machine partials ran for a minority of the chances.
+
+**Frozen 584-clip set** (`live_eval.py`, report only, nothing tuned). Offline the
+queue is never busy, so every due partial runs: this is an upper bound on what
+partials can catch and on their cost.
+
+| Measure | Off (D22 run) | `triggered` |
+|---|---|---|
+| MuTox toxic masked or muted | 43 / 134 | **46 / 134** (+1 mask → mute) |
+| MuTox clean masked or muted | 0 / 150 | **1 / 150** |
+| CREMA-D clean muted | 0 / 300 | 0 / 300 |
+| Pipeline toxicity P / R / F1 | 1.000 / 0.321 / 0.486 | 0.979 / 0.343 / 0.508 |
+| ASR calls (partial) / early decisions | 740 (0) / 0 | 1 704 (964) / 43 |
+| Compute savings, all ASR calls | 88.9% | **74.5%** |
+
+- The three new catches are insults in the first half of a sentence that the
+  whole-sentence transcript scored below the mask band. An example is "You're
+  too old, you're too fat, you're too…", where the final text ends "too bad".
+- The false positive is a partial of a clean MuTox clip, "…release the King of
+  the Jews". It was scored `offensive` (the identity-term weakness from the D15
+  audit). The whole sentence was `warn`, but the shell keeps an applied mask,
+  so the clip ends masked. A partial sees less context than the whole
+  sentence, so it is more exposed to this.
+- One CREMA-D clip differs only by an ASR timeout in the D22 run.
+
+**Why off by default.** On the demo laptop, under load, the gain is small:
+- +3.9 points of mutable range;
+- +3 insults caught offline, with 1 new false positive.
+
+The costs are large:
+- −4.4 points of decisions in time at 3 s;
+- 2.3× the Whisper calls offline (compute savings 88.9% → 74.5%).
+
+The D15 rule (no new clean harm) is not met either. Partials need spare CPU,
+which this laptop did not have while the training job ran. An unloaded
+re-run is the next step: `partials_d23/run.sh lat_off lat_partial eval_partial`
+(results in `datasets/raw/live_eval/partials_d23/`, gitignored). Raising
+`PIPELINE_PARTIAL_MIN_SECONDS` or the interval trades early decisions for CPU.
+That was not tuned here.
 
 ---
 

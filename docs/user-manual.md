@@ -168,7 +168,10 @@ by hand to use the new default.
 - **Calm insults often pass.** Calm speech is transcribed only when the computer is
   not busy with other speech, and the toxicity model misses most natural insults.
 - **Long phrases are only partly muted.** Only the part of a phrase still inside
-  the 3-second buffer can be muted.
+  the 3-second buffer can be muted. `PIPELINE_PARTIAL_ASR=triggered` in
+  `backend/.env` decides while a phrase is still being spoken. It is off by
+  default: on a busy laptop it delayed other decisions and costs much more CPU
+  (see D23). Try it only on a fast, otherwise idle computer.
 - **English only.** Recognition is less accurate with heavy background noise or
   strong accents.
 - **Measured accuracy is modest.** Emotion recognition is near chance on unseen
