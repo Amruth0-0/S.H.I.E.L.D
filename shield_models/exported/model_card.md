@@ -299,6 +299,60 @@ shipped for comparison and further work, not for live use.
 
 ---
 
+## Model 5: Toxicity Classification, spoken_v2 (optional, not the default)
+
+A recall-oriented re-train of Model 3 (D18 in `.superpowers/context/decisions.md`, finished 2026-10-21).
+`PIPELINE_TOXICITY_MODEL=spoken_v2` loads `toxicity_spoken_v2_int8.onnx` + `toxicity_spoken_v2_meta.json`
+(Git LFS). It passes the bias gate but **fails the D15 rule and catches fewer live-set insults than Model 3**,
+so `spoken` stays the default.
+
+| Field | Value |
+|-------|-------|
+| Architecture | As Model 3 (DistilBERT → [CLS] → MLP → 2 logits), initialised from `toxicity_model.onnx` |
+| Training data | MuTox eng `train` (ASR-style augmentation) + 12,000 Jigsaw `train` comments; toxic MuTox rows ×2; 2 counterfactual identity-term swaps per non-toxic row that mentions a term: 30,044 samples (25,617 base + 2,270 repeated toxic MuTox rows + 2,157 swaps) |
+| Loss | Focal loss, γ = 2 (run B) |
+| Operating point | Highest MuTox `dev` recall with dev precision ≥ 0.50 (raw + ASR-style text pooled): t = 0.56, folded into the output bias, so the pipeline's 0.50 band is that point |
+| Selected | Run B, epoch 2 of 2 (dev recall 0.403 at precision 0.500); run A (class weight 2.0) reached 0.390 |
+| Export | Dynamic `[batch, sequence]` int8 (`train_toxicity.py --dynamic-export`); the runtime pads to the longest input, not 128 tokens |
+| Files | `toxicity_spoken_v2_int8.onnx` (67 MB), `toxicity_spoken_v2_meta.json` (data hashes, config, per-epoch log) |
+
+**Recipe.** `bash shield_models/training/toxicity_recall_v2_runs.sh`: run A = class-weighted CE (toxic weight
+2.0), run B = focal loss (γ 2) + toxic MuTox rows ×2, both with 2 counterfactual copies, 2 epochs, then the
+bias audit of each. About 1.5 h (A) and 1.7 h (B) of CPU on the i5-1155G7. Checkpoints are written every 200
+steps and at each epoch end, and a rerun resumes exactly. MuTox `devtest` is never read for training or
+selection.
+
+**Selection bug, fixed before the reported runs.** The first attempt of run A exported the untrained start
+model. When no threshold reached precision 0.50, `recall_threshold` fell back to the F1-best threshold and
+returned its recall as the score. The start model (precision ≤ 0.25 at every threshold, recall 0.62 at
+t = 0.83) therefore outranked the trained epochs, which did meet the floor. Such a score is now recall − 1
+(≤ 0), so a model that misses the floor never wins. The superseded outputs are archived in
+`datasets/raw/toxicity_recall_v2/_superseded_2026-10-20_selection_bug/` (gitignored).
+
+**Gates** (2026-10-21; bias: `identity_bias.py`; end to end: `live_eval.py` on the frozen 584-clip set, report
+only, `main` pipeline with SER `whole` @0.50 / 1.5 s, faster-whisper `tiny.en`, WebRTC VAD, fallback `idle`):
+
+| Measure | **spoken_v2 (run B)** | Run A (not shipped) | `spoken` (Model 3, default) | Gate |
+|---|---|---|---|---|
+| MuTox dev recall at precision ≥ 0.50 | **0.403** | 0.390 | 0.377 | — |
+| Template FPR at P ≥ 0.50, worst identity term (ASR text) | **6.3 %** (gay) | 12.5 % | 12.5 % | ≤ 12.5 % (2 / 16): pass |
+| MuTox dev, non-toxic transcripts mentioning identity, flagged | **11 %** | 15 % | 17 % | ≤ 17 %: pass |
+| Live set: insults flagged, ground-truth text | 41 / 134 (P 0.954) | 40 / 134 (P 0.889) | **52 / 134** (P 0.963) | — |
+| Live set: insults masked or muted (pipeline) | 31 / 134 (23 %) | 35 / 134 (26 %) | **43 / 134 (32 %)** | ≥ 60 %: **fail** |
+| Live set: clean MuTox clips masked or muted | 0 / 150 | 2 / 150 | 0 / 150 | ≤ 15 %: pass |
+| Toxicity latency p50, live set (ms) | **6.6** | 14.3 | 22–28 | — |
+
+**Reading.** Both levers move MuTox dev recall at precision 0.50 by 1–3 points (within noise) and do not
+carry over to the live-set insults, where both runs catch fewer than Model 3. Class weighting and focal loss
+shift the operating point; they do not separate toxic from clean spoken text better. The bias gate passes
+comfortably, partly because the counterfactual swaps lower the identity-term FPR, and partly because the
+model flags less overall. The dynamic export makes inference 3–4× faster.
+
+**Not measured.** End to end with the binary SER gate (D24, the default since these runs, which used `whole`),
+`PIPELINE_ASR_FALLBACK=off`, Jigsaw `test` metrics, and decision latency on the 1 480 s stream.
+
+---
+
 ## Bias audit (identity terms, 2026-10-11)
 
 Both toxicity models, int8, scored through `ToxicityInference` at T = 1.0 (no `thresholds.json`), the
@@ -462,6 +516,7 @@ bit-identical with, the shipped weights.
 | SER v2 | External Colab notebook (not in the repo) | Recipe that rebuilds the architecture, preprocessing, labels, export and int8 quantisation (`shield_models/ser/`, `training/train_ser.py`), dataset scripts, `calibrate_thresholds.py`; evaluation, latency, layer sweep, decisions log, exported ONNX |
 | Toxicity (jigsaw) | External run (not in the repo) | Training log, test metrics, exported ONNX |
 | Toxicity (spoken) | `shield_models/training/train_toxicity.py` | Script, config + log + hashes (`toxicity_spoken_meta.json`), int8 ONNX |
+| Toxicity (spoken_v2, optional) | `shield_models/training/toxicity_recall_v2_runs.sh` | Both lever runs + bias audits; run B shipped (see Model 5) |
 
 SER v2 rebuild check: the public `facebook/wav2vec2-base` weights (frozen, first 3 layers) plus the head, `mu`
 and `sd` read from `ser_w2v_full.onnx` reproduce its logits to ≤ 1.2e-5. Not recoverable from the shipped files:

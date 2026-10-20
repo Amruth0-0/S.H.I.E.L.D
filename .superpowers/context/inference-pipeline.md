@@ -475,6 +475,7 @@ picks the weights:
 | Value | File | Trained on |
 |-------|------|------------|
 | `spoken` (default) | `toxicity_spoken_int8.onnx` | Jigsaw release fine-tuned on MuTox natural speech transcripts + Jigsaw (`shield_models/training/train_toxicity.py`) |
+| `spoken_v2` | `toxicity_spoken_v2_int8.onnx` | Recall-oriented re-train of `spoken` (D18): focal loss, toxic MuTox rows ×2, identity-term swaps. Passes the bias gate, catches fewer live-set insults than `spoken` (31 against 43 / 134 masked or muted); dynamic-shape export, p50 6.6 ms. Optional |
 | `jigsaw` | `toxicity_model_int8.onnx` | Jigsaw written comments only (original release) |
 
 The `spoken` model's validation-chosen threshold (MuTox dev) is folded into its
@@ -560,7 +561,7 @@ Thresholds (`PipelineConfig`, from Settings / `.env`):
 | `PIPELINE_FUSION_MASK_THRESHOLD` | 0.55 | non-safe label masked at/above (warn below) |
 | `PIPELINE_THRESHOLDS_FILE` | unset | calibrated `thresholds.json`; its `fusion_theta` replaces the mute threshold |
 | `PIPELINE_TOXICITY_THRESHOLD` / `PIPELINE_OFFENSIVE_THRESHOLD` | 0.70 / 0.50 | P(toxic) label bands (Step 7) |
-| `PIPELINE_TOXICITY_MODEL` | `spoken` | toxicity weights: `spoken` (MuTox fine-tune) or `jigsaw` (original) (Step 7) |
+| `PIPELINE_TOXICITY_MODEL` | `spoken` | toxicity weights: `spoken` (MuTox fine-tune), `spoken_v2` (D18, optional, fails the D15 rule) or `jigsaw` (original) (Step 7) |
 | `PIPELINE_SER_MODEL` | `whole` | SER head: `whole` (whole clips) or `short` (also 0.5–1 s crops) (Step 4, D17) |
 | `PIPELINE_TOXIC_MASK_IGNORES_EMOTION` | `false` | toxicity-first rule above (D16) |
 
