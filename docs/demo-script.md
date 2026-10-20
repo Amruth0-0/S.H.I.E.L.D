@@ -1,50 +1,121 @@
 # Demo Script and Viva Preparation
 
-A 5-minute live demo, a fallback plan, and answers to the questions examiners are
-likely to ask. Numbers come from `.superpowers/context/results-and-limitations.md`
-and `decisions.md`; quote them from there, not from memory.
+A 3-minute live demo that needs nobody to shout or act angry, the backups, and
+answers to the questions examiners are likely to ask. Numbers come from
+`.superpowers/context/results-and-limitations.md` and `decisions.md`; quote them
+from there, not from memory.
+
+**How the demo works.**
+- **You speak live, in your normal voice.** A calm sentence is allowed. A calmly
+  spoken insult is beeped (mask).
+- **Emotion is shown with recorded clips.** The "angry caller" is a short reel of
+  recorded actors (CREMA-D) and one natural clip (MuTox), both public datasets. It
+  is played *digitally* into the app, never from a speaker into the mic. Angry tone
+  with harmless words → warn. Angry and toxic → mute.
+- **Say openly that the angry examples are recordings.**
+
+Both behaviours come from the **demo profile**. `scripts/shield.sh solo --demo`
+starts the backend with these settings, for that process only:
+- `PIPELINE_ASR_FALLBACK=always`: calm speech is transcribed too;
+- `PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true`: a toxic line is masked whatever the
+  emotion (D16).
+
+`backend/.env` and the measured defaults (D15, D19) are not changed.
+
+---
+
+## Once, a day or more before
+
+```bash
+scripts/shield.sh build-reel     # datasets/raw/demo/caller_reel.wav + caller_reel_cues.txt
+scripts/shield.sh record         # your 3 lines, calm voice, 5 s each → presenter_lines.wav
+scripts/shield.sh rehearse       # offline, real models: every line must PASS
+```
+
+| Reel line (recorded) | Source | Expected |
+|---|---|---|
+| "We'll stop in a couple of minutes" | CREMA-D actor 1001, angry | warn |
+| "I'm on my way to the meeting" | CREMA-D actor 1071, angry | warn |
+| "I think I have a doctor's appointment" | CREMA-D actor 1080, disgust | warn |
+| "Keep my wife's name out your f\*\*\*ing mouth!" | MuTox, natural speech | mute |
+
+The clips are copies of the frozen live test set's clips (used only for the demo,
+never for training). They were chosen because they gave the same action in all
+three recorded runs (D15 grid, D16, D21). The MuTox line contains profanity. Warn
+the audience, or rebuild without it (see below). In that case, show "toxic + angry →
+mute" with the Upload page or the video.
+
+`rehearse` prints line → expected → actual, with emotion, toxicity, what Whisper
+heard and the decision time. For a failing reel clip, it prints a ready-made
+`build_caller_reel.py --use …` command that swaps in an alternate with the same record
+(`build_caller_reel.py --list-alternates`). For a failing presenter line, it says
+what to fix, e.g. speak closer, raise `--gain`, or re-record. If lines show
+`flag_for_review` with no transcript, Whisper timed out because the CPU was busy.
+Close other jobs and run it again.
+
+Measured on 2026-10-20 (i5-1155G7): all four reel lines passed, with decisions in
+about 1 s, even at a load average of about 19.
 
 ---
 
 ## Before the demo (15 minutes earlier)
 
-1. Start the backend and open `http://127.0.0.1:8000/health`. Check `"ready": true`
-   and that no stage says mock.
-2. Start the desktop app, sign in, and check that the delay is 3 s (Settings; an older saved value is kept, so set it
-   by hand if it still says 2 s).
-3. **Linux:** run `scripts/setup_virtual_sink.sh up` and `speak`. Join a test call
-   on a second device that has `SHIELD_mic` as its microphone.
-4. Do one dry run of each line below.
-5. Have the backup video and an upload file ready (see *Fallback*).
+1. **Audio.** Use a headset or close-talk mic for yourself. The audience hears the
+   censored copy on the laptop speakers or a Bluetooth speaker (your default
+   output). Keep that speaker away from the mic and not too loud. Anything the mic
+   picks up from the speaker is moderated again 3 s later and echoes. Headphones
+   for you, with a separate speaker for the room, are safest.
+2. `scripts/shield.sh solo --demo --gain 190` (`--gain` only for the quiet AB13X
+   headset). Check the **DEMO PROFILE ON** banner.
+3. Sign in, open **Live Console** and press **Start**. The launcher then moves the
+   app's capture to `shield_in`. Your mic is looped into it, so the app hears you
+   *and* the reel.
+4. `scripts/shield.sh status` must show `demo profile ON`, all models loaded and one
+   mic loopback.
+5. Say one test line and watch **Input level**: it must pass the amber mark. Play the
+   reel once (`scripts/shield.sh play-caller`) with the speaker volume low.
+6. Have the backups open (see *Backups*). Close heavy apps.
+
+If you press Stop and Start in the app, its capture goes back to the plain mic. Run
+`scripts/setup_virtual_sink.sh listen` again.
+
+*Note.* Today the Console lists only lines that were acted on (warn, mask, mute,
+review). A calm line that is allowed shows no card. The live-transcript mode
+(D22, in progress) will list every line. When its setting exists, add it to the
+`DEMO_PROFILE` list at the top of `scripts/shield.sh`; that list is the only place
+the demo profile is defined.
 
 ---
 
-## The 5 minutes
+## The 3 minutes
 
-| Time | Show | Say |
-|------|------|-----|
-| 0:00 | Home page | "S.H.I.E.L.D. moderates live voice before the listener hears it. It holds audio for 2 seconds, decides, and beeps or silences harmful speech." |
-| 0:30 | Architecture diagram (`architecture.md`) | "Rust shell captures audio, FastAPI backend runs emotion recognition, Whisper and a toxicity classifier, and the decision comes back to the shell's buffer by sequence number." |
-| 1:15 | Live Console; speak calmly | "Calm speech: emotion recognition does not trigger, Whisper never runs. That gating is where about 80% of the transcription compute is saved." |
-| 2:00 | Say a scripted line angrily, no insult | "Aggressive tone, harmless words: warn. The audio still plays." |
-| 2:45 | Say a scripted angry insult | "Aggressive and toxic: mute. The listener on the call hears silence where the insult was." |
-| 3:30 | Session detail page | "Every decision is stored with its transcript, scores and latency. Transcripts never go to the logs and can be auto-expired." |
-| 4:15 | Results table | "On public corpora we measured where it fails: calm insults pass by design, emotion recognition does not generalise beyond acted speech, and toxicity on natural speech reaches F1 0.69. These are the next steps." |
-
-Scripted lines (no real names):
-
-- **Clean, angry:** "I told you three times already, stop moving my things!"
-- **Toxic, angry:** "Shut up, you useless idiot!"
+| Time | You do | You say | Audience sees / hears |
+|------|--------|---------|------------------------|
+| 0:00 | Live Console, Start pressed | "S.H.I.E.L.D. moderates live voice before the listener hears it. Everything you hear from the speaker is 3 seconds late. In that time it recognises emotion, transcribes, scores toxicity and decides." | Console running, input level moving |
+| 0:25 | Speak calmly: **"Let's meet at the library tomorrow afternoon."** | "A normal sentence." | Your voice from the speaker 3 s later, untouched. No decision card: allowed lines are not listed yet (see the note below) |
+| 0:45 | Same calm voice: **"You are a useless idiot."** | "Same voice, no shouting, but an insult." | A **beep** over the insult. The decision shows the transcript, toxicity *toxic* and action **mask** |
+| 1:10 | Calmly: **"That was a great match, well played."** | "And back to normal." | Plays untouched |
+| 1:25 | — | **"I am not going to shout at you. For the angry examples I'll play recordings of professional actors from CREMA-D, a public emotion dataset, plus one real clip from the MuTox dataset. They go into the app digitally, like an incoming call."** | — |
+| 1:45 | `scripts/shield.sh play-caller` | "An angry caller with harmless words…" | Three acted lines play. Emotion **angry**, transcript, action **warn**: the audio still plays and is flagged |
+| 2:15 | (reel continues) | "…and an angry caller who is also abusive." | The last line is **muted**, with silence where it was. The decision shows *toxic* and **mute** |
+| 2:35 | Session detail / Decisions | "Every line is logged with its transcript, emotion, toxicity score, action and latency. Transcripts are never written to the logs." | The decision list |
+| 2:50 | — | "Calm insults are caught here because the demo profile transcribes all speech. Our measured default transcribes calm speech only when the system is idle, to save compute. That trade-off is in our results." | — |
 
 ---
 
-## Fallback
+## Backups
 
 | Problem | Do this |
 |---------|---------|
-| Microphone or routing fails | Upload page: analyse a prepared WAV with the same lines; it runs the identical pipeline |
-| Backend models fail to load | Play the backup video; then show `/health` and explain the stage that failed |
-| Decision is late, insult is heard | Explain D8: only audio still in the 3 s buffer can be muted (D8, D19). This is a measured trade-off, not a bug. |
+| Mic or routing fails | **Upload** page: upload `datasets/raw/demo/caller_reel.wav`, then `presenter_lines.wav`. It runs the same pipeline as the live path (start the backend with `--demo` so the calm insult is masked) |
+| Backend models fail to load | Play the recorded backup video. Then show `/health` and explain which stage failed |
+| Nothing works | Login page → **Try the demo**: a scripted conversation that needs no backend, microphone or account (Demo Mode) |
+| Echo or feedback | Turn the speaker down or away, or switch the audience output to a Bluetooth speaker further away |
+| Decision is late and the insult is heard | Explain D8/D19: only audio still in the 3 s buffer can be muted. This is a measured trade-off, not a bug |
+| A reel line gives the wrong action live | Say so plainly: emotion recognition is weak beyond acted speech (results table). Move on to the next line |
+
+Record the backup video once, from a rehearsal that passed: a screen recording of
+the 3 minutes above, with system audio.
 
 ---
 

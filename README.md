@@ -188,6 +188,24 @@ headset; also check its inline mute switch. Ctrl+C or `stop` undoes only what th
 launcher did. Options, safety rules and `--dry-run` are described in
 [`scripts/README.md`](scripts/README.md).
 
+**Giving a live demo.** Nobody has to shout. You speak calmly: a normal sentence is
+allowed and a calm insult is beeped. The "angry caller" is a reel of recorded
+actors (CREMA-D) and one natural clip (MuTox), played digitally into `shield_in`.
+
+```bash
+scripts/shield.sh build-reel && scripts/shield.sh record && scripts/shield.sh rehearse   # once
+scripts/shield.sh solo --demo --gain 190   # demo profile; the app hears your mic + shield_in
+scripts/shield.sh play-caller              # during the demo
+```
+
+`--demo` sets `PIPELINE_ASR_FALLBACK=always` and
+`PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true` for that backend process only. The
+measured defaults stay as they are. The script, the honesty line and the backups are in
+[`docs/demo-script.md`](docs/demo-script.md).
+
+Keep the room speaker away from your mic, or wear a headset: otherwise the censored
+copy feeds back into the mic.
+
 *Manual fallback.* Start the backend and the app as in Getting Started, press
 **Start** in the app, then:
 
