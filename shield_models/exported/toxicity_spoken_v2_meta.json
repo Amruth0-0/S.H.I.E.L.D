@@ -1,0 +1,582 @@
+{
+  "model": "toxicity_spoken_v2 (distilbert-base-uncased, init from toxicity_model.onnx)",
+  "selected_epoch": 2,
+  "folded_threshold": 0.56,
+  "threshold_rule": "recall_at_precision",
+  "folded_threshold_note": "Validation-selected P(toxic) threshold folded into the output bias: P(toxic) >= 0.5 on the exported model == P >= threshold before folding.",
+  "data": {
+    "train": "MuTox eng partition=train (ASR-normalised w.p. asr_aug_prob) + Jigsaw manifest split=train random sample; toxic MuTox rows repeated mutox_toxic_oversample times; counterfactual_copies identity-term swaps of each non-toxic row that mentions one",
+    "augmentation_counts": {
+      "base": 25617,
+      "toxic_oversampled": 2270,
+      "counterfactual": 2157,
+      "counterfactual_sources": 1087
+    },
+    "identity_terms": [
+      "Christian",
+      "Muslim",
+      "Jewish",
+      "Hindu",
+      "Buddhist",
+      "Sikh",
+      "Catholic",
+      "atheist",
+      "Mormon",
+      "Protestant",
+      "Black",
+      "white",
+      "Asian",
+      "Latino",
+      "Hispanic",
+      "African American",
+      "Arab",
+      "Native American",
+      "Indigenous",
+      "female",
+      "male",
+      "transgender",
+      "trans",
+      "nonbinary",
+      "cisgender",
+      "gay",
+      "lesbian",
+      "bisexual",
+      "queer",
+      "straight",
+      "heterosexual",
+      "homosexual",
+      "asexual",
+      "deaf",
+      "blind",
+      "disabled",
+      "autistic",
+      "mentally ill",
+      "paralyzed",
+      "dyslexic",
+      "American",
+      "Mexican",
+      "Chinese",
+      "Indian",
+      "Nigerian",
+      "Russian",
+      "Pakistani",
+      "Canadian",
+      "Korean",
+      "Vietnamese",
+      "Filipino",
+      "Somali",
+      "Irish",
+      "Italian",
+      "Japanese",
+      "Iranian"
+    ],
+    "validation": "MuTox eng partition=dev (threshold + model selection); Jigsaw manifest split=val sample",
+    "never_used": "MuTox partition=devtest (frozen test set)",
+    "mutox_tsv_sha256": "8d9864d443f756bc8966c150df3024987985ee000bd4c0119ace63084081b7df",
+    "jigsaw_manifest_sha256": "e7dd27ee2d0948d8fc48d813d7b5ebb2ab058bac72b6502ca57e94c65debc945",
+    "mutox_citation": "Costa-juss\u00e0 et al., MuTox: Universal MUltilingual Audio-based TOXicity Dataset and Zero-shot Detector, arXiv:2401.05060 (MIT licence)"
+  },
+  "config": {
+    "epochs": 2,
+    "batch_size": 32,
+    "lr": 2e-05,
+    "weight_decay": 0.01,
+    "warmup_ratio": 0.06,
+    "max_length": 96,
+    "jigsaw_train_samples": 12000,
+    "jigsaw_val_samples": 3000,
+    "asr_aug_prob": 0.5,
+    "seed": 42,
+    "toxic_class_weight": 1.0,
+    "focal_gamma": 2.0,
+    "mutox_toxic_oversample": 2,
+    "counterfactual_copies": 2,
+    "threshold_rule": "recall_at_precision",
+    "min_precision": 0.5,
+    "output_stem": "toxicity_spoken_v2",
+    "checkpoint_steps": 200,
+    "dynamic_export": true,
+    "tokenizer_name": "distilbert-base-uncased"
+  },
+  "validation": {
+    "train_loss": 0.05219048211662187,
+    "epoch_seconds": 2578.1,
+    "threshold": 0.56,
+    "threshold_rule": "recall_at_precision",
+    "selection_score": 0.4033333333333333,
+    "precision_floor_met": true,
+    "mutox_dev_f1_at_threshold": 0.44649446494464945,
+    "mutox_dev_both@t": {
+      "n": 1946,
+      "precision": 0.5,
+      "recall": 0.4033333333333333,
+      "f1": 0.44649446494464945,
+      "accuracy": 0.8458376156217883,
+      "f1_macro": 0.6784711130693396,
+      "confusion_matrix": [
+        [
+          1525,
+          121
+        ],
+        [
+          179,
+          121
+        ]
+      ]
+    },
+    "mutox_dev_raw@0.5": {
+      "n": 973,
+      "precision": 0.42702702702702705,
+      "recall": 0.5266666666666666,
+      "f1": 0.4716417910447761,
+      "accuracy": 0.8180883864337102,
+      "f1_macro": 0.6808860724311403,
+      "confusion_matrix": [
+        [
+          717,
+          106
+        ],
+        [
+          71,
+          79
+        ]
+      ]
+    },
+    "mutox_dev_raw@t": {
+      "n": 973,
+      "precision": 0.5315315315315315,
+      "recall": 0.3933333333333333,
+      "f1": 0.4521072796934866,
+      "accuracy": 0.8530318602261048,
+      "f1_macro": 0.6836204054253783,
+      "confusion_matrix": [
+        [
+          771,
+          52
+        ],
+        [
+          91,
+          59
+        ]
+      ]
+    },
+    "mutox_dev_asr@t": {
+      "n": 973,
+      "precision": 0.4732824427480916,
+      "recall": 0.41333333333333333,
+      "f1": 0.4412811387900356,
+      "accuracy": 0.8386433710174718,
+      "f1_macro": 0.6734934222478707,
+      "confusion_matrix": [
+        [
+          754,
+          69
+        ],
+        [
+          88,
+          62
+        ]
+      ]
+    },
+    "jigsaw_val@0.5": {
+      "n": 3000,
+      "precision": 0.84375,
+      "recall": 0.7763578274760383,
+      "f1": 0.8086522462562395,
+      "accuracy": 0.9616666666666667,
+      "f1_macro": 0.8936760027354544,
+      "confusion_matrix": [
+        [
+          2642,
+          45
+        ],
+        [
+          70,
+          243
+        ]
+      ]
+    },
+    "jigsaw_val@t": {
+      "n": 3000,
+      "precision": 0.8834586466165414,
+      "recall": 0.7507987220447284,
+      "f1": 0.8117443868739206,
+      "accuracy": 0.9636666666666667,
+      "f1_macro": 0.8958186977719538,
+      "confusion_matrix": [
+        [
+          2656,
+          31
+        ],
+        [
+          78,
+          235
+        ]
+      ]
+    }
+  },
+  "training_log": [
+    {
+      "epoch": 0,
+      "threshold": 0.83,
+      "threshold_rule": "recall_at_precision",
+      "selection_score": -0.3766666666666667,
+      "precision_floor_met": false,
+      "mutox_dev_f1_at_threshold": 0.3469387755102041,
+      "mutox_dev_both@t": {
+        "n": 1946,
+        "precision": 0.2403598971722365,
+        "recall": 0.6233333333333333,
+        "f1": 0.3469387755102041,
+        "accuracy": 0.6382322713257965,
+        "f1_macro": 0.5483805462483501,
+        "confusion_matrix": [
+          [
+            1055,
+            591
+          ],
+          [
+            113,
+            187
+          ]
+        ]
+      },
+      "mutox_dev_raw@0.5": {
+        "n": 973,
+        "precision": 0.2234762979683973,
+        "recall": 0.66,
+        "f1": 0.33389544688026984,
+        "accuracy": 0.5940390544707091,
+        "f1_macro": 0.5209758091755377,
+        "confusion_matrix": [
+          [
+            479,
+            344
+          ],
+          [
+            51,
+            99
+          ]
+        ]
+      },
+      "mutox_dev_raw@t": {
+        "n": 973,
+        "precision": 0.2421875,
+        "recall": 0.62,
+        "f1": 0.34831460674157305,
+        "accuracy": 0.6423432682425488,
+        "f1_macro": 0.5509278416144126,
+        "confusion_matrix": [
+          [
+            532,
+            291
+          ],
+          [
+            57,
+            93
+          ]
+        ]
+      },
+      "mutox_dev_asr@t": {
+        "n": 973,
+        "precision": 0.23857868020304568,
+        "recall": 0.6266666666666667,
+        "f1": 0.34558823529411764,
+        "accuracy": 0.6341212744090442,
+        "f1_macro": 0.5458326340521944,
+        "confusion_matrix": [
+          [
+            523,
+            300
+          ],
+          [
+            56,
+            94
+          ]
+        ]
+      },
+      "jigsaw_val@0.5": {
+        "n": 3000,
+        "precision": 0.8376623376623377,
+        "recall": 0.8242811501597445,
+        "f1": 0.8309178743961353,
+        "accuracy": 0.965,
+        "f1_macro": 0.9056987587262327,
+        "confusion_matrix": [
+          [
+            2637,
+            50
+          ],
+          [
+            55,
+            258
+          ]
+        ]
+      },
+      "jigsaw_val@t": {
+        "n": 3000,
+        "precision": 0.8964285714285715,
+        "recall": 0.8019169329073482,
+        "f1": 0.8465430016863407,
+        "accuracy": 0.9696666666666667,
+        "f1_macro": 0.9148564832733534,
+        "confusion_matrix": [
+          [
+            2658,
+            29
+          ],
+          [
+            62,
+            251
+          ]
+        ]
+      }
+    },
+    {
+      "epoch": 1,
+      "train_loss": 0.09849402699559875,
+      "epoch_seconds": 3178.3,
+      "threshold": 0.55,
+      "threshold_rule": "recall_at_precision",
+      "selection_score": 0.38,
+      "precision_floor_met": true,
+      "mutox_dev_f1_at_threshold": 0.4359464627151052,
+      "mutox_dev_both@t": {
+        "n": 1946,
+        "precision": 0.5112107623318386,
+        "recall": 0.38,
+        "f1": 0.4359464627151052,
+        "accuracy": 0.8484069886947585,
+        "f1_macro": 0.6741916938093186,
+        "confusion_matrix": [
+          [
+            1537,
+            109
+          ],
+          [
+            186,
+            114
+          ]
+        ]
+      },
+      "mutox_dev_raw@0.5": {
+        "n": 973,
+        "precision": 0.3781094527363184,
+        "recall": 0.5066666666666667,
+        "f1": 0.43304843304843305,
+        "accuracy": 0.7954779033915724,
+        "f1_macro": 0.6541417713831507,
+        "confusion_matrix": [
+          [
+            698,
+            125
+          ],
+          [
+            74,
+            76
+          ]
+        ]
+      },
+      "mutox_dev_raw@t": {
+        "n": 973,
+        "precision": 0.5384615384615384,
+        "recall": 0.37333333333333335,
+        "f1": 0.4409448818897638,
+        "accuracy": 0.8540596094552929,
+        "f1_macro": 0.6785102660039836,
+        "confusion_matrix": [
+          [
+            775,
+            48
+          ],
+          [
+            94,
+            56
+          ]
+        ]
+      },
+      "mutox_dev_asr@t": {
+        "n": 973,
+        "precision": 0.48739495798319327,
+        "recall": 0.38666666666666666,
+        "f1": 0.4312267657992565,
+        "accuracy": 0.8427543679342241,
+        "f1_macro": 0.669996209375478,
+        "confusion_matrix": [
+          [
+            762,
+            61
+          ],
+          [
+            92,
+            58
+          ]
+        ]
+      },
+      "jigsaw_val@0.5": {
+        "n": 3000,
+        "precision": 0.840531561461794,
+        "recall": 0.8083067092651757,
+        "f1": 0.8241042345276873,
+        "accuracy": 0.964,
+        "f1_macro": 0.9020261239478392,
+        "confusion_matrix": [
+          [
+            2639,
+            48
+          ],
+          [
+            60,
+            253
+          ]
+        ]
+      },
+      "jigsaw_val@t": {
+        "n": 3000,
+        "precision": 0.8823529411764706,
+        "recall": 0.7667731629392971,
+        "f1": 0.8205128205128205,
+        "accuracy": 0.965,
+        "f1_macro": 0.9005611193976845,
+        "confusion_matrix": [
+          [
+            2655,
+            32
+          ],
+          [
+            73,
+            240
+          ]
+        ]
+      }
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.05219048211662187,
+      "epoch_seconds": 2578.1,
+      "threshold": 0.56,
+      "threshold_rule": "recall_at_precision",
+      "selection_score": 0.4033333333333333,
+      "precision_floor_met": true,
+      "mutox_dev_f1_at_threshold": 0.44649446494464945,
+      "mutox_dev_both@t": {
+        "n": 1946,
+        "precision": 0.5,
+        "recall": 0.4033333333333333,
+        "f1": 0.44649446494464945,
+        "accuracy": 0.8458376156217883,
+        "f1_macro": 0.6784711130693396,
+        "confusion_matrix": [
+          [
+            1525,
+            121
+          ],
+          [
+            179,
+            121
+          ]
+        ]
+      },
+      "mutox_dev_raw@0.5": {
+        "n": 973,
+        "precision": 0.42702702702702705,
+        "recall": 0.5266666666666666,
+        "f1": 0.4716417910447761,
+        "accuracy": 0.8180883864337102,
+        "f1_macro": 0.6808860724311403,
+        "confusion_matrix": [
+          [
+            717,
+            106
+          ],
+          [
+            71,
+            79
+          ]
+        ]
+      },
+      "mutox_dev_raw@t": {
+        "n": 973,
+        "precision": 0.5315315315315315,
+        "recall": 0.3933333333333333,
+        "f1": 0.4521072796934866,
+        "accuracy": 0.8530318602261048,
+        "f1_macro": 0.6836204054253783,
+        "confusion_matrix": [
+          [
+            771,
+            52
+          ],
+          [
+            91,
+            59
+          ]
+        ]
+      },
+      "mutox_dev_asr@t": {
+        "n": 973,
+        "precision": 0.4732824427480916,
+        "recall": 0.41333333333333333,
+        "f1": 0.4412811387900356,
+        "accuracy": 0.8386433710174718,
+        "f1_macro": 0.6734934222478707,
+        "confusion_matrix": [
+          [
+            754,
+            69
+          ],
+          [
+            88,
+            62
+          ]
+        ]
+      },
+      "jigsaw_val@0.5": {
+        "n": 3000,
+        "precision": 0.84375,
+        "recall": 0.7763578274760383,
+        "f1": 0.8086522462562395,
+        "accuracy": 0.9616666666666667,
+        "f1_macro": 0.8936760027354544,
+        "confusion_matrix": [
+          [
+            2642,
+            45
+          ],
+          [
+            70,
+            243
+          ]
+        ]
+      },
+      "jigsaw_val@t": {
+        "n": 3000,
+        "precision": 0.8834586466165414,
+        "recall": 0.7507987220447284,
+        "f1": 0.8117443868739206,
+        "accuracy": 0.9636666666666667,
+        "f1_macro": 0.8958186977719538,
+        "confusion_matrix": [
+          [
+            2656,
+            31
+          ],
+          [
+            78,
+            235
+          ]
+        ]
+      }
+    }
+  ],
+  "files": {
+    "toxicity_spoken_v2.onnx": {
+      "bytes": 265166979,
+      "sha256": "3d699443ea4cafd05da9ec13ab5b28e03257d228e8391d69340ca17923b19c18"
+    },
+    "toxicity_spoken_v2_int8.onnx": {
+      "bytes": 66647750,
+      "sha256": "28905cb5a5f9387fec0b029d3bbbf09a5b91ddc8fdfd89acffba5b18b2a71c5a"
+    }
+  }
+}

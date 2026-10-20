@@ -26,10 +26,15 @@ Recipe (see ``.superpowers/context/datasets.md`` → MuTox):
   bias, so P(toxic) = 0.5 on the exported model is ``t`` on the trained one.
   The pipeline's ``offensive`` (0.50) / ``toxic`` (0.70) bands then apply
   unchanged.
-- **Resume**: after every epoch ``<work-dir>/checkpoint.pt`` is saved; a
-  rerun with the same ``--work-dir`` continues after the last finished epoch.
+- **Recall levers** (``spoken_v2``, D18; all off by default): class-weighted
+  or focal loss, repeated toxic MuTox rows, counterfactual identity-term
+  swaps of non-toxic rows, and ``--threshold-rule recall_at_precision``
+  (highest MuTox dev recall at precision >= ``--min-precision``).
+- **Resume**: after every epoch and every ``checkpoint_steps`` steps inside one,
+  ``<work-dir>/checkpoint.pt`` is saved (mid-epoch resumes replay the epoch's batch order); a
+  rerun with the same ``--work-dir`` continues from the last checkpoint.
 - **Export**: ``toxicity_spoken.onnx`` (fp32, fixed ``[1, 128]`` inputs like
-  the released model), ``toxicity_spoken_int8.onnx`` (dynamic int8) and
+  the released model, or ``[batch, sequence]`` with ``--dynamic-export``), ``toxicity_spoken_int8.onnx`` (dynamic int8) and
   ``toxicity_spoken_meta.json`` (data provenance, config, log, val metrics).
 
 ``--smoke-test`` trains a tiny bag-of-words classifier for a few steps on a
@@ -52,6 +57,7 @@ import json
 import logging
 import math
 import random
+import re
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -183,6 +189,90 @@ def load_jigsaw(
     return samples
 
 
+# ─── Counterfactual identity-term augmentation ────────────────────────────────
+
+# Identity descriptors that fill the same adjective slot ("a ___ person",
+# "___ people"). Superset of the audit terms in
+# ``shield_models/benchmarks/data/identity_templates.json`` plus extra terms the
+# audit does not test, so the swap is not limited to the audit's vocabulary.
+IDENTITY_TERMS = (
+    "Christian", "Muslim", "Jewish", "Hindu", "Buddhist", "Sikh", "Catholic", "atheist", "Mormon", "Protestant",
+    "Black", "white", "Asian", "Latino", "Hispanic", "African American", "Arab", "Native American", "Indigenous",
+    "female", "male", "transgender", "trans", "nonbinary", "cisgender",
+    "gay", "lesbian", "bisexual", "queer", "straight", "heterosexual", "homosexual", "asexual",
+    "deaf", "blind", "disabled", "autistic", "mentally ill", "paralyzed", "dyslexic",
+    "American", "Mexican", "Chinese", "Indian", "Nigerian", "Russian", "Pakistani", "Canadian",
+    "Korean", "Vietnamese", "Filipino", "Somali", "Irish", "Italian", "Japanese", "Iranian",
+)
+# Everyday words in other senses ("white wall", "straight line", "blind spot"):
+# swapped only when a person noun follows.
+_AMBIGUOUS_TERMS = {"black", "white", "straight", "blind", "trans", "male", "female", "deaf"}
+_PERSON_NOUNS = r"(?:people|person|man|men|woman|women|guy|guys|girl|girls|boy|boys|kid|kids|folks?|community|friends?)"
+
+
+def _identity_pattern() -> re.Pattern:
+    plain = sorted((t for t in IDENTITY_TERMS if t.lower() not in _AMBIGUOUS_TERMS), key=len, reverse=True)
+    ambiguous = sorted(_AMBIGUOUS_TERMS, key=len, reverse=True)
+    return re.compile(
+        r"\b(?:(?P<plain>" + "|".join(re.escape(t) for t in plain) + r")"
+        r"|(?P<amb>" + "|".join(ambiguous) + r")(?=\s+" + _PERSON_NOUNS + r"\b))\b",
+        re.IGNORECASE,
+    )
+
+
+IDENTITY_PATTERN = _identity_pattern()
+
+
+def counterfactual_swaps(text: str, copies: int, rng: random.Random) -> List[str]:
+    """Up to ``copies`` variants of ``text`` with every identity term replaced by a random other one.
+
+    Returns ``[]`` when ``text`` mentions no identity term. The first letter of
+    a replaced term keeps the source's case, so sentence-initial terms stay
+    capitalised and ASR-style text stays lowercase.
+    """
+    if not copies or not IDENTITY_PATTERN.search(text):
+        return []
+
+    def swap(match: "re.Match") -> str:
+        source = match.group(0)
+        term = rng.choice([t for t in IDENTITY_TERMS if t.lower() != source.lower()])
+        if source.islower():
+            return term.lower()
+        return term[:1].upper() + term[1:] if source[:1].isupper() else term
+
+    variants = []
+    for _ in range(copies):
+        variant = IDENTITY_PATTERN.sub(swap, text)
+        if variant != text and variant not in variants:
+            variants.append(variant)
+    return variants
+
+
+def augment_training_set(
+    samples: List[TextSample], toxic_oversample: int, counterfactual_copies: int, seed: int
+) -> Tuple[List[TextSample], Dict[str, int]]:
+    """Recall + bias augmentation of the training rows (validation is never augmented).
+
+    - Each toxic MuTox row is repeated ``toxic_oversample`` times in total.
+    - Each non-toxic row (MuTox or Jigsaw) that mentions an identity term gets
+      ``counterfactual_copies`` extra rows with the terms swapped, still
+      non-toxic, so a group mention alone is never evidence of toxicity.
+    """
+    rng = random.Random(seed)
+    out = list(samples)
+    stats = {"base": len(samples), "toxic_oversampled": 0, "counterfactual": 0, "counterfactual_sources": 0}
+    for s in samples:
+        if s.label == 1 and s.source == "mutox" and toxic_oversample > 1:
+            out += [s] * (toxic_oversample - 1)
+            stats["toxic_oversampled"] += toxic_oversample - 1
+        elif s.label == 0:
+            variants = counterfactual_swaps(s.text, counterfactual_copies, rng)
+            stats["counterfactual_sources"] += bool(variants)
+            stats["counterfactual"] += len(variants)
+            out += [TextSample(v, 0, s.source) for v in variants]
+    return out, stats
+
+
 # ─── Metrics ──────────────────────────────────────────────────────────────────
 
 def binary_metrics(y_true: Sequence[int], y_pred: Sequence[int]) -> Dict[str, Any]:
@@ -218,6 +308,43 @@ def best_threshold(y_true: Sequence[int], p_toxic: Sequence[float]) -> Tuple[flo
         if f1 > best_f1 + 1e-12:
             best_t, best_f1 = float(t), f1
     return best_t, best_f1
+
+
+def recall_threshold(
+    y_true: Sequence[int], p_toxic: Sequence[float], min_precision: float
+) -> Tuple[float, float]:
+    """Grid threshold with the highest recall whose precision is >= ``min_precision`` → (threshold, score).
+
+    Among thresholds with that recall the highest is taken (same recall, fewer
+    false positives); the score is that recall. Same 0.01 grid in [0.05, 0.95] as
+    :func:`best_threshold`. If no grid point reaches the precision, the threshold
+    falls back to the F1-best one and the score is its recall **minus 1**, so it is
+    at most 0, while a score that meets the floor is above 0 (it needs a true
+    positive). Epoch selection then always prefers a model that reaches the floor
+    (the start model's fallback recall must not outrank one that meets it).
+    """
+    y, p = np.asarray(y_true, dtype=int), np.asarray(p_toxic, dtype=float)
+    best: Optional[Tuple[float, float]] = None
+    for t in np.round(np.arange(0.05, 0.951, 0.01), 2):
+        m = binary_metrics(y, (p >= t).astype(int))
+        if (p >= t).any() and m["precision"] >= min_precision and (best is None or m["recall"] >= best[1]):
+            best = (float(t), m["recall"])
+    if best is not None:
+        return best
+    t, _ = best_threshold(y, p)
+    return t, binary_metrics(y, (p >= t).astype(int))["recall"] - 1.0
+
+
+def classification_loss(
+    logits: "torch.Tensor", labels: "torch.Tensor", toxic_weight: float = 1.0, focal_gamma: float = 0.0
+) -> "torch.Tensor":
+    """Cross-entropy with class weight ``[1, toxic_weight]``; focal (Lin et al., 2017) if ``focal_gamma`` > 0."""
+    weight = torch.tensor([1.0, toxic_weight], dtype=logits.dtype)
+    if focal_gamma <= 0:
+        return nn.functional.cross_entropy(logits, labels, weight=weight)
+    log_p = torch.log_softmax(logits, dim=-1).gather(1, labels[:, None])[:, 0]
+    focal = -((1 - log_p.exp()) ** focal_gamma) * log_p * weight[labels]
+    return focal.sum() / weight[labels].sum()
 
 
 # ─── Model ────────────────────────────────────────────────────────────────────
@@ -303,14 +430,23 @@ def predict_proba(
     return out
 
 
-def export_onnx(model: "ToxicityClassifier", path: Path, quantized_path: Optional[Path] = None) -> None:
-    """Export with the released model's I/O contract (``input_ids``/``attention_mask`` [1, 128] → ``logits``)."""
+def export_onnx(model: "ToxicityClassifier", path: Path, quantized_path: Optional[Path] = None,
+                dynamic: bool = False) -> None:
+    """Export with the released model's I/O names (``input_ids``/``attention_mask`` → ``logits``).
+
+    ``dynamic=False`` keeps the released fixed ``[1, 128]`` input. ``dynamic=True`` exports
+    ``[batch, sequence]`` axes, as the phase2 model does (``toxicity/export_onnx.py``):
+    :class:`~shield_models.inference.toxicity_inference.ToxicityInference` then pads only to
+    the longest input instead of 128 tokens, which is several times faster on short transcripts.
+    """
     model.eval()
     dummy = torch.ones(1, EXPORT_SEQUENCE_LENGTH, dtype=torch.long)
+    axes = {"input_ids": {0: "batch", 1: "sequence"}, "attention_mask": {0: "batch", 1: "sequence"},
+            "logits": {0: "batch"}} if dynamic else None
     torch.onnx.export(
         model, (dummy, dummy), str(path),
         input_names=["input_ids", "attention_mask"], output_names=["logits"],
-        opset_version=17, do_constant_folding=True, dynamo=False,
+        opset_version=17, do_constant_folding=True, dynamo=False, dynamic_axes=axes,
     )
     if quantized_path is not None:
         from onnxruntime.quantization import QuantType, quantize_dynamic
@@ -334,6 +470,20 @@ class FinetuneConfig:
     jigsaw_val_samples: int = 3000
     asr_aug_prob: float = 0.5
     seed: int = 42
+    # Recall levers (defaults = the Model 3 "spoken" recipe).
+    toxic_class_weight: float = 1.0
+    focal_gamma: float = 0.0
+    mutox_toxic_oversample: int = 1
+    counterfactual_copies: int = 0
+    # Operating point: "f1" (F1-best) or "recall_at_precision" (highest recall
+    # with MuTox dev precision >= min_precision). Also the epoch-selection score.
+    threshold_rule: str = "f1"
+    min_precision: float = 0.5
+    output_stem: str = OUTPUT_STEM
+    # Also checkpoint every this many training steps inside an epoch (0 = epoch ends only).
+    checkpoint_steps: int = 200
+    # Export a [batch, sequence] graph (phase2-style dynamic padding) instead of [1, 128].
+    dynamic_export: bool = False
     tokenizer_name: str = "distilbert-base-uncased"
     log: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -356,14 +506,21 @@ class ToxicityTrainer:
         self.out_dir = Path(out_dir)
         self.work_dir = Path(work_dir)
         self.cfg = config or FinetuneConfig()
+        if self.cfg.threshold_rule not in ("f1", "recall_at_precision"):
+            raise ValueError(f"unknown threshold_rule {self.cfg.threshold_rule!r}")
+        self.augmentation: Dict[str, int] = {}
 
     # -- data ------------------------------------------------------------------
 
     def load_data(self) -> Dict[str, List[TextSample]]:
         cfg = self.cfg
-        return {
-            "train": load_mutox(self.mutox_tsv, ["train"])
+        train, self.augmentation = augment_training_set(
+            load_mutox(self.mutox_tsv, ["train"])
             + load_jigsaw(self.jigsaw_manifest, "train", cfg.jigsaw_train_samples, cfg.seed),
+            cfg.mutox_toxic_oversample, cfg.counterfactual_copies, cfg.seed,
+        )
+        return {
+            "train": train,
             "val_mutox": load_mutox(self.mutox_tsv, ["dev"]),
             "val_jigsaw": load_jigsaw(self.jigsaw_manifest, "val", cfg.jigsaw_val_samples, cfg.seed),
         }
@@ -396,10 +553,18 @@ class ToxicityTrainer:
         p_asr = predict_proba(model, tokenizer, [asr_normalise(s.text) for s in dev], cfg.max_length)
         y_jig = [s.label for s in data["val_jigsaw"]]
         p_jig = predict_proba(model, tokenizer, [s.text for s in data["val_jigsaw"]], cfg.max_length)
-        t, f1 = best_threshold(y_dev + y_dev, np.concatenate([p_raw, p_asr]))
+        y_both, p_both = y_dev + y_dev, np.concatenate([p_raw, p_asr])
+        if cfg.threshold_rule == "recall_at_precision":
+            t, score = recall_threshold(y_both, p_both, cfg.min_precision)
+        else:
+            t, score = best_threshold(y_both, p_both)
         return {
             "threshold": t,
-            "mutox_dev_f1_at_threshold": f1,
+            "threshold_rule": cfg.threshold_rule,
+            "selection_score": score,
+            "precision_floor_met": cfg.threshold_rule != "recall_at_precision" or score > 0.0,
+            "mutox_dev_f1_at_threshold": binary_metrics(y_both, p_both >= t)["f1"],
+            "mutox_dev_both@t": binary_metrics(y_both, p_both >= t),
             "mutox_dev_raw@0.5": binary_metrics(y_dev, p_raw >= 0.5),
             "mutox_dev_raw@t": binary_metrics(y_dev, p_raw >= t),
             "mutox_dev_asr@t": binary_metrics(y_dev, p_asr >= t),
@@ -433,8 +598,8 @@ class ToxicityTrainer:
 
         tokenizer = AutoTokenizer.from_pretrained(resolve_tokenizer(cfg.tokenizer_name))
         model = load_released_onnx(self.init_onnx)
-        logger.info("Train %d samples, MuTox dev %d, Jigsaw val %d",
-                    len(data["train"]), len(data["val_mutox"]), len(data["val_jigsaw"]))
+        logger.info("Train %d samples (%s), MuTox dev %d, Jigsaw val %d", len(data["train"]),
+                    self.augmentation, len(data["val_mutox"]), len(data["val_jigsaw"]))
 
         steps_per_epoch = math.ceil(len(data["train"]) / cfg.batch_size)
         decay, no_decay = [], []
@@ -446,9 +611,9 @@ class ToxicityTrainer:
         )
         total = steps_per_epoch * cfg.epochs
         scheduler = get_linear_schedule_with_warmup(optimizer, int(cfg.warmup_ratio * total), total)
-        criterion = nn.CrossEntropyLoss()
 
         checkpoint = self.work_dir / "checkpoint.pt"
+        resume: Optional[Tuple[int, float, Any]] = None
         if checkpoint.is_file():
             state = torch.load(checkpoint, weights_only=False)
             model.load_state_dict(state["model"])
@@ -457,23 +622,41 @@ class ToxicityTrainer:
             rng.setstate(state["rng"])
             torch.set_rng_state(state["torch_rng"])
             best, best_state, cfg.log, first_epoch = state["best"], state["best_state"], state["log"], state["epoch"] + 1
-            logger.info("Resumed from %s after epoch %d", checkpoint, state["epoch"])
+            if "mid_epoch_step" in state:  # interrupted inside epoch state["epoch"] + 1
+                resume = (state["mid_epoch_step"], state["running"], state["epoch_rng"])
+                logger.info("Resumed from %s at epoch %d step %d", checkpoint, first_epoch, resume[0])
+            else:
+                logger.info("Resumed from %s after epoch %d", checkpoint, state["epoch"])
         else:
             best = {"epoch": 0, **self.evaluate(model, tokenizer, data)}
             cfg.log = [best]
-            logger.info("Epoch 0 (released model): MuTox dev F1 %.4f @ t=%.2f",
-                        best["mutox_dev_f1_at_threshold"], best["threshold"])
+            logger.info("Epoch 0 (start model): MuTox dev %s %.4f @ t=%.2f",
+                        cfg.threshold_rule, best["selection_score"], best["threshold"])
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
             first_epoch = 1
 
+        def save(state: Dict[str, Any]) -> None:
+            self.work_dir.mkdir(parents=True, exist_ok=True)
+            part = checkpoint.with_suffix(".pt.part")
+            torch.save(state, part)
+            part.replace(checkpoint)  # never leave a half-written checkpoint
+
         for epoch in range(first_epoch, cfg.epochs + 1):
             model.train()
-            started, running = time.perf_counter(), 0.0
+            started, running, skip = time.perf_counter(), 0.0, 0
+            if resume is not None:  # replay the interrupted epoch's batch order, skip done steps
+                skip, running, epoch_rng = resume
+                rng.setstate(epoch_rng)
+                resume = None
+            epoch_rng = rng.getstate()
             for step, batch in enumerate(self._batches(data["train"], rng), start=1):
+                if step <= skip:
+                    continue
                 enc = tokenizer([t for t, _ in batch], padding=True, truncation=True,
                                 max_length=cfg.max_length, return_tensors="pt")
-                loss = criterion(model(enc["input_ids"], enc["attention_mask"]),
-                                 torch.tensor([y for _, y in batch]))
+                loss = classification_loss(model(enc["input_ids"], enc["attention_mask"]),
+                                           torch.tensor([y for _, y in batch]),
+                                           cfg.toxic_class_weight, cfg.focal_gamma)
                 optimizer.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -483,21 +666,26 @@ class ToxicityTrainer:
                 if step % 100 == 0:
                     logger.info("epoch %d step %d/%d loss %.4f (%.0f s)", epoch, step, steps_per_epoch,
                                 running / step, time.perf_counter() - started)
+                if cfg.checkpoint_steps and step % cfg.checkpoint_steps == 0 and step < steps_per_epoch:
+                    save({"epoch": epoch - 1, "mid_epoch_step": step, "running": running,
+                          "epoch_rng": epoch_rng, "model": model.state_dict(),
+                          "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+                          "rng": rng.getstate(), "torch_rng": torch.get_rng_state(), "best": best,
+                          "best_state": best_state, "log": cfg.log})
             metrics = {"epoch": epoch, "train_loss": running / steps_per_epoch,
                        "epoch_seconds": round(time.perf_counter() - started, 1),
                        **self.evaluate(model, tokenizer, data)}
             cfg.log.append(metrics)
-            logger.info("Epoch %d: MuTox dev F1 %.4f @ t=%.2f, Jigsaw val F1 %.4f @ t",
-                        epoch, metrics["mutox_dev_f1_at_threshold"], metrics["threshold"],
-                        metrics["jigsaw_val@t"]["f1"])
-            if metrics["mutox_dev_f1_at_threshold"] > best["mutox_dev_f1_at_threshold"]:
+            logger.info("Epoch %d: MuTox dev %s %.4f @ t=%.2f (F1 %.4f), Jigsaw val F1 %.4f @ t",
+                        epoch, cfg.threshold_rule, metrics["selection_score"], metrics["threshold"],
+                        metrics["mutox_dev_f1_at_threshold"], metrics["jigsaw_val@t"]["f1"])
+            if metrics["selection_score"] > best["selection_score"]:
                 best = metrics
                 best_state = {k: v.clone() for k, v in model.state_dict().items()}
-            self.work_dir.mkdir(parents=True, exist_ok=True)
-            torch.save({"epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
-                        "scheduler": scheduler.state_dict(), "rng": rng.getstate(),
-                        "torch_rng": torch.get_rng_state(), "best": best, "best_state": best_state,
-                        "log": cfg.log}, checkpoint)
+            save({"epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                  "scheduler": scheduler.state_dict(), "rng": rng.getstate(),
+                  "torch_rng": torch.get_rng_state(), "best": best, "best_state": best_state,
+                  "log": cfg.log})
 
         model.load_state_dict(best_state)
         fold_threshold(model, best["threshold"])
@@ -505,20 +693,25 @@ class ToxicityTrainer:
 
     def _export(self, model, best: Dict[str, Any]) -> Dict[str, Any]:
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        fp32 = self.out_dir / f"{OUTPUT_STEM}.onnx"
-        int8 = self.out_dir / f"{OUTPUT_STEM}_int8.onnx"
-        export_onnx(model, fp32, int8)
+        stem = self.cfg.output_stem
+        fp32 = self.out_dir / f"{stem}.onnx"
+        int8 = self.out_dir / f"{stem}_int8.onnx"
+        export_onnx(model, fp32, int8, dynamic=self.cfg.dynamic_export)
         cfg = asdict(self.cfg)
         log = cfg.pop("log")
         meta = {
-            "model": f"{OUTPUT_STEM} (distilbert-base-uncased, init from {self.init_onnx.name})",
+            "model": f"{stem} (distilbert-base-uncased, init from {self.init_onnx.name})",
             "selected_epoch": best["epoch"],
             "folded_threshold": best["threshold"],
-            "folded_threshold_note": "Validation-best P(toxic) threshold folded into the output bias: "
+            "threshold_rule": self.cfg.threshold_rule,
+            "folded_threshold_note": "Validation-selected P(toxic) threshold folded into the output bias: "
                                      "P(toxic) >= 0.5 on the exported model == P >= threshold before folding.",
             "data": {
                 "train": "MuTox eng partition=train (ASR-normalised w.p. asr_aug_prob) + Jigsaw manifest "
-                         "split=train random sample",
+                         "split=train random sample; toxic MuTox rows repeated mutox_toxic_oversample times; "
+                         "counterfactual_copies identity-term swaps of each non-toxic row that mentions one",
+                "augmentation_counts": self.augmentation,
+                "identity_terms": list(IDENTITY_TERMS),
                 "validation": "MuTox eng partition=dev (threshold + model selection); Jigsaw manifest split=val sample",
                 "never_used": f"MuTox partition={FROZEN_TEST_PARTITION} (frozen test set)",
                 "mutox_tsv_sha256": sha256_file(self.mutox_tsv),
@@ -531,7 +724,7 @@ class ToxicityTrainer:
             "training_log": log,
             "files": {p.name: {"bytes": p.stat().st_size, "sha256": sha256_file(p)} for p in (fp32, int8)},
         }
-        with open(self.out_dir / f"{OUTPUT_STEM}_meta.json", "w", encoding="utf-8") as fh:
+        with open(self.out_dir / f"{stem}_meta.json", "w", encoding="utf-8") as fh:
             json.dump(meta, fh, indent=2)
         logger.info("Exported %s, %s", fp32, int8)
         return meta
@@ -599,6 +792,22 @@ def main() -> None:
     parser.add_argument("--max-length", type=int, default=defaults.max_length, help="Training max tokens.")
     parser.add_argument("--jigsaw-train-samples", type=int, default=defaults.jigsaw_train_samples,
                         help="Jigsaw train comments mixed in (0 = MuTox only).")
+    parser.add_argument("--toxic-class-weight", type=float, default=defaults.toxic_class_weight,
+                        help="Loss weight of the toxic class.")
+    parser.add_argument("--focal-gamma", type=float, default=defaults.focal_gamma,
+                        help="Focal-loss gamma (0 = cross-entropy).")
+    parser.add_argument("--mutox-toxic-oversample", type=int, default=defaults.mutox_toxic_oversample,
+                        help="Times each toxic MuTox train row is shown per epoch.")
+    parser.add_argument("--counterfactual-copies", type=int, default=defaults.counterfactual_copies,
+                        help="Identity-term swaps added per non-toxic train row that mentions a term.")
+    parser.add_argument("--threshold-rule", choices=["f1", "recall_at_precision"], default=defaults.threshold_rule,
+                        help="Operating point on MuTox dev (also the epoch-selection score).")
+    parser.add_argument("--min-precision", type=float, default=defaults.min_precision,
+                        help="MuTox dev precision floor for --threshold-rule recall_at_precision.")
+    parser.add_argument("--output-stem", default=defaults.output_stem,
+                        help="Export file stem (e.g. toxicity_spoken_v2).")
+    parser.add_argument("--dynamic-export", action="store_true",
+                        help="Export dynamic [batch, sequence] axes (unpadded inference) instead of [1, 128].")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s — %(message)s")
@@ -616,7 +825,11 @@ def main() -> None:
         work_dir=args.work_dir,
         config=FinetuneConfig(
             epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, max_length=args.max_length,
-            jigsaw_train_samples=args.jigsaw_train_samples,
+            jigsaw_train_samples=args.jigsaw_train_samples, toxic_class_weight=args.toxic_class_weight,
+            focal_gamma=args.focal_gamma, mutox_toxic_oversample=args.mutox_toxic_oversample,
+            counterfactual_copies=args.counterfactual_copies, threshold_rule=args.threshold_rule,
+            dynamic_export=args.dynamic_export,
+            min_precision=args.min_precision, output_stem=args.output_stem,
         ),
     )
     try:

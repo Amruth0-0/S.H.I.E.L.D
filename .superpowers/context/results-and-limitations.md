@@ -206,6 +206,28 @@ harmless template sentences that mention "queer" or "homosexual". Recall on spok
 is reachable with more and broader training data. Keeping false positives and identity
 bias down at the same time is the open problem.
 
+# Recall-Oriented Toxicity Re-train (D18, 2026-10-21)
+
+Two re-trains of the spoken toxicity model were chosen on MuTox `dev` only
+(highest recall with precision ≥ 0.50) and then checked against the bias gate
+and the D15 rule (`decisions.md` D18, `model_card.md` *Model 5*). Frozen set,
+report only, same pipeline as D21 (SER `whole`; not re-run with the D24 binary gate):
+
+| Measure | `spoken` (default) | `spoken_v2` (run B, focal) | Run A (class-weighted) |
+|---|---|---|---|
+| MuTox dev recall at precision ≥ 0.50 | 37.7% | **40.3%** | 39.0% |
+| Bias gate (worst template FPR / MuTox identity FPR) | pass (12.5% / 17%) | **pass (6.3% / 11%)** | pass (12.5% / 15%) |
+| Insults flagged, ground-truth text | **52 / 134** | 41 / 134 | 40 / 134 |
+| Insults masked or muted | **43 / 134 (32%)** | 31 / 134 (23%) | 35 / 134 (26%) |
+| Clean MuTox clips masked or muted | 0 / 150 | 0 / 150 | 2 / 150 |
+
+Neither run meets the D15 rule (≥ 60% of insults), and both catch fewer
+insults than the default, so `spoken` stays the default. `spoken_v2` is kept as
+an option: it has the lowest identity-term bias and is 3–4× faster (dynamic
+input shape).
+
+---
+
 # Quiet Speech (D21, 2026-10-17)
 
 Before D21, every result above was measured with the fixed RMS voice detector
@@ -263,7 +285,11 @@ is unchanged.
    5 more insults (25.4% → 29.1%) for up to 45% more Whisper calls, with no new
    false positive (compute savings 90.6% → 86.5%).
    Even then most natural insults pass, because the toxicity model labels their
-   transcripts safe (38.8% recall on ground-truth text).
+   transcripts safe (38.8% recall on ground-truth text). A recall-oriented re-train
+   (D18, `spoken_v2`: class weighting or focal loss, toxic oversampling,
+   identity-term swaps) did not raise it: 30.6% on the same texts. Changing the
+   loss and sampling did not help; more or cleaner spoken training data (MuTox has
+   about 2.3 k toxic English `train` rows) is the untested remaining lever.
 2. **SER trained on acted speech.** All SER training data is acted: RAVDESS,
    TESS and, since D24, 30 CREMA-D actors, all reading fixed sentences. The
    7-emotion head is near chance on CREMA-D. The binary gate (D24) separates

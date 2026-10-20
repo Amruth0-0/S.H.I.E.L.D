@@ -44,15 +44,21 @@ except ImportError:  # pragma: no cover
 
 
 TOXICITY_CENSOR_THRESHOLD = 0.60  # Default threshold for censoring decision
-MAX_SEQUENCE_LENGTH = 128         # Exported graph has a fixed [1, 128] input
+MAX_SEQUENCE_LENGTH = 128         # Fixed-shape graphs take [1, 128]; dynamic ones truncate here
 
 # Exported models by variant; within a variant, quantized INT8 first, then FP32.
 #   spoken — fine-tuned on MuTox natural speech + Jigsaw (train_toxicity.py), default
+#   spoken_v2 — recall-oriented re-train of spoken (focal loss, toxic oversampling,
+#               counterfactual identity-term swaps, recall-first operating point; dynamic
+#               input shape; D18), opt-in
 #   jigsaw — the original Jigsaw-only release
 MODEL_VARIANTS = {
     "spoken": (
         EXPORTED_DIR / "toxicity_spoken_int8.onnx",
         EXPORTED_DIR / "toxicity_spoken.onnx",
+    ),
+    "spoken_v2": (
+        EXPORTED_DIR / "toxicity_spoken_v2_int8.onnx",
     ),
     "jigsaw": (
         EXPORTED_DIR / "toxicity_model_int8.onnx",
@@ -68,7 +74,7 @@ class ToxicityInference:
 
     Args:
         model_path: Path to an ONNX model. Overrides ``variant``.
-        variant: Key of ``MODEL_VARIANTS`` (``"spoken"`` or ``"jigsaw"``);
+        variant: Key of ``MODEL_VARIANTS`` (``"spoken"``, ``"spoken_v2"`` or ``"jigsaw"``);
             the first real file of that variant is loaded.
         censor_threshold: Score at or above which ``censor_flag`` is set.
         tokenizer_name: Hugging Face tokenizer matching the exported model.
@@ -115,7 +121,10 @@ class ToxicityInference:
             raise ModelUnavailableError(f"Could not load tokenizer '{tokenizer_name}': {exc}") from exc
 
         self._session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-        logger.info("ToxicityInference ready: %s", self.model_path.name)
+        # A graph exported with a symbolic sequence axis (spoken_v2) is fed unpadded tokens.
+        self.dynamic_length = not isinstance(self._session.get_inputs()[0].shape[-1], int)
+        logger.info("ToxicityInference ready: %s (%s length)", self.model_path.name,
+                    "dynamic" if self.dynamic_length else f"fixed {MAX_SEQUENCE_LENGTH}")
 
     def predict(self, text: str) -> Dict[str, Any]:
         """Classify text for harmful or toxic content.
@@ -146,7 +155,7 @@ class ToxicityInference:
         encoded = self._tokenizer(
             text,
             return_tensors="np",
-            padding="max_length",
+            padding="longest" if self.dynamic_length else "max_length",
             max_length=MAX_SEQUENCE_LENGTH,
             truncation=True,
         )

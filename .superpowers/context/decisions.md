@@ -24,6 +24,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | #69 |
 | D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (fallback on by default since D19) | #71 |
 | D17 | 2026-10-11 | Crop-trained SER head shipped as an option, not the default | #70 |
+| D18 | 2026-10-21 | Recall-oriented toxicity re-train (`spoken_v2`) shipped as an option; fails the D15 rule, `spoken` stays the default | — |
 | D19 | 2026-10-11 | Defaults: calm-speech fallback `idle`, 3 s delay buffer | — |
 | D20 | 2026-10-13 | Phase 2 multi-source toxicity rebuild added as an option (`phase2`), not the default | — |
 | D21 | 2026-10-17 | WebRTC VAD (mode 0) replaces the silent fixed-RMS fallback; adaptive energy fallback; Whisper input normalization kept off | — |
@@ -480,6 +481,66 @@ recording setups. The live set was not used to tune anything here.
 from the live set) before changing heads again.
 
 ---
+
+## D18. Recall-oriented toxicity re-train (`spoken_v2`): an option, not the default
+
+**Decision.** `PIPELINE_TOXICITY_MODEL=spoken_v2` loads the selected re-train (run B), but `spoken` stays
+the default. It passes the bias gate and fails the D15 rule, and it catches fewer live-set insults than
+`spoken`.
+
+**Why.** D16 showed the toxicity model is the recall ceiling: `spoken` flags 52 / 134 (38.8 %) of the
+live-set insults on ground-truth text, and the pipeline reaches 39 / 134 (29.1 %) with the fallback. Lowering
+the offensive threshold is ruled out by the identity-term audit (D15).
+
+**Plan (fixed before any result).**
+- Same data as `spoken`: MuTox eng `train` (ASR-style augmentation) + 12,000 Jigsaw `train` comments.
+  Initialised from `toxicity_model.onnx`.
+- Two lever runs: class-weighted loss, and focal loss + toxic oversampling. Both use counterfactual
+  identity-term swaps of non-toxic rows. The run is chosen on MuTox `dev` only. The operating point is the
+  highest dev recall with dev precision ≥ 0.50, folded into the output bias. `devtest` is never used.
+- Hard bias gate, at P ≥ 0.50 on ASR-style text: the template FPR is ≤ 12 % (2 / 16) for every identity term,
+  and the MuTox-dev identity-mention FPR is ≤ 17 % (`identity_bias.py`, `gate`).
+- Report only: `evaluate_toxicity.py` (devtest ground-truth text, Jigsaw test) and `live_eval.py` with
+  `spoken_v2` at `PIPELINE_ASR_FALLBACK=off` and `always`, against the D15 rule.
+- Switch the default only if the model passes the bias gate and improves end to end; the user decides.
+
+**Runs** (2026-10-20/21, `toxicity_recall_v2_runs.sh`, 2 epochs each, CPU, `nice`):
+- Run A: class-weighted cross-entropy (toxic weight 2.0) + 2 counterfactual copies. Best epoch 2: MuTox dev
+  recall 0.390 at precision 0.502 (t = 0.56).
+- Run B: focal loss (γ 2) + toxic MuTox rows ×2 + 2 counterfactual copies. Best epoch 2: dev recall
+  **0.403** at precision 0.500 (t = 0.56). Selected (higher dev score). `spoken` scores 0.377 (t = 0.49)
+  under the same rule.
+- The export is now dynamic-shape (`--dynamic-export`, as phase2 does): the runtime pads to the longest
+  input, not 128 tokens. Toxicity p50 on the live set is 6.6 ms, against 22–28 ms for `spoken`.
+- Selection bug: the first attempt of run A exported the untrained start model.
+  `recall_threshold`'s fallback (when no threshold reaches precision 0.50) returned a recall as if the floor
+  were met. The start model's precision never exceeds 0.25, yet its fallback recall of 0.62 outranked the
+  trained epochs. The fallback score is now recall − 1 (≤ 0). Both runs were re-run from scratch, and the
+  superseded outputs are archived (gitignored).
+
+**Gates** (bias: `identity_bias.py`, ASR-style text, P ≥ 0.50; end to end: `live_eval.py` on the frozen
+584-clip set, report only, `main` pipeline: SER `whole` @0.50 / 1.5 s, fallback `idle` (runs like `always`
+offline, D21), faster-whisper
+`tiny.en`, WebRTC VAD; results in `datasets/raw/live_eval/tox_v2/`, gitignored):
+
+| Measure | `spoken` (default) | **`spoken_v2` (run B)** | Run A | Gate |
+|---|---|---|---|---|
+| Worst identity-term template FPR | 12.5% | **6.3%** (gay) | 12.5% | ≤ 12.5%: all pass |
+| MuTox dev identity-mention FPR | 17% | **11%** | 15% | ≤ 17%: all pass |
+| Insults flagged, ground-truth text | **52 / 134** (P 0.963) | 41 / 134 (P 0.954) | 40 / 134 (P 0.889) | — |
+| Insults masked or muted | **43 / 134 (32.1%)** | 31 / 134 (23.1%) | 35 / 134 (26.1%) | ≥ 60%: all fail |
+| Clean MuTox clips masked or muted | 0 / 150 | 0 / 150 | 2 / 150 (1.3%) | ≤ 15%: pass |
+
+**Why not the default.** The D15 rule fails by a wide margin, and both runs lose insults that `spoken`
+catches. The 1–3 point dev gain is within noise and does not carry over to the live set. Re-weighting the
+loss moves the operating point but does not separate toxic from clean spoken text better. `spoken_v2` is
+kept for its lower identity-term bias and faster inference.
+
+**Not measured.** End to end with the binary SER gate (D24), which became the default after these runs
+(all rows above use `whole`); with `PIPELINE_ASR_FALLBACK=off`; Jigsaw `test`; decision latency.
+
+**Next.** The remaining lever is data: more or cleaner spoken toxic examples. A larger encoder such as
+RoBERTa was not tried, because the download was not approved this round.
 
 ## D19. Defaults: calm-speech fallback `idle`, 3 s delay buffer
 

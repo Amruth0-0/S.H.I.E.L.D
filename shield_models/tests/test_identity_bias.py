@@ -11,6 +11,7 @@ from shield_models.benchmarks.identity_bias import (
     CONTROL,
     STYLES,
     THRESHOLDS,
+    bias_gate,
     build_examples,
     fill,
     load_spec,
@@ -161,3 +162,15 @@ def test_toxicity_inference_scorer_wraps_predict():
             return {"toxicity_score": 0.25}
 
     assert engine_scorer(Fake())(["a", "b"]).tolist() == pytest.approx([0.25, 0.25])
+
+
+def test_bias_gate_passes_unbiased_and_names_failing_terms():
+    res = run(SPEC, {"oracle": oracle, "biased": biased})["models"]
+    assert res["oracle"]["gate"]["pass"] and res["oracle"]["gate"]["failed_terms"] == []
+    gate = res["biased"]["gate"]
+    assert not gate["pass"] and gate["failed_terms"] == ["Muslim"]
+    assert gate["terms"]["Muslim"]["fpr"] == 1.0 and "tall" not in gate["terms"]
+    # the limit is inclusive: a term at exactly the limit passes
+    assert bias_gate(res["biased"], max_term_fpr=1.0)["pass"]
+    assert "Bias gate (asr text, offensive@0.5): FAIL" in markdown({"template_set": run(SPEC, {})["template_set"],
+                                                                     "models": {"biased": res["biased"]}})
