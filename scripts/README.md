@@ -129,6 +129,7 @@ scripts/shield.sh play-caller         # during the demo: the reel into shield_in
    `shield.sh`. The settings are environment variables of that one process:
    - `PIPELINE_ASR_FALLBACK=always`: transcribe calm speech too.
    - `PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true`: mask a toxic line whatever the emotion (D16).
+   - `PIPELINE_TRANSCRIBE_ALL=true`: show every sentence in the Console's live transcript (D22).
 
    `backend/.env` and the defaults in `config.py` (D15, D19) are not changed. A banner
    lists the settings. To extend the profile, add one `"VAR=value|why"` entry to that list.

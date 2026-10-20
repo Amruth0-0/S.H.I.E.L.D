@@ -198,8 +198,8 @@ scripts/shield.sh solo --demo --gain 190   # demo profile; the app hears your mi
 scripts/shield.sh play-caller              # during the demo
 ```
 
-`--demo` sets `PIPELINE_ASR_FALLBACK=always` and
-`PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true` for that backend process only. The
+`--demo` sets `PIPELINE_ASR_FALLBACK=always`,
+`PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true` and `PIPELINE_TRANSCRIBE_ALL=true` (D22) for that backend process only. The
 measured defaults stay as they are. The script, the honesty line and the backups are in
 [`docs/demo-script.md`](docs/demo-script.md).
 

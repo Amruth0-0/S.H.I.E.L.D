@@ -58,11 +58,11 @@ BUILDER="$SCRIPT_DIR/demo/build_caller_reel.py"
 
 # Demo profile: environment for the backend process started with --demo (and for
 # 'rehearse'). backend/.env and the defaults in config.py stay as measured (D15,
-# D19). One entry per setting, "VAR=value|why"; add new demo settings here (e.g.
-# the live-transcript switch once it exists).
+# D19). One entry per setting, "VAR=value|why"; add new demo settings here.
 DEMO_PROFILE=(
   "PIPELINE_ASR_FALLBACK=always|transcribe calm speech too, so a calmly spoken insult is caught (D16)"
   "PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true|a toxic line is masked (beep) whatever the emotion (D16)"
+  "PIPELINE_TRANSCRIBE_ALL=true|every sentence appears in the Console's live transcript, clean ones too (D22)"
 )
 
 # Built-in defaults the backend refuses (backend/app/config.py).
