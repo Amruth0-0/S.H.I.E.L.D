@@ -423,3 +423,21 @@ def test_gain_db_attenuates_clip_and_is_reported(dataset: Path):
     assert report["input_gain_db"] == -12.0 and "vad_engine" in report
     assert report["metrics"]["wer"]["pipeline"] is not None
     assert report["metrics"]["compute"]["clips_with_speech"] == len(records)
+
+
+def test_binary_ser_head_is_scored_as_aggressive_vs_not():
+    """D24: a binary SER head's clips are scored against the annotation mapped to aggressive / non_aggressive."""
+    from evaluation.live_eval import ser_confusion
+
+    records = [
+        {"emotion_true": "angry", "emotion_pred": "aggressive"},
+        {"emotion_true": "disgust", "emotion_pred": "non_aggressive"},
+        {"emotion_true": "neutral", "emotion_pred": "non_aggressive"},
+        {"emotion_true": "happy", "emotion_pred": "aggressive"},
+    ]
+    res = ser_confusion(records)
+    assert res["labels"] == ["aggressive", "non_aggressive"]
+    assert res["accuracy"] == 0.5
+    assert res["per_class"]["aggressive"]["recall"] == 0.5
+    seven = ser_confusion([{"emotion_true": "angry", "emotion_pred": "angry"}])
+    assert seven["accuracy"] == 1.0 and "angry" in seven["labels"]

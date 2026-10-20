@@ -361,6 +361,26 @@ def confusion_matrix(y_true: Sequence[str], y_pred: Sequence[str], labels: Seque
     }
 
 
+# Labels of the binary SER gate (decisions.md D24) and the emotions it calls aggressive.
+BINARY_SER_LABELS = ("aggressive", "non_aggressive")
+AGGRESSIVE_EMOTIONS = ("angry", "fearful", "disgust")
+
+
+def ser_confusion(records: Sequence[dict]) -> dict:
+    """SER confusion matrix of labelled clips.
+
+    A binary head (D24) predicts ``aggressive`` / ``non_aggressive``; its clips
+    are scored against the annotation mapped the same way (angry, fearful,
+    disgust → aggressive), so the accuracy measures the gate's own decision.
+    """
+    y_true = [r["emotion_true"] for r in records]
+    y_pred = [r["emotion_pred"] for r in records]
+    if any(p in BINARY_SER_LABELS for p in y_pred):
+        y_true = ["aggressive" if t in AGGRESSIVE_EMOTIONS else "non_aggressive" for t in y_true]
+        return confusion_matrix(y_true, y_pred, BINARY_SER_LABELS)
+    return confusion_matrix(y_true, y_pred, EMOTIONS)
+
+
 def aggregate_emotion(chunk_scores: Sequence[dict]) -> tuple[str, dict]:
     """Clip emotion = argmax of the mean per-class probability over speech chunks."""
     if not chunk_scores:
@@ -664,11 +684,7 @@ def summarise(records: Sequence[dict]) -> dict:
         "clips": len(records),
         "audio_seconds": round(sum(r["audio_s"] for r in records), 1),
         # Clips without an emotion label (natural speech) do not count for SER.
-        "ser": confusion_matrix(
-            [r["emotion_true"] for r in records if r["emotion_true"] != UNKNOWN_EMOTION],
-            [r["emotion_pred"] for r in records if r["emotion_true"] != UNKNOWN_EMOTION],
-            EMOTIONS,
-        ),
+        "ser": ser_confusion([r for r in records if r["emotion_true"] != UNKNOWN_EMOTION]),
         "toxicity": {
             "ground_truth_text": binary_metrics(y_tox, [r["toxic_pred_gt_text"] for r in records]),
             "asr_text": binary_metrics(y_tox, [r["toxic_pred_asr_text"] for r in records]),

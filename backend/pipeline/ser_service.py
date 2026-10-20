@@ -71,9 +71,9 @@ def ser_analysis_audio(
     return context_pcm[-want:]
 
 
-# Emotions whose probability drives the SER trigger (shield_models TRIGGER_EMOTIONS;
-# "fear" is the short form some mocks use).
-AGGRESSION_EMOTIONS = ("angry", "disgust", "fearful", "fear")
+# Labels whose probability drives the SER trigger (shield_models TRIGGER_EMOTIONS;
+# "fear" is the short form some mocks use; "aggressive" is the binary gate's, D24).
+AGGRESSION_EMOTIONS = ("angry", "disgust", "fearful", "fear", "aggressive")
 
 
 def aggression_result(ser_result: SERResult) -> SERResult:

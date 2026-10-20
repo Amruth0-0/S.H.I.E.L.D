@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
 import torch
@@ -72,10 +72,11 @@ def check_export(model: SERFullModel, path: Path, audio: np.ndarray, atol: float
 def build_meta(temperature: Dict[str, float], anger_threshold: float,
                anger_threshold_condition: str = "degraded",
                onnx_file: str = "ser_w2v_full.onnx", onnx_int8: str = "ser_w2v_full_int8.onnx",
-               final_model: str = "aug", extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Metadata in the schema of the shipped ``ser_w2v_meta.json``."""
+               final_model: str = "aug", extra: Optional[Dict[str, Any]] = None,
+               labels: Sequence[str] = LABELS) -> Dict[str, Any]:
+    """Metadata in the schema of the shipped ``ser_w2v_meta.json`` (``labels``: the head's outputs)."""
     meta: Dict[str, Any] = {
-        "labels": list(LABELS),
+        "labels": list(labels),
         "temperature": {k: float(v) for k, v in temperature.items()},
         "anger_threshold": float(anger_threshold),
         "anger_threshold_condition": anger_threshold_condition,
@@ -88,7 +89,7 @@ def build_meta(temperature: Dict[str, float], anger_threshold: float,
         "onnx_int8": onnx_int8,
         "normalisation_inside_onnx": True,
         "input": {"name": INPUT_NAME, "shape": [1, "samples"], "sample_rate": 16000, "dtype": "float32"},
-        "output": {"name": OUTPUT_NAME, "shape": [1, len(LABELS)]},
+        "output": {"name": OUTPUT_NAME, "shape": [1, len(labels)]},
     }
     if extra:
         meta.update(extra)

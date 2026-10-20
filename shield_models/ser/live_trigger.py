@@ -82,6 +82,12 @@ MIN_SAMPLES = 1_600
 AGGRESSIVE = tuple(LABELS[i] for i in TRIGGER_INDICES)
 
 
+def trigger_columns(n_outputs: int) -> List[int]:
+    """Output columns whose max is the trigger score: P(aggressive) for the binary
+    gate (2 outputs, decisions.md D24), else P(angry | disgust | fearful)."""
+    return [1] if n_outputs == 2 else list(TRIGGER_INDICES)
+
+
 # ─── Live stream simulation ───────────────────────────────────────────────────
 
 def chunk_ends(n_samples: int, sample_rate: int = SAMPLE_RATE) -> List[int]:
@@ -122,10 +128,13 @@ def stream_logits(runner: OnnxSER, audio: np.ndarray, windows: Sequence[float]
     speech = np.array([is_speech(audio[e - size:e], gain) for e in ends], dtype=bool)
     out: Dict[str, np.ndarray] = {}
     for w in windows:
-        logits = np.full((len(ends), len(LABELS)), np.nan)
-        for i, e in enumerate(ends):
-            if speech[i]:
-                logits[i] = runner.logits(analysis_window(audio, int(e), w))
+        rows = [runner.logits(analysis_window(audio, int(e), w)) if speech[i] else None
+                for i, e in enumerate(ends)]
+        width = next((len(r) for r in rows if r is not None), len(LABELS))
+        logits = np.full((len(ends), width), np.nan)
+        for i, r in enumerate(rows):
+            if r is not None:
+                logits[i] = r
         out[_wkey(w)] = logits
     return ends, speech, out
 
@@ -161,7 +170,8 @@ def chunk_triggers(probs: np.ndarray, rule: Rule) -> np.ndarray:
     ``n`` speech chunks before it can fire.
     """
     probs = np.asarray(probs, dtype=np.float64)
-    score = probs[:, list(TRIGGER_INDICES)].max(axis=1)
+    cols = trigger_columns(probs.shape[1])
+    score = probs[:, cols].max(axis=1)
     fired = np.zeros(len(probs), dtype=bool)
     for i in range(len(probs)):
         if rule.kind == "single":
@@ -169,7 +179,7 @@ def chunk_triggers(probs: np.ndarray, rule: Rule) -> np.ndarray:
         elif i + 1 >= rule.n:
             window = slice(i + 1 - rule.n, i + 1)
             if rule.kind == "mean":
-                fired[i] = probs[window].mean(0)[list(TRIGGER_INDICES)].max() >= rule.threshold
+                fired[i] = probs[window].mean(0)[cols].max() >= rule.threshold
             elif rule.kind == "kofn":
                 fired[i] = int(np.sum(score[window] >= rule.threshold)) >= rule.k
             else:
@@ -265,8 +275,19 @@ def score_clips(runner: OnnxSER, clips: Sequence[Clip], data_root: Path, windows
     if path is not None and path.exists():
         data = np.load(path, allow_pickle=True)
         return list(data["records"])
-    records = []
+    records: List[Dict[str, Any]] = []
+    # Progress is saved every 100 clips and resumed after an interruption (each clip
+    # has its own RNG, so a resumed run gives the same records).
+    partial = path.with_name(path.stem + ".partial.npz") if path is not None else None
+    if partial is not None and partial.exists():
+        records = list(np.load(partial, allow_pickle=True)["records"])
+        logger.info("%s %s: resuming at %d/%d clips", runner.path.name, condition, len(records), len(clips))
     for i, clip in enumerate(clips):
+        if i < len(records):
+            continue
+        if partial is not None and i and i % 100 == 0:
+            partial.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(partial, records=np.array(records, dtype=object))
         audio = apply_condition(load_audio(Path(data_root) / clip.path), condition,
                                 np.random.default_rng([seed, i]))
         ends, speech, logits = stream_logits(runner, audio, windows)
@@ -277,6 +298,8 @@ def score_clips(runner: OnnxSER, clips: Sequence[Clip], data_root: Path, windows
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(path, records=np.array(records, dtype=object))
+        if partial is not None:
+            partial.unlink(missing_ok=True)
     return records
 
 
@@ -292,6 +315,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--windows", nargs="+", type=float, default=[0.5, 0.75, 1.0, 1.5])
     p.add_argument("--conditions", nargs="+", default=["clean", "both"])
     p.add_argument("--temperature", type=float, default=1.0)
+    p.add_argument("--thresholds", nargs="+", type=float, default=None,
+                   help="Trigger thresholds to sweep (default 0.40-0.70 in 0.05 steps).")
     p.add_argument("--min-recall", type=float, default=0.90,
                    help="Utterance recall floor for the 'best' row of each condition.")
     p.add_argument("--seed", type=int, default=0)
@@ -303,7 +328,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     clips = load_val_clips(args.manifest, args.live_annotations)
     runner = OnnxSER(args.model, args.threads)
-    rules = default_rules()
+    rules = default_rules(args.thresholds) if args.thresholds else default_rules()
     windows = [_wkey(w) for w in args.windows]
     result: Dict[str, Any] = {"model": args.model.name, "split": "val",
                               "manifests": [m.name for m in args.manifest], "n_clips": len(clips),

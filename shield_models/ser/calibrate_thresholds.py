@@ -80,13 +80,13 @@ DEPLOY_CONDITION = "degraded"
 
 def score_clips(runner: OnnxSER, clips: Sequence[Clip], data_root: Path,
                 audio_condition: str, seed: int = 0) -> np.ndarray:
-    """``(len(clips), 7)`` logits for whole clips under one ``ser_augment`` condition."""
-    out = np.zeros((len(clips), len(LABELS)))
+    """``(len(clips), n_outputs)`` logits for whole clips under one ``ser_augment`` condition."""
+    rows = []
     for i, clip in enumerate(clips):
         audio = load_audio(Path(data_root) / clip.path)
         rng = np.random.default_rng([seed, i])
-        out[i] = runner.logits(apply_condition(audio, audio_condition, rng))
-    return out
+        rows.append(runner.logits(apply_condition(audio, audio_condition, rng)))
+    return np.stack(rows) if rows else np.zeros((0, len(LABELS)))
 
 
 def calibrate(logits: Dict[str, np.ndarray], labels: np.ndarray,

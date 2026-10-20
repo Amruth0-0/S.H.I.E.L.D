@@ -52,6 +52,17 @@ Usage::
         --file-list datasets/raw/sources/cremad/all_files.txt \\
         --live-annotations datasets/raw/live_eval/annotations.csv \\
         --out-dir datasets/raw/cremad_val --out datasets/metadata/ser_cremad_val.csv
+    python -m shield_models.preprocessing.ser_datasets cremad-split \\
+        --dirs datasets/raw/cremad_val datasets/raw/cremad_train \\
+        --out datasets/metadata/ser_cremad_split.csv
+
+Training on CREMA-D (``cremad-split``)
+--------------------------------------
+The binary aggression gate (decisions.md D24) also trains on CREMA-D: every
+clip of the 41 actors outside the live test set (``cremad_val/`` plus the
+rest of their clips in ``cremad_train/``), split by actor into train and
+``CREMAD_SPLIT_VAL_ACTORS`` validation actors. The live test set's speakers are
+refused, as for ``cremad-val``.
 """
 
 from __future__ import annotations
@@ -119,6 +130,8 @@ CREMAD_MEDIA_URL = ("https://media.githubusercontent.com/media/"
                     "CheyneyComputerScience/CREMA-D/master/AudioWAV/")
 # Clips per (actor, emotion), each a different sentence where possible.
 CREMAD_VAL_PER_EMOTION = 3
+# Actors of the 41 non-test CREMA-D speakers held out for validation by ``cremad-split``.
+CREMAD_SPLIT_VAL_ACTORS = 11
 
 
 @dataclass(frozen=True)
@@ -288,6 +301,44 @@ def build_cremad_val(cremad_dir: Path, root: Path, excluded: Iterable[str]) -> L
             clips.append(Clip(_rel(f, root), "cremad", info["speaker"], info["label"], "val"))
     check_speakers_disjoint(clips, excluded)
     return clips
+
+
+def build_cremad_split(cremad_dirs: Sequence[Path], root: Path, excluded: Iterable[str],
+                       val_actors: int = CREMAD_SPLIT_VAL_ACTORS,
+                       seed: int = SPLIT_SEED) -> List[Clip]:
+    """Train/val manifest rows for every CREMA-D WAV under ``cremad_dirs``, split by actor.
+
+    ``val_actors`` actors (seeded shuffle) go to ``val``, the rest to ``train``;
+    a speaker in ``excluded`` (the frozen live test set) raises ``ValueError``.
+    A file name found in two folders is listed once (first folder wins).
+    """
+    seen: Dict[str, Path] = {}
+    for d in cremad_dirs:
+        for f in sorted(Path(d).rglob("*.wav")):
+            if parse_cremad(f.name) is not None:
+                seen.setdefault(f.name, f)
+    speakers = sorted({parse_cremad(n)["speaker"] for n in seen})
+    if val_actors >= len(speakers):
+        raise ValueError(f"{len(speakers)} actors cannot leave {val_actors} for validation.")
+    order = list(speakers)
+    random.Random(seed).shuffle(order)
+    val = set(order[:val_actors])
+    clips = []
+    for name, f in sorted(seen.items()):
+        info = parse_cremad(name)
+        split = "val" if info["speaker"] in val else "train"
+        clips.append(Clip(_rel(f, root), "cremad", info["speaker"], info["label"], split))
+    check_speakers_disjoint(clips, excluded)
+    return clips
+
+
+def missing_cremad_files(files: Iterable[str], excluded: Iterable[str],
+                         present: Iterable[str]) -> List[str]:
+    """CREMA-D WAV names of non-excluded actors that are not in ``present`` (sorted)."""
+    excluded, present = set(excluded), {Path(p).name for p in present}
+    names = sorted({Path(f.strip()).name for f in files if f.strip()})
+    return [n for n in names
+            if (info := parse_cremad(n)) is not None and info["speaker"] not in excluded and n not in present]
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -477,8 +528,38 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     c.add_argument("--seed", type=int, default=SPLIT_SEED)
     c.add_argument("--no-fetch", action="store_true", help="Only index WAVs already in --out-dir.")
 
+    t = sub.add_parser("cremad-split", help="CREMA-D train/val manifest of the non-test actors, "
+                                            "split by actor (WAVs already on disk).")
+    t.add_argument("--dirs", type=Path, nargs="+",
+                   default=[Path("datasets/raw/cremad_val"), Path("datasets/raw/cremad_train")])
+    t.add_argument("--live-annotations", type=Path,
+                   default=Path("datasets/raw/live_eval/annotations.csv"))
+    t.add_argument("--root", type=Path, default=Path("datasets/raw"))
+    t.add_argument("--out", type=Path, default=Path("datasets/metadata/ser_cremad_split.csv"))
+    t.add_argument("--val-actors", type=int, default=CREMAD_SPLIT_VAL_ACTORS)
+    t.add_argument("--seed", type=int, default=SPLIT_SEED)
+    t.add_argument("--fetch", action="store_true",
+                   help="First download the missing clips of the non-test actors into the last --dirs "
+                        "folder (network, about 215 MB; ask before running).")
+    t.add_argument("--file-list", type=Path, default=Path("datasets/raw/sources/cremad/all_files.txt"))
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    if args.cmd == "cremad-split":
+        if not args.live_annotations.exists():
+            parser.error(f"{args.live_annotations} not found: the live test set's speakers "
+                         "must be known to exclude them.")
+        excluded = live_eval_speakers(args.live_annotations)
+        if args.fetch:
+            present = [f.name for d in args.dirs if d.exists() for f in d.rglob("*.wav")]
+            names = missing_cremad_files(args.file_list.read_text().splitlines(), excluded, present)
+            logger.info("Fetching %d CREMA-D clips into %s", len(names), args.dirs[-1])
+            fetch_cremad_files(names, args.dirs[-1])
+        clips = build_cremad_split(args.dirs, args.root, excluded, args.val_actors, args.seed)
+        write_manifest(clips, args.out)
+        print(json.dumps({"manifest": str(args.out), "splits": summarise(clips)}, indent=2))
+        return
 
     if args.cmd == "cremad-val":
         if not args.live_annotations.exists():
