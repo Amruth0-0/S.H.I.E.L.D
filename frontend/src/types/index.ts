@@ -2,7 +2,10 @@
 
 export type Severity = 'safe' | 'warn' | 'flag' | 'mute';
 
-/** The 7 SER classes (backend names fearful/surprised arrive as fear/surprise). */
+/**
+ * SER labels. The binary gate (default, D24) sends aggressive / non_aggressive;
+ * the 7-class heads send the rest (backend fearful/surprised arrive as fear/surprise).
+ */
 export type Emotion =
   | 'neutral'
   | 'angry'
@@ -10,7 +13,9 @@ export type Emotion =
   | 'sad'
   | 'happy'
   | 'disgust'
-  | 'surprise';
+  | 'surprise'
+  | 'aggressive'
+  | 'non_aggressive';
 
 export type ModerationAction = 'allow' | 'warn' | 'mask' | 'mute' | 'flag' | 'notify' | 'flag_for_review';
 

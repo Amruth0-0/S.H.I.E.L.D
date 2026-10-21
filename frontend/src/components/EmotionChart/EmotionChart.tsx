@@ -11,14 +11,11 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import type { EmotionChartPoint } from '../../types';
-import { EMOTION_COLORS, EMOTION_LABELS } from '../../utils/formatters';
+import { EMOTION_COLORS, EMOTION_LABELS, emotionsInData } from '../../utils/formatters';
 
 interface EmotionChartProps {
   data: EmotionChartPoint[];
 }
-
-// Every SER class; each utterance is one dot at its dominant emotion's confidence.
-const EMOTIONS_TO_SHOW = ['angry', 'disgust', 'fear', 'sad', 'surprise', 'happy', 'neutral'] as const;
 
 const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
   const reducedMotion = usePrefersReducedMotion();
@@ -61,7 +58,7 @@ const EmotionChart: React.FC<EmotionChartProps> = ({ data }) => {
         <Legend
           wrapperStyle={{ fontSize: '11px', color: '#94a3b8', paddingTop: '8px' }}
         />
-        {EMOTIONS_TO_SHOW.map((emotion) => (
+        {emotionsInData(data).map((emotion) => (
           // Dots only: there is no emotion "between" two utterances, so no line
           // (a smoothed line drew peaks and dips that never happened).
           <Line
