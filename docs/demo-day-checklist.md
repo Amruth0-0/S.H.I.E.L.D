@@ -50,6 +50,8 @@ until `git lfs pull`.
 
 Say openly that the angry lines are recordings (CREMA-D actors, one MuTox clip).
 
+Longer spoken scripts with expected actions: [demo-scenarios.md](demo-scenarios.md).
+
 ## If something fails
 
 | Problem | Do this |
