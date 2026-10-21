@@ -117,11 +117,12 @@ are recorded clips played digitally into the app. The full script is in
 [`docs/demo-script.md`](../docs/demo-script.md).
 
 ```bash
-scripts/shield.sh build-reel          # once: datasets/raw/demo/caller_reel.wav + cue sheet
+scripts/shield.sh build-reel          # once: caller_reel.wav + 6 scenario reels + cue sheets
 scripts/shield.sh record              # once: your 3 lines, calm voice → presenter_lines.wav
 scripts/shield.sh rehearse            # offline pass/fail table, real models, demo profile
 scripts/shield.sh solo --demo --gain 190
 scripts/shield.sh play-caller         # during the demo: the reel into shield_in
+scripts/shield.sh play-caller gaming  # a 15-18 line scenario reel (see docs/demo-scenarios.md)
 ```
 
 **`--demo` (with `solo` or `call`)**
@@ -150,10 +151,10 @@ away and low, or use headphones for yourself and a separate speaker for the room
 
 | Command | What it does |
 |---------|--------------|
-| `build-reel` | Runs `demo/build_caller_reel.py`. It takes 3 CREMA-D actor clips (angry/disgust → *warn*) and 1 MuTox natural clip (profanity → *mute*) from `datasets/raw/live_eval/clips`, the frozen set's local copies, used here only for the demo. Each clip is levelled to −20 dBFS RMS with the peak capped at −1 dBFS. The output is 16 kHz mono with 3 s gaps, plus `caller_reel_cues.txt`. Choose other clips with `--use NAME[=ACTION]`; `--list-alternates` lists the tested swaps |
-| `play-caller [wav]` | `paplay --device=shield_in` the reel (default `datasets/raw/demo/caller_reel.wav`) and prints its cue sheet. Needs `shield_in` (`solo --demo`) |
+| `build-reel` | Runs `demo/build_caller_reel.py`. It takes 3 CREMA-D actor clips (angry/disgust → *warn*) and 1 MuTox natural clip (profanity → *mute*) from `datasets/raw/live_eval/clips`, the frozen set's local copies, used here only for the demo. Each clip is levelled to −20 dBFS RMS with the peak capped at −1 dBFS. The output is 16 kHz mono with 3 s gaps, plus `caller_reel_cues.txt`. Choose other clips with `--use NAME[=ACTION]`; `--list-alternates` lists the tested swaps. It also builds the six scenario reels (`--scenario all` → `scenario_<name>.wav`, `SCENARIOS` in the builder; `--list-scenarios`): 15–18 frozen-set clips each, calm, happy, sad, angry, disgusted and natural, clean and toxic, each with the action it got under the demo profile |
+| `play-caller [wav \| scenario]` | `paplay --device=shield_in` the reel (default `datasets/raw/demo/caller_reel.wav`; a bare name such as `gaming` plays `scenario_gaming.wav`) and prints its cue sheet. Needs `shield_in` (`solo --demo`) |
 | `record` | Guided `arecord` (16 kHz mono, 5 s per line) of the three presenter lines from your default mic, joined into `presenter_lines.wav` with a cue sheet. The takes are not levelled, like the live mic |
-| `rehearse` | Runs `demo/rehearse.py` in the backend venv with the demo profile (`HF_HUB_OFFLINE=1`, no server, no audio devices). It replays each WAV through `live_eval.run_clip`, the live path, and prints line → expected → actual with emotion, toxicity, transcript and decision time. For each failure it suggests a fix: a clip swap, re-recording, or a busy-CPU timeout. Exit code: 0 all pass, 1 a line failed, 2 nothing to check |
+| `rehearse [scenario]` | Runs `demo/rehearse.py` in the backend venv with the demo profile (`HF_HUB_OFFLINE=1`, no server, no audio devices). It replays each WAV (caller reel, presenter lines, every built scenario reel; with a name, only that scenario) through `live_eval.run_clip`, the live path, and prints line → expected → actual with emotion, toxicity, transcript and decision time. For each failure it suggests a fix: a clip swap, re-recording, or a busy-CPU timeout. Exit code: 0 all pass, 1 a line failed, 2 nothing to check |
 
 `SHIELD_DEMO_DIR` moves the demo audio folder (default `datasets/raw/demo/`, gitignored).
 

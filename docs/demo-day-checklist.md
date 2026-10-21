@@ -50,7 +50,9 @@ until `git lfs pull`.
 
 Say openly that the angry lines are recordings (CREMA-D actors, one MuTox clip).
 
-Longer spoken scripts with expected actions: [demo-scenarios.md](demo-scenarios.md).
+Longer runs: `scripts/shield.sh play-caller finale` (or `rollercoaster`, `escalation`, `moodswings`,
+`emotions`, `realworld`), 16 recorded lines each, and spoken scripts; all in
+[demo-scenarios.md](demo-scenarios.md). Check them the evening before with `scripts/shield.sh rehearse`.
 
 ## If something fails
 

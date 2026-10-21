@@ -196,6 +196,7 @@ actors (CREMA-D) and one natural clip (MuTox), played digitally into `shield_in`
 scripts/shield.sh build-reel && scripts/shield.sh record && scripts/shield.sh rehearse   # once
 scripts/shield.sh solo --demo --gain 190   # demo profile; the app hears your mic + shield_in
 scripts/shield.sh play-caller              # during the demo
+scripts/shield.sh play-caller gaming       # or a longer scenario reel (docs/demo-scenarios.md)
 ```
 
 `--demo` sets `PIPELINE_ASR_FALLBACK=always`,
