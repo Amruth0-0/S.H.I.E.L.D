@@ -40,6 +40,8 @@ function buildEmotionChartPoint(event: ModerationEvent): EmotionChartPoint {
     neutral: null,
     disgust: null,
     surprise: null,
+    aggressive: null,
+    non_aggressive: null,
   };
   if (event.emotion.emotion in point) point[event.emotion.emotion] = event.emotion.confidence;
   return point;

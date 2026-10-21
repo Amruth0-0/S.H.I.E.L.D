@@ -1,4 +1,4 @@
-import type { Severity, Emotion } from '../types';
+import type { Severity, Emotion, EmotionChartPoint } from '../types';
 
 // ─── Time Formatting ─────────────────────────────────────────────────────────
 
@@ -96,6 +96,8 @@ export const EMOTION_LABELS: Record<Emotion, string> = {
   happy: 'Happy',
   disgust: 'Disgust',
   surprise: 'Surprise',
+  aggressive: 'Aggressive',
+  non_aggressive: 'Not aggressive',
 };
 
 export const EMOTION_COLORS: Record<Emotion, string> = {
@@ -106,6 +108,8 @@ export const EMOTION_COLORS: Record<Emotion, string> = {
   happy: '#34d399',
   disgust: '#f59e0b',
   surprise: '#fb923c',
+  aggressive: '#f43f5e',
+  non_aggressive: '#38bdf8',
 };
 
 export const EMOTION_EMOJI: Record<Emotion, string> = {
@@ -116,7 +120,21 @@ export const EMOTION_EMOJI: Record<Emotion, string> = {
   happy: '😊',
   disgust: '🤢',
   surprise: '😲',
+  aggressive: '😡',
+  non_aggressive: '🙂',
 };
+
+// Every SER label (binary gate first, then the 7-class heads); each utterance is
+// one dot at its dominant label's confidence.
+const ALL_EMOTIONS: readonly Emotion[] = [
+  'aggressive', 'non_aggressive',
+  'angry', 'disgust', 'fear', 'sad', 'surprise', 'happy', 'neutral',
+];
+
+/** Labels with at least one dot, so the legend lists only what the active SER head sends. */
+export function emotionsInData(data: EmotionChartPoint[]): Emotion[] {
+  return ALL_EMOTIONS.filter((emotion) => data.some((point) => point[emotion] != null));
+}
 
 // ─── Toxicity Helpers ─────────────────────────────────────────────────────────
 

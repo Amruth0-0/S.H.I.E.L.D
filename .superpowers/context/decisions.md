@@ -1069,9 +1069,9 @@ the emotion. It was not measured here and stays off.
 
 **Trade-offs.**
 - The labels the backend reports change from seven emotions to `aggressive` /
-  `non_aggressive`. The frontend shows unknown labels as plain text (no emoji,
-  not in the emotion chart). Dashboards that relied on per-emotion counts need
-  `PIPELINE_SER_MODEL=whole`.
+  `non_aggressive`. The frontend shows them with their own label, emoji and
+  colour, and the emotion chart lists only the labels the active head sends.
+  Dashboards that relied on per-emotion counts need `PIPELINE_SER_MODEL=whole`.
 - CREMA-D shares its 12 sentences with the live test set, and 30 of its
   non-test actors are now training speakers. The live set's speakers are
   still unseen, but its sentences are not.
