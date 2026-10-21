@@ -105,6 +105,50 @@ class ReelBuilderTest(unittest.TestCase):
         self.assertEqual(len(reel.read_cues(reel.cues_path(self.out))), 2)
         self.assertEqual(reel.main(["--clips", str(self.clips), "--out", str(self.out)]), 1)  # defaults absent
 
+    def test_scenarios_build_with_their_own_expectations(self):
+        table = {"one": ("First", (self.names[0] + "=warn", self.names[2] + "=mask|mute")),
+                 "two": ("Second", (self.names[1] + "=allow",))}
+        original = reel.SCENARIOS.copy()
+        reel.SCENARIOS.clear()
+        reel.SCENARIOS.update(table)
+        self.addCleanup(lambda: (reel.SCENARIOS.clear(), reel.SCENARIOS.update(original)))
+        out_dir = self.tmp / "demo"
+        built = reel.build_scenarios(["all"], self.clips, out_dir)
+        self.assertEqual(list(built), ["one", "two"])
+        self.assertEqual([c.expected for c in built["one"]], ["warn", "mask|mute"])
+        self.assertEqual(reel.read_cues(reel.cues_path(reel.scenario_path("two", out_dir)))[0].expected, "allow")
+        # Scenario reels keep each clip's recorded level (the quiet angry tone stays quiet).
+        audio = reel.read_wav(reel.scenario_path("one", out_dir))
+        first = built["one"][0]
+        seg = audio[int(first.start_s * 16000):int(first.end_s * 16000)]
+        self.assertAlmostEqual(max(abs(s) for s in seg), 0.02, delta=0.002)
+        with self.assertRaises(ValueError):
+            reel.build_scenarios(["nope"], self.clips, out_dir)
+        self.assertEqual(reel.main(["--clips", str(self.clips), "--out-dir", str(out_dir), "--scenario", "two"]), 0)
+        self.assertEqual(reel.main(["--clips", str(self.clips), "--scenario", "nope"]), 1)
+
+        files = rehearse.select_files(out_dir)
+        self.assertEqual([s for _, _, s in files], ["one", "two"])  # no caller reel / presenter here
+        self.assertEqual([s for _, _, s in rehearse.select_files(out_dir, ["two"])], ["two"])
+
+    def test_scenario_table(self):
+        """Every shipped scenario: 15-18 distinct clips, valid actions, all four actions overall."""
+        self.assertGreaterEqual(len(reel.SCENARIOS), 5)
+        seen = set()
+        for name, (title, clips) in reel.SCENARIOS.items():
+            self.assertRegex(name, r"^[a-z0-9_-]+$")
+            self.assertTrue(title)
+            self.assertTrue(15 <= len(clips) <= 18, f"{name}: {len(clips)} clips")
+            files = [c.partition("=")[0] for c in clips]
+            self.assertEqual(len(files), len(set(files)), f"{name}: repeated clip")
+            for spec in clips:
+                file, sep, expected = spec.partition("=")
+                self.assertTrue(sep and expected, f"{name}: {spec} has no expected action")
+                self.assertTrue(set(expected.split("|")) <= set(rehearse.SEVERITY), spec)
+                self.assertRegex(file, r"^(crema\d+|mx[0-9a-f]+)_.*\.wav$")
+                seen.update(expected.split("|"))
+        self.assertTrue({"allow", "warn", "mask", "mute"} <= seen)
+
     def test_presenter_join(self):
         takes = []
         for i in range(len(reel.PRESENTER_LINES)):
@@ -164,6 +208,10 @@ class RehearseMatchingTest(unittest.TestCase):
 
         flagged = rehearse.attribute(self.cues[2:], [{"start_ms": 12000, "action": "warn"}])[0]
         self.assertIn("calm line was flagged", rehearse.suggestion(flagged, []))
+
+        in_scenario = rehearse.suggestion(r, used, scenario="gaming")
+        self.assertIn("SCENARIOS['gaming']", in_scenario)
+        self.assertIn(used[0], in_scenario)
 
 
 if __name__ == "__main__":
