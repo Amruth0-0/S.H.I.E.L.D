@@ -5,6 +5,8 @@ answers to the questions examiners are likely to ask. Numbers come from
 `.superpowers/context/results-and-limitations.md` and `decisions.md`; quote them
 from there, not from memory.
 
+On the day itself, follow the one-page [demo-day checklist](demo-day-checklist.md).
+
 **How the demo works.**
 - **You speak live, in your normal voice.** A calm sentence is allowed. A calmly
   spoken insult is beeped (mask).
