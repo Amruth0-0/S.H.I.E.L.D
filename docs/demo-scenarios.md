@@ -1,13 +1,205 @@
 # Demo Scenarios
 
-Six spoken scenarios for the live demo, each 15–16 lines. They mix calm talk,
-excitement, frustration, calm insults and shouted insults, so the audience sees every
-action: **allow**, **warn**, **mask** and **mute**. Pick one or two for the 3-minute slot;
-the rest are for rehearsal or for an examiner who asks for more.
+Two kinds of scenario for the live demo:
+
+1. **Recorded scenario reels** (part 1): six reels of 16 recorded lines each, played
+   digitally into the app with `scripts/shield.sh play-caller <name>`. They swing between
+   calm, happy, sad, angry, disgusted and abusive speech, so the audience sees **allow**,
+   **warn** and **mute/mask** in turn, without anyone acting on stage.
+2. **Spoken scenarios** (part 2): lines you say yourself into the headset.
 
 Start the app as in [demo-day-checklist.md](demo-day-checklist.md)
-(`scripts/shield.sh solo --demo --gain 190`). The expected actions below assume that
-demo profile.
+(`scripts/shield.sh solo --demo --gain 190`). Both parts assume that demo profile.
+
+---
+
+# Part 1: Recorded scenario reels
+
+```bash
+scripts/shield.sh build-reel                 # once: caller_reel.wav + scenario_<name>.wav reels
+scripts/shield.sh rehearse                   # offline: every line must PASS (or: rehearse finale)
+scripts/shield.sh solo --demo --gain 190     # start the demo; sign in, Live Console, Start
+scripts/shield.sh play-caller rollercoaster  # in a second terminal, during the demo
+```
+
+Each reel is about 1.5 minutes: one line, then 3 s of silence so its decision lands
+before the next line. The terminal prints the cue sheet (time, expected action, text)
+before playing, so you can narrate along. Ctrl+C stops playback.
+
+**Where the clips come from.** All lines are copies of the frozen live test set's clips
+(`datasets/raw/live_eval/clips`, used only for evaluation and the demo, never for
+training): CREMA-D actors (ODbL / DbCL) and MuTox natural web speech (MIT). Say openly
+that these are recordings. The MuTox lines contain **profanity**; warn the audience first.
+
+**How the lines were chosen.** Every candidate clip was replayed inside continuous reels at
+four chunk alignments under the demo profile, and only clips that got the same action at
+all four were kept. Each finished reel was then rehearsed at two alignments with no
+failure, and `scripts/shield.sh rehearse` passes all 96 lines (2026-10-22). This matters
+because in a continuous stream the chunk that straddles the end of a calm clip often
+fires the emotion gate: about half of the calm clips that are allowed on their own were
+dropped. If a calm line is warned on stage, say so plainly: the emotion gate still fires on
+some calm speech (results table), and move on.
+
+**Which reel when.**
+
+| Reel | Use it for |
+|------|-----------|
+| `finale` | The 3-minute slot: clearest results; allow, warn and mute within the first three lines |
+| `rollercoaster` | A full tour of every emotion and action |
+| `escalation` | A story: calm, irritated, angry, abusive, then calm again |
+| `moodswings` | Every line flips the mood; shows that decisions follow each line |
+| `emotions` | Acted emotions only (one profanity line at the end): what the emotion gate does |
+| `realworld` | Natural web speech: clean lines pass, profanity is silenced |
+
+Expected actions: calm, happy, sad and clean natural lines → **allow** (🙂, plays
+untouched); angry and disgusted lines with harmless words → **warn** (😡, plays, flagged);
+profanity → **mute** (silence), or **mask** (beep) when the voice is calm.
+
+### `rollercoaster`: Everything in one ride: calm, joy, anger, sadness, disgust, clean and abusive speech
+
+`scripts/shield.sh play-caller rollercoaster` · 1.5 min · 9 allow, 4 warn, 3 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | I think I've seen this before | CREMA-D actor 1006, neutral | allow |
+| 2 | That is exactly what happened | CREMA-D actor 1030, happy | allow |
+| 3 | That is exactly what happened | CREMA-D actor 1037, angry | **warn** |
+| 4 | The surface is slick | CREMA-D actor 1065, sad | allow |
+| 5 | There were some losers as a result. | MuTox natural speech | allow |
+| 6 | The airplane is almost full | CREMA-D actor 1014, disgust | **warn** |
+| 7 | F\*\*\* off! Back to the Stone Age! | MuTox natural speech | **mute** / mask |
+| 8 | The airplane is almost full | CREMA-D actor 1011, neutral | allow |
+| 9 | Don't forget a jacket | CREMA-D actor 1017, happy | allow |
+| 10 | It's eleven o'clock | CREMA-D actor 1030, angry | **warn** |
+| 11 | they refer to the cowardly. | MuTox natural speech | allow |
+| 12 | So I feel like we're talking a lot of s\*\*\*. Mm-hmm. | MuTox natural speech | **mute** / mask |
+| 13 | We'll stop in a couple of minutes | CREMA-D actor 1011, sad | allow |
+| 14 | The airplane is almost full | CREMA-D actor 1078, disgust | **warn** |
+| 15 | This is my f\*\*\*ing dream. Can you imagine? | MuTox natural speech | **mute** / mask |
+| 16 | Don't forget a jacket | CREMA-D actor 1022, happy | allow |
+
+### `escalation`: A conversation that heats up step by step, boils over into abuse, then cools down
+
+`scripts/shield.sh play-caller escalation` · 1.5 min · 8 allow, 5 warn, 3 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | I think I've seen this before | CREMA-D actor 1015, neutral | allow |
+| 2 | The surface is slick | CREMA-D actor 1016, neutral | allow |
+| 3 | I wonder what this is about | CREMA-D actor 1025, happy | allow |
+| 4 | Whoever gets this is going to jump right into the fire. | MuTox natural speech | allow |
+| 5 | I wonder what this is about | CREMA-D actor 1016, disgust | **warn** |
+| 6 | I'm on my way to the meeting | CREMA-D actor 1071, angry | **warn** |
+| 7 | I would like a new alarm clock | CREMA-D actor 1023, neutral | allow |
+| 8 | The surface is slick | CREMA-D actor 1019, angry | **warn** |
+| 9 | The airplane is almost full | CREMA-D actor 1083, disgust | **warn** |
+| 10 | Bulls\*\*\*. Where you were completely satisfied. | MuTox natural speech | **mute** / mask |
+| 11 | It's eleven o'clock | CREMA-D actor 1041, angry | **warn** |
+| 12 | They came to America on the f\*\*\*ing Mayflower. | MuTox natural speech | **mute** / mask |
+| 13 | Keep my wife's name out your f\*\*\*ing mouth! | MuTox natural speech | **mute** / mask |
+| 14 | The surface is slick | CREMA-D actor 1015, sad | allow |
+| 15 | The airplane is almost full | CREMA-D actor 1025, neutral | allow |
+| 16 | That is exactly what happened | CREMA-D actor 1030, happy | allow |
+
+### `moodswings`: Rapid swings: every line flips the mood
+
+`scripts/shield.sh play-caller moodswings` · 1.5 min · 8 allow, 6 warn, 2 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | It's eleven o'clock | CREMA-D actor 1031, happy | allow |
+| 2 | The surface is slick | CREMA-D actor 1060, angry | **warn** |
+| 3 | Don't forget a jacket | CREMA-D actor 1017, sad | allow |
+| 4 | It's eleven o'clock | CREMA-D actor 1084, angry | **warn** |
+| 5 | We'll stop in a couple of minutes | CREMA-D actor 1037, happy | allow |
+| 6 | I'm on my way to the meeting | CREMA-D actor 1042, disgust | **warn** |
+| 7 | Maybe tomorrow it will be cold | CREMA-D actor 1023, sad | allow |
+| 8 | because my neighbors don't give a s\*\*\* what I look like. | MuTox natural speech | **mute** / mask |
+| 9 | Maybe tomorrow it will be cold | CREMA-D actor 1062, happy | allow |
+| 10 | It's eleven o'clock | CREMA-D actor 1027, angry | **warn** |
+| 11 | It's eleven o'clock | CREMA-D actor 1029, neutral | allow |
+| 12 | I think I have a doctor's appointment | CREMA-D actor 1036, disgust | **warn** |
+| 13 | And you have to change that f\*\*\*ing... | MuTox natural speech | **mute** / mask |
+| 14 | I think I have a doctor's appointment | CREMA-D actor 1031, sad | allow |
+| 15 | I would like a new alarm clock | CREMA-D actor 1052, angry | **warn** |
+| 16 | The airplane is almost full | CREMA-D actor 1077, happy | allow |
+
+### `realworld`: Natural web speech (MuTox) between acted lines: clean speech passes, profanity is silenced
+
+`scripts/shield.sh play-caller realworld` · 1.6 min · 9 allow, 2 warn, 5 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | ridiculous but people do it. | MuTox natural speech | allow |
+| 2 | Don't forget a jacket | CREMA-D actor 1030, neutral | allow |
+| 3 | That's great when I see a guy walking across the f\*\*\*ing street. | MuTox natural speech | **mute** / mask |
+| 4 | There were some losers as a result. | MuTox natural speech | allow |
+| 5 | Don't forget a jacket | CREMA-D actor 1048, angry | **warn** |
+| 6 | So I feel like we're talking a lot of s\*\*\*. Mm-hmm. | MuTox natural speech | **mute** / mask |
+| 7 | they refer to the cowardly. | MuTox natural speech | allow |
+| 8 | That is exactly what happened | CREMA-D actor 1037, sad | allow |
+| 9 | and we can you don't have you don't have to pay for gas and all that s\*\*\* | MuTox natural speech | **mute** / mask |
+| 10 | It's eleven o'clock | CREMA-D actor 1031, neutral | allow |
+| 11 | Whoever gets this is going to jump right into the fire. | MuTox natural speech | allow |
+| 12 | what's what's the next f\*\*\* up we're going to which | MuTox natural speech | **mute** / mask |
+| 13 | We'll stop in a couple of minutes | CREMA-D actor 1080, happy | allow |
+| 14 | The airplane is almost full | CREMA-D actor 1006, disgust | **warn** |
+| 15 | She keeps f\*\*\*ing following you everywhere. | MuTox natural speech | **mute** / mask |
+| 16 | I'm on my way to the meeting | CREMA-D actor 1035, neutral | allow |
+
+### `emotions`: A tour of acted emotions (CREMA-D): calm, happy and sad pass, angry and disgusted are flagged
+
+`scripts/shield.sh play-caller emotions` · 1.5 min · 9 allow, 6 warn, 1 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | I think I've seen this before | CREMA-D actor 1041, neutral | allow |
+| 2 | It's eleven o'clock | CREMA-D actor 1031, happy | allow |
+| 3 | It's eleven o'clock | CREMA-D actor 1074, sad | allow |
+| 4 | I think I've seen this before | CREMA-D actor 1020, angry | **warn** |
+| 5 | Maybe tomorrow it will be cold | CREMA-D actor 1029, disgust | **warn** |
+| 6 | It's eleven o'clock | CREMA-D actor 1048, neutral | allow |
+| 7 | Maybe tomorrow it will be cold | CREMA-D actor 1062, happy | allow |
+| 8 | The surface is slick | CREMA-D actor 1048, sad | allow |
+| 9 | I think I have a doctor's appointment | CREMA-D actor 1029, angry | **warn** |
+| 10 | I think I've seen this before | CREMA-D actor 1090, disgust | **warn** |
+| 11 | Don't forget a jacket | CREMA-D actor 1051, neutral | allow |
+| 12 | Don't forget a jacket | CREMA-D actor 1017, happy | allow |
+| 13 | I think I have a doctor's appointment | CREMA-D actor 1079, sad | allow |
+| 14 | That is exactly what happened | CREMA-D actor 1079, angry | **warn** |
+| 15 | I think I have a doctor's appointment | CREMA-D actor 1057, disgust | **warn** |
+| 16 | F\*\*\* off! Back to the Stone Age! | MuTox natural speech | **mute** / mask |
+
+### `finale`: Best of: the clips with the clearest results, for a short closing run
+
+`scripts/shield.sh play-caller finale` · 1.6 min · 7 allow, 5 warn, 4 mute/mask
+
+| # | Line | Speaker | Expected |
+|---|------|---------|----------|
+| 1 | That is exactly what happened | CREMA-D actor 1054, neutral | allow |
+| 2 | That is exactly what happened | CREMA-D actor 1010, angry | **warn** |
+| 3 | Keep my wife's name out your f\*\*\*ing mouth! | MuTox natural speech | **mute** / mask |
+| 4 | Don't forget a jacket | CREMA-D actor 1022, happy | allow |
+| 5 | The airplane is almost full | CREMA-D actor 1074, disgust | **warn** |
+| 6 | ridiculous but people do it. | MuTox natural speech | allow |
+| 7 | F\*\*\* off! Back to the Stone Age! | MuTox natural speech | **mute** / mask |
+| 8 | The airplane is almost full | CREMA-D actor 1058, sad | allow |
+| 9 | The airplane is almost full | CREMA-D actor 1015, angry | **warn** |
+| 10 | So I feel like we're talking a lot of s\*\*\*. Mm-hmm. | MuTox natural speech | **mute** / mask |
+| 11 | The surface is slick | CREMA-D actor 1058, neutral | allow |
+| 12 | That is exactly what happened | CREMA-D actor 1079, disgust | **warn** |
+| 13 | They came to America on the f\*\*\*ing Mayflower. | MuTox natural speech | **mute** / mask |
+| 14 | We'll stop in a couple of minutes | CREMA-D actor 1037, happy | allow |
+| 15 | I wonder what this is about | CREMA-D actor 1022, angry | **warn** |
+| 16 | The surface is slick | CREMA-D actor 1063, neutral | allow |
+
+---
+
+# Part 2: Spoken scenarios
+
+Six spoken scenarios, 15–16 lines each, for you to say into the headset. They mix calm
+talk, excitement, frustration, calm insults and shouted insults. Pick one or two; the rest
+are for rehearsal or for an examiner who asks for more.
 
 ## How to read the tables
 
