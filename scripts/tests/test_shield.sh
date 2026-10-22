@@ -251,6 +251,7 @@ shield status --demo;                check "--demo with status → 2"  code 2
 shield rehearse --gain 190;          check "--gain with rehearse → 2" code 2
 shield play-caller a.wav b.wav;      check "two files → 2"           code 2
 shield solo extra.wav;               check "file only for play-caller" code 2
+shield rehearse ../x.wav;            check "rehearse takes a name only" code 2
 
 : > "$PACTL_LOG"
 shield solo --demo --dry-run
@@ -314,6 +315,7 @@ check "play-caller build hint"       has "scripts/shield.sh build-reel"
 shield build-reel --dry-run
 check "build-reel dry-run exits 0"   code 0
 check "build-reel runs the builder"  has "scripts/demo/build_caller_reel.py --out $ROOT/demo/caller_reel.wav"
+check "build-reel builds scenarios"  has "scripts/demo/build_caller_reel.py --scenario all --out-dir $ROOT/demo"
 
 mkdir -p "$ROOT/demo"; printf 'RIFF' > "$ROOT/demo/caller_reel.wav"
 printf '# cue sheet\nstart_s\tend_s\texpected\tlabel\tsource\ttext\n1.00\t3.74\twarn\tcaller: CREMA-D actor 1001, angry\ta.wav\tWe will stop\n' \
@@ -330,6 +332,17 @@ check "play-caller dry-run silent"   no_writes
 printf 'RIFF' > "$ROOT/other.wav"
 FAKE_SHIELD_IN=1 shield play-caller "$ROOT/other.wav" --dry-run
 check "play-caller [file]"           has "paplay --device=shield_in $ROOT/other.wav"
+FAKE_SHIELD_IN=1 shield play-caller gaming --dry-run
+check "play-caller unknown scenario → 1" code 1
+check "play-caller lists built scenarios" has "built: none"
+printf 'RIFF' > "$ROOT/demo/scenario_gaming.wav"
+cp "$ROOT/demo/caller_reel_cues.txt" "$ROOT/demo/scenario_gaming_cues.txt"
+FAKE_SHIELD_IN=1 shield play-caller cricket --dry-run
+check "play-caller names built scenarios" has "built: gaming"
+FAKE_SHIELD_IN=1 shield play-caller gaming --dry-run
+check "play-caller <scenario> exits 0" code 0
+check "play-caller <scenario> → shield_in" has "+ paplay --device=shield_in $ROOT/demo/scenario_gaming.wav"
+check "play-caller <scenario> shows cues" has "expect warn"
 
 : > "$PACTL_LOG"
 shield record --dry-run
@@ -344,6 +357,11 @@ check "rehearse exits 0"             code 0
 check "rehearse banner"              has "DEMO PROFILE ON: offline rehearsal"
 check "rehearse demo env"            has "PIPELINE_ASR_FALLBACK=always PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true"
 check "rehearse runs the script"     has "scripts/demo/rehearse.py --demo-dir $ROOT/demo"
+shield rehearse gaming --dry-run
+check "rehearse <scenario> exits 0"  code 0
+check "rehearse <scenario>"          has "rehearse.py --demo-dir $ROOT/demo --scenario gaming"
+shield rehearse cricket --dry-run
+check "rehearse unknown scenario → 1" code 1
 rm "$ROOT/demo/caller_reel.wav"
 shield rehearse --dry-run
 check "rehearse without reel → 1"    code 1

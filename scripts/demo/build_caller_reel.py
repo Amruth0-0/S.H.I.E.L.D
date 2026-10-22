@@ -17,6 +17,8 @@ every decision lands before the next line starts. Next to the WAV, a cue sheet
     python3 scripts/demo/build_caller_reel.py --use crema1041_studio_quiet_angry_clean_01.wav \\
         --use crema1001_studio_quiet_angry_clean_01.wav --use mxb1418fa8_web_natural_natural_toxic_01.wav
     python3 scripts/demo/build_caller_reel.py presenter take1.wav take2.wav take3.wav
+    python3 scripts/demo/build_caller_reel.py --scenario all      # scenario_<name>.wav reels
+    python3 scripts/demo/build_caller_reel.py --list-scenarios
 
 Only the Python standard library is used, so plain ``python3`` works as well as
 ``backend/venv/bin/python``. Output goes to ``datasets/raw/demo/`` (gitignored).
@@ -64,6 +66,147 @@ ALTERNATES = {
     "mute": (
         "mxb1418fa8_web_natural_natural_toxic_01.wav",  # mute ×3, P(toxic) 0.98
         "mxb8b04899_web_natural_natural_toxic_01.wav",  # mute ×3, P(toxic) 0.96
+    ),
+}
+
+# Scenario reels: 16 frozen-set clips each, a mix of calm, happy, sad, angry,
+# disgusted and natural speech, clean and toxic, so one reel shows allow, warn,
+# mask and mute in turn. Each clip is NAME=EXPECTED. Selection (SCENARIO_SOURCE):
+# every candidate was replayed inside continuous reels at four 62.5 ms chunk
+# phases under the demo profile, and only clips with the same action at all four
+# were used; each finished reel was then rehearsed at two phases with no failure.
+# In a continuous stream the chunk that straddles the end of a calm clip often
+# fires the emotion gate (about half of the calm candidates were dropped), so a
+# clip that is allowed on its own is not enough. Profanity clips accept mask or
+# mute (both silence the line). Played with
+# `scripts/shield.sh play-caller <name>`, checked with `scripts/shield.sh rehearse`.
+SCENARIO_SOURCE = "frozen live set, demo profile, binary SER (D24), 4-phase reel replay, 2026-10-22"
+SCENARIOS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "rollercoaster": (
+        "Everything in one ride: calm, joy, anger, sadness, disgust, clean and abusive speech",
+        (
+            "crema1006_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1030_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1037_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1065_studio_quiet_sad_01.wav=allow",                     # sad
+            "mxc5ce786e_web_natural_natural_clean_01.wav=allow",           # natural, clean: "There were some losers as a result"
+            "crema1014_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mx181f2f4a_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "F off! Back to the Stone Age!"
+            "crema1011_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1017_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1030_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "mx2d7ac71c_web_natural_natural_clean_01.wav=allow",           # natural, clean: "they refer to the cowardly"
+            "mxca80b800_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "we're talking a lot of sh-"
+            "crema1011_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1078_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mxb8b04899_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "This is my f-ing dream"
+            "crema1022_studio_quiet_happy_01.wav=allow",                   # happy
+        ),
+    ),
+    "escalation": (
+        "A conversation that heats up step by step, boils over into abuse, then cools down",
+        (
+            "crema1015_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1016_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1025_studio_quiet_happy_01.wav=allow",                   # happy
+            "mx8ff00fb2_web_natural_natural_clean_01.wav=allow",           # natural, clean: "jump right into the fire"
+            "crema1016_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "crema1071_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1023_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1019_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1083_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mx7a5c39da_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "Bullsh-. Where you were completely satisfied"
+            "crema1041_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "mx475ea7ca_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "came to America on the f-ing Mayflower"
+            "mxd84c4171_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "Keep my wife's name out your f-ing mouth!"
+            "crema1015_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1025_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1030_studio_quiet_happy_01.wav=allow",                   # happy
+        ),
+    ),
+    "moodswings": (
+        "Rapid swings: every line flips the mood",
+        (
+            "crema1031_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1060_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1017_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1084_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1037_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1042_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "crema1023_studio_quiet_sad_01.wav=allow",                     # sad
+            "mxf5a43984_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "my neighbors don't give a s- what I look like"
+            "crema1062_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1027_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1029_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1036_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mxc3b89236_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "you have to change that f-ing..."
+            "crema1031_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1052_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1077_studio_quiet_happy_01.wav=allow",                   # happy
+        ),
+    ),
+    "realworld": (
+        "Natural web speech (MuTox) between acted lines: clean speech passes, profanity is silenced",
+        (
+            "mxc6b4ae79_web_natural_natural_clean_01.wav=allow",           # natural, clean: "ridiculous but people do it"
+            "crema1030_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "mx76b0d03f_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "walking across the f-ing street"
+            "mxc5ce786e_web_natural_natural_clean_01.wav=allow",           # natural, clean: "There were some losers as a result"
+            "crema1048_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "mxca80b800_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "we're talking a lot of sh-"
+            "mx2d7ac71c_web_natural_natural_clean_01.wav=allow",           # natural, clean: "they refer to the cowardly"
+            "crema1037_studio_quiet_sad_01.wav=allow",                     # sad
+            "mx13751503_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "pay for gas and all that sh-"
+            "crema1031_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "mx8ff00fb2_web_natural_natural_clean_01.wav=allow",           # natural, clean: "jump right into the fire"
+            "mx7ba32b30_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "what's the next f- up"
+            "crema1080_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1006_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mxb1418fa8_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "She keeps f-ing following you"
+            "crema1035_studio_quiet_calm_clean_01.wav=allow",              # calm
+        ),
+    ),
+    "emotions": (
+        "A tour of acted emotions (CREMA-D): calm, happy and sad pass, angry and disgusted are flagged",
+        (
+            "crema1041_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1031_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1074_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1020_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1029_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "crema1048_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1062_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1048_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1029_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1090_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "crema1051_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1017_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1079_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1079_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1057_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mx181f2f4a_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "F off! Back to the Stone Age!"
+        ),
+    ),
+    "finale": (
+        "Best of: the clips with the clearest results, for a short closing run",
+        (
+            "crema1054_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1010_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "mxd84c4171_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "Keep my wife's name out your f-ing mouth!"
+            "crema1022_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1074_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mxc6b4ae79_web_natural_natural_clean_01.wav=allow",           # natural, clean: "ridiculous but people do it"
+            "mx181f2f4a_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "F off! Back to the Stone Age!"
+            "crema1058_studio_quiet_sad_01.wav=allow",                     # sad
+            "crema1015_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "mxca80b800_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "we're talking a lot of sh-"
+            "crema1058_studio_quiet_calm_clean_01.wav=allow",              # calm
+            "crema1079_studio_quiet_disgust_01.wav=warn",                  # disgust
+            "mx475ea7ca_web_natural_natural_toxic_01.wav=mask|mute",       # natural, profanity: "came to America on the f-ing Mayflower"
+            "crema1037_studio_quiet_happy_01.wav=allow",                   # happy
+            "crema1022_studio_quiet_angry_clean_01.wav=warn",              # angry
+            "crema1063_studio_quiet_calm_clean_01.wav=allow",              # calm
+        ),
     ),
 }
 
@@ -235,22 +378,45 @@ def describe(name: str, clips_dir: Path) -> tuple[str, str]:
 
 
 def build_reel(names: Sequence[str], clips_dir: Path, out_wav: Path, gap_s: float = GAP_S,
-               target_dbfs: float = TARGET_DBFS) -> list[Cue]:
+               target_dbfs: Optional[float] = TARGET_DBFS) -> list[Cue]:
+    """Join clips into one reel. ``target_dbfs=None`` keeps each clip's recorded level."""
     segments, meta = [], []
     for spec in names:
         name, _, action = spec.partition("=")
         path = clips_dir / name
         if not path.is_file():
             raise FileNotFoundError(f"{path} not found (choose clips from {clips_dir}, or pass --clips DIR)")
-        segments.append(normalize(read_wav(path), target_dbfs))
+        audio = read_wav(path)
+        segments.append(audio if target_dbfs is None else normalize(audio, target_dbfs))
         meta.append((name, action or expected_for(name)) + describe(name, clips_dir))
     audio, spans = join(segments, gap_s)
     write_wav(out_wav, audio)
     cues = [Cue(s, e, exp, label, name, text) for (s, e), (name, exp, label, text) in zip(spans, meta)]
+    level = "at their recorded levels" if target_dbfs is None else f"levelled to {target_dbfs:g} dBFS RMS"
     write_cues(cues_path(out_wav), out_wav.name, cues,
-               "Recorded actors / natural speech from public datasets (CREMA-D, MuTox), "
-               f"levelled to {target_dbfs:g} dBFS RMS, {gap_s:g} s gaps. Play: scripts/shield.sh play-caller")
+               f"Recorded actors / natural speech from public datasets (CREMA-D, MuTox), {level}, "
+               f"{gap_s:g} s gaps. Play: scripts/shield.sh play-caller")
     return cues
+
+
+def scenario_path(name: str, out_dir: Path = DEFAULT_OUT_DIR) -> Path:
+    return out_dir / f"scenario_{name}.wav"
+
+
+def build_scenarios(names: Sequence[str], clips_dir: Path, out_dir: Path,
+                    gap_s: float = GAP_S) -> dict[str, list[Cue]]:
+    """Build each named scenario reel ("all" = every scenario) into ``out_dir``.
+
+    Clips keep their recorded level: in the acted corpora loudness is part of the
+    emotion (calm CREMA-D speech is about -35 dBFS, angry about -21), and levelling
+    calm clips up to -20 dBFS makes the emotion gate fire on them.
+    """
+    wanted = list(SCENARIOS) if "all" in names else list(names)
+    unknown = [n for n in wanted if n not in SCENARIOS]
+    if unknown:
+        raise ValueError(f"unknown scenario(s) {', '.join(unknown)}; choose from: {', '.join(SCENARIOS)}")
+    return {n: build_reel(SCENARIOS[n][1], clips_dir, scenario_path(n, out_dir), gap_s, target_dbfs=None)
+            for n in wanted}
 
 
 def build_presenter(takes: Sequence[Path], out_wav: Path, gap_s: float = GAP_S) -> list[Cue]:
@@ -302,7 +468,29 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--gap", type=float, default=GAP_S, help="Seconds of silence between clips (default 3).")
     p.add_argument("--target-dbfs", type=float, default=TARGET_DBFS, help="RMS level per clip (default -20).")
     p.add_argument("--list-alternates", action="store_true", help="Print the default reel and its swaps, then exit.")
+    p.add_argument("--scenario", action="append", metavar="NAME",
+                   help="Build scenario_NAME.wav instead of the caller reel (repeat; 'all' = every scenario).")
+    p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR,
+                   help=f"Folder for the scenario reels (default: {DEFAULT_OUT_DIR}).")
+    p.add_argument("--list-scenarios", action="store_true", help="Print the scenarios and their clips, then exit.")
     args = p.parse_args(argv)
+
+    if args.list_scenarios:
+        for name, (title, clips) in SCENARIOS.items():
+            print(f"{name}: {title} ({len(clips)} clips)")
+            for spec in clips:
+                print(f"  {spec}")
+        return 0
+    if args.scenario:
+        try:
+            built = build_scenarios(args.scenario, args.clips, args.out_dir, args.gap)
+        except (OSError, ValueError, EOFError, wave.Error) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for name, cues in built.items():
+            print(f"\n{name}: {SCENARIOS[name][0]}")
+            print_cues(cues, scenario_path(name, args.out_dir))
+        return 0
 
     if args.list_alternates:
         print("Default reel:\n  " + "\n  ".join(DEFAULT_REEL))

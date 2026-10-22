@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline rehearsal for the live demo: does each line get the action the script promises?
 
-Replays ``caller_reel.wav`` and, if recorded, ``presenter_lines.wav`` through the
+Replays ``caller_reel.wav``, ``presenter_lines.wav`` if recorded, and every built
+scenario reel (``scenario_<name>.wav``; ``--scenario NAME`` checks only that one) through the
 real live path (``evaluation.live_eval.run_clip``: 250 ms frames → chunker → VAD →
 SER → ASR → toxicity → decision), one session per file, the way
 ``POST /sessions/{id}/analyze`` does. Each decision is matched to the cue whose
@@ -11,6 +12,7 @@ there is none). Prints line → expected → actual, and a swap for each failure
 Run it through the launcher, which sets the demo profile for this process only:
 
     scripts/shield.sh rehearse
+    scripts/shield.sh rehearse gaming      # one scenario reel only
 
 Exit code: 0 every line passed, 1 a line failed, 2 nothing to rehearse or the
 pipeline did not load.
@@ -107,12 +109,16 @@ def attribute(cues: Sequence[reel.Cue], chunks: Iterable) -> list[LineResult]:
     return results
 
 
-def suggestion(result: LineResult, used: Sequence[str]) -> str:
-    """One line of advice for a failed line."""
+def suggestion(result: LineResult, used: Sequence[str], scenario: Optional[str] = None) -> str:
+    """One line of advice for a failed line (``scenario``: the scenario reel it came from)."""
     cue = result.cue
     if result.action == "flag_for_review" and not result.transcript:
         return ("Whisper timed out (the pipeline falls back to flag_for_review): the CPU was busy, "
                 "not a bad clip. Close heavy apps / other jobs and rerun")
+    if scenario:
+        return (f"replace {cue.source} in build_caller_reel.SCENARIOS['{scenario}'] with a clip that "
+                f"got '{cue.expected}' ({reel.SCENARIO_SOURCE}), then scripts/shield.sh build-reel; "
+                "on stage, say that this line came out differently and move on")
     if cue.source.endswith(".wav") and cue.label.startswith("caller"):
         family = "mute" if "mute" in cue.expected_actions else "warn"
         spare = [a for a in reel.ALTERNATES.get(family, ()) if a not in used]
@@ -159,21 +165,44 @@ async def rehearse_file(pipeline, wav: Path) -> list[LineResult]:
     return attribute(cues, run.chunks)
 
 
+def select_files(demo_dir: Path, scenarios: Optional[Sequence[str]] = None) -> list[tuple[str, Path, Optional[str]]]:
+    """(title, wav, scenario name or None) for every built reel that has a cue sheet.
+
+    With ``scenarios``, only those scenario reels; otherwise the caller reel, the
+    presenter lines and every scenario reel in ``reel.SCENARIOS`` order.
+    """
+    files: list[tuple[str, Path, Optional[str]]] = []
+    if not scenarios:
+        files += [("Angry-caller reel (recorded, played into shield_in)", demo_dir / "caller_reel.wav", None),
+                  ("Presenter lines (your voice, calm)", demo_dir / "presenter_lines.wav", None)]
+    for name, (title, _) in reel.SCENARIOS.items():
+        if not scenarios or name in scenarios:
+            files.append((f"Scenario '{name}': {title}", reel.scenario_path(name, demo_dir), name))
+    return [(t, f, s) for t, f, s in files if f.is_file() and reel.cues_path(f).is_file()]
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Rehearse the live demo offline through the real pipeline.")
     p.add_argument("--demo-dir", type=Path, default=reel.DEFAULT_OUT_DIR,
-                   help="Folder with caller_reel.wav / presenter_lines.wav and their cue sheets.")
+                   help="Folder with caller_reel.wav / presenter_lines.wav / scenario_*.wav and their cue sheets.")
+    p.add_argument("--scenario", action="append", metavar="NAME",
+                   help="Check only this scenario reel (repeat). Default: everything that is built.")
     args = p.parse_args(argv)
 
-    files = [("Angry-caller reel (recorded, played into shield_in)", args.demo_dir / "caller_reel.wav"),
-             ("Presenter lines (your voice, calm)", args.demo_dir / "presenter_lines.wav")]
-    files = [(t, f) for t, f in files if f.is_file() and reel.cues_path(f).is_file()]
-    if not any(f.name == "caller_reel.wav" for _, f in files):
-        print(f"No caller reel in {args.demo_dir}: run scripts/shield.sh build-reel first.")
-        return 2
-    if len(files) == 1:
-        print("No presenter_lines.wav yet: record it once with scripts/shield.sh record "
-              "(the reel is checked alone for now).")
+    files = select_files(args.demo_dir, args.scenario)
+    if args.scenario:
+        missing = [n for n in args.scenario if not any(s == n for _, _, s in files)]
+        if missing:
+            print(f"No scenario reel {', '.join(missing)} in {args.demo_dir}: run scripts/shield.sh build-reel "
+                  f"(scenarios: {', '.join(reel.SCENARIOS)}).")
+            return 2
+    else:
+        if not any(f.name == "caller_reel.wav" for _, f, _ in files):
+            print(f"No caller reel in {args.demo_dir}: run scripts/shield.sh build-reel first.")
+            return 2
+        if not any(f.name == "presenter_lines.wav" for _, f, _ in files):
+            print("No presenter_lines.wav yet: record it once with scripts/shield.sh record "
+                  "(the reels are checked without it for now).")
 
     os.environ.setdefault("PIPELINE_MODE", "real")
     from pipeline.factory import build_runtime_from_settings  # noqa: PLC0415
@@ -194,14 +223,14 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     failed = 0
     try:
-        for title, wav in files:
+        for title, wav, scenario in files:
             results = asyncio.run(rehearse_file(runtime.pipeline, wav))
             print_table(title, results)
             used = [r.cue.source for r in results]
             for i, r in enumerate(results, start=1):
                 if not r.passed:
                     failed += 1
-                    print(f"  → line {i}: {suggestion(r, used)}")
+                    print(f"  → line {i}: {suggestion(r, used, scenario)}")
     finally:
         if runtime.executor is not None:
             runtime.executor.shutdown(wait=False)

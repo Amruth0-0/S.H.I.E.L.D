@@ -15,10 +15,17 @@
 # Live demo (docs/demo-script.md):
 #   scripts/shield.sh solo --demo        demo profile + the app hears your mic AND
 #                                        shield_in (mic loopback into shield_in)
-#   scripts/shield.sh build-reel         build datasets/raw/demo/caller_reel.wav
+#   scripts/shield.sh build-reel         build datasets/raw/demo/caller_reel.wav and
+#                                        the scenario reels (scenario_<name>.wav)
 #   scripts/shield.sh play-caller [wav]  play the angry-caller reel into shield_in
+#   scripts/shield.sh play-caller <scenario>
+#                                        play a 15-18 line scenario reel (calm,
+#                                        happy, angry, toxic...): rollercoaster,
+#                                        escalation, moodswings, realworld,
+#                                        emotions, finale
 #   scripts/shield.sh record             record your rehearsal lines once (arecord)
-#   scripts/shield.sh rehearse           offline check of the reel and your lines
+#   scripts/shield.sh rehearse [scenario]
+#                                        offline check of the reels and your lines
 #                                        through the real pipeline (demo profile)
 #
 # Options:
@@ -118,7 +125,10 @@ parse_args() {
       -h|--help) usage; exit 0 ;;
       -*) usage_error "unknown argument '$1'" ;;
       *)
-        [[ "$CMD" == "play-caller" && -z "$FILE_ARG" ]] || usage_error "unknown argument '$1'"
+        [[ ( "$CMD" == "play-caller" || "$CMD" == "rehearse" ) && -z "$FILE_ARG" ]] \
+          || usage_error "unknown argument '$1'"
+        [[ "$CMD" != "rehearse" || "$1" =~ ^[a-z0-9_-]+$ ]] \
+          || usage_error "rehearse takes a scenario name (got '$1')"
         FILE_ARG="$1" ;;
     esac
     shift
@@ -699,10 +709,25 @@ cmd_run() {
 cmd_build_reel() {
   command -v python3 >/dev/null 2>&1 || die "python3 not found"
   run python3 "$BUILDER" --out "$DEMO_DIR/caller_reel.wav"
+  run python3 "$BUILDER" --scenario all --out-dir "$DEMO_DIR"
+}
+
+# Scenario names that have a built reel in DEMO_DIR, space-separated.
+built_scenarios() {
+  local f names=()
+  for f in "$DEMO_DIR"/scenario_*.wav; do
+    [[ -f "$f" ]] && { f="${f##*/scenario_}"; names+=("${f%.wav}"); }
+  done
+  echo "${names[*]:-none}"
 }
 
 cmd_play_caller() {
   local file="${FILE_ARG:-$DEMO_DIR/caller_reel.wav}" cues
+  # A bare name (no slash, no .wav) is a scenario reel: play-caller gaming.
+  if [[ -n "$FILE_ARG" && "$FILE_ARG" =~ ^[a-z0-9_-]+$ ]]; then
+    file="$DEMO_DIR/scenario_$FILE_ARG.wav"
+    [[ -f "$file" ]] || die "no scenario '$FILE_ARG' (built: $(built_scenarios)); build them with: scripts/shield.sh build-reel"
+  fi
   [[ -f "$file" ]] || die "$file not found; build it with: scripts/shield.sh build-reel"
   command -v paplay >/dev/null 2>&1 || die "paplay not found. Fix: sudo apt install pulseaudio-utils"
   pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$SINK_IN" \
@@ -746,11 +771,16 @@ cmd_rehearse() {
   mapfile -t env_args < <(demo_env)
   [[ -x "$REPO_ROOT/backend/venv/bin/python" ]] \
     || die "backend/venv missing. Fix: README → Getting Started step 2."
-  [[ -f "$DEMO_DIR/caller_reel.wav" ]] || die "no caller reel yet; build it with: scripts/shield.sh build-reel"
+  if [[ -n "$FILE_ARG" ]]; then
+    [[ -f "$DEMO_DIR/scenario_$FILE_ARG.wav" ]] \
+      || die "no scenario '$FILE_ARG' (built: $(built_scenarios)); build them with: scripts/shield.sh build-reel"
+  else
+    [[ -f "$DEMO_DIR/caller_reel.wav" ]] || die "no caller reel yet; build it with: scripts/shield.sh build-reel"
+  fi
   demo_banner "offline rehearsal (no server, no audio devices)"
   run cd "$REPO_ROOT/backend"
   run env HF_HUB_OFFLINE=1 PIPELINE_MODE=real "${env_args[@]}" PYTHONPATH="$REPO_ROOT:$REPO_ROOT/backend" \
-    venv/bin/python "$SCRIPT_DIR/demo/rehearse.py" --demo-dir "$DEMO_DIR"
+    venv/bin/python "$SCRIPT_DIR/demo/rehearse.py" --demo-dir "$DEMO_DIR" ${FILE_ARG:+--scenario "$FILE_ARG"}
 }
 
 main() {
