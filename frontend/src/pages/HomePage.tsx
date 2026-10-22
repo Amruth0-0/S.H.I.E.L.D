@@ -88,7 +88,7 @@ const HomePage: React.FC = () => {
           <div>
             <h1 className="text-5xl font-black leading-[1.1] tracking-tight text-white lg:text-6xl">
               <span className="text-indigo-400">S</span>mart{' '}
-              <span className="text-indigo-400">S</span>ystem for
+              <span className="text-indigo-400"></span>system for
               <br />
               <span className="text-indigo-400">H</span>armful{' '}
               <span className="text-indigo-400">I</span>nteraction
@@ -97,6 +97,7 @@ const HomePage: React.FC = () => {
               <span className="text-white/90">&amp;</span>
               <br />
               <span className="text-indigo-400">L</span>ive{' '}
+              <br />
               <span className="text-indigo-400">D</span>etection
               <span className="text-indigo-400">.</span>
             </h1>
@@ -177,9 +178,8 @@ const HomePage: React.FC = () => {
               {PIPELINE.map((step, i) => (
                 <div
                   key={step.index}
-                  className={`flex items-start gap-4 rounded-lg border border-white/5 bg-white/3 px-4 py-3.5 transition-all ${
-                    i === 0 ? 'ring-1 ring-indigo-500/30 bg-indigo-500/8' : ''
-                  }`}
+                  className={`flex items-start gap-4 rounded-lg border border-white/5 bg-white/3 px-4 py-3.5 transition-all ${i === 0 ? 'ring-1 ring-indigo-500/30 bg-indigo-500/8' : ''
+                    }`}
                 >
                   <div className={`mt-0.5 ${step.color}`}>{step.icon}</div>
                   <div className="flex-1">
