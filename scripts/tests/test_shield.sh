@@ -21,7 +21,8 @@ SECRET_AUTH="auth-test-secret-zyxwvu"
 make_tree() {  # fresh fake repository at $ROOT that passes every preflight check
   ROOT="$TMP/repo-$RANDOM$RANDOM"
   mkdir -p "$ROOT/scripts" "$ROOT/backend/venv/bin" "$ROOT/shield_models/exported/phase2" \
-    "$ROOT/frontend/node_modules" "$ROOT/models_cache"
+    "$ROOT/frontend/node_modules" "$ROOT/models_cache/faster-whisper/base.en"
+  printf 'ct2' > "$ROOT/models_cache/faster-whisper/base.en/model.bin"
   cp "$REPO/scripts/shield.sh" "$REPO/scripts/setup_virtual_sink.sh" "$ROOT/scripts/"
   cp -r "$REPO/scripts/demo" "$ROOT/scripts/"
   printf '#!/bin/sh\n' > "$ROOT/backend/venv/bin/uvicorn"; chmod +x "$ROOT/backend/venv/bin/uvicorn"
@@ -170,6 +171,18 @@ check "LFS hint"                     has "git lfs pull"
 make_tree; rm -f "$ROOT"/shield_models/exported/*.onnx "$ROOT"/shield_models/exported/phase2/*.onnx
 shield solo --dry-run
 check "no models → 1"                code 1
+
+make_tree
+shield solo --dry-run
+check "base.en cached: no ASR warning" hasnt "not cached"
+rm -rf "$ROOT/models_cache/faster-whisper/base.en"
+mkdir -p "$ROOT/models_cache/faster-whisper/tiny.en"; printf 'ct2' > "$ROOT/models_cache/faster-whisper/tiny.en/model.bin"
+shield solo --dry-run
+check "base.en missing: still starts" code 0
+check "base.en missing: warned"       has "faster-whisper base.en not cached"
+check "base.en missing: tiny.en hint" has "FASTER_WHISPER_MODEL=tiny.en"
+FASTER_WHISPER_MODEL=tiny.en shield solo --dry-run
+check "tiny.en override: no warning"  hasnt "not cached"
 
 make_tree; rm "$ROOT/backend/.env"
 shield solo --dry-run

@@ -229,9 +229,15 @@ preflight() {
     fi
   fi
 
-  if [[ ! -d "${SHIELD_MODELS_CACHE_DIR:-$REPO_ROOT/models_cache}" ]]; then
+  local cache="${SHIELD_MODELS_CACHE_DIR:-$REPO_ROOT/models_cache}"
+  local asr_model="${FASTER_WHISPER_MODEL:-base.en}"
+  if [[ ! -d "$cache" ]]; then
     echo "  [!] models_cache/ missing: with HF_HUB_OFFLINE=1 Whisper and the tokenizer cannot load."
     echo "      Fix: scripts/fetch_models.sh --skip-lfs (needs internet once)."
+  elif [[ ! -f "$cache/faster-whisper/$asr_model/model.bin" ]]; then
+    echo "  [!] faster-whisper $asr_model not cached: with HF_HUB_OFFLINE=1 ASR cannot load."
+    echo "      Fix: scripts/fetch_models.sh --skip-lfs (needs internet once),"
+    echo "      or run with FASTER_WHISPER_MODEL=tiny.en if only tiny.en is cached (D26)."
   fi
 
   if (( ! NO_APP )); then

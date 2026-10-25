@@ -178,7 +178,8 @@ class Settings(BaseSettings):
     # Whisper model size: tiny | base | small | medium | large
     WHISPER_MODEL_SIZE: str = "tiny"
     # faster-whisper model (Systran/faster-whisper-<name>): tiny.en | base.en | …
-    FASTER_WHISPER_MODEL: str = "tiny.en"
+    # base.en since D26 (3 s buffer); set "tiny.en" for the faster D13 model.
+    FASTER_WHISPER_MODEL: str = "base.en"
     # CTranslate2 quantisation for faster-whisper on CPU.
     FASTER_WHISPER_COMPUTE_TYPE: str = "int8"
     # CTranslate2 threads per faster-whisper call; 0 = library default (4).

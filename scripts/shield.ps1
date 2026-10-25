@@ -265,9 +265,14 @@ function Invoke-Preflight {
     }
 
     $cache = if ($env:SHIELD_MODELS_CACHE_DIR) { $env:SHIELD_MODELS_CACHE_DIR } else { (Get-RepoPath 'models_cache') }
+    $asrModel = if ($env:FASTER_WHISPER_MODEL) { $env:FASTER_WHISPER_MODEL } else { 'base.en' }
     if (-not (Test-Path -LiteralPath $cache)) {
         Write-Host '  [!] models_cache\ missing: with HF_HUB_OFFLINE=1 Whisper and the tokenizer cannot load.'
         Write-Host '      Fix (Git Bash, needs internet once): scripts/fetch_models.sh --skip-lfs'
+    } elseif (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($cache, 'faster-whisper', $asrModel, 'model.bin')))) {
+        Write-Host "  [!] faster-whisper $asrModel not cached: with HF_HUB_OFFLINE=1 ASR cannot load."
+        Write-Host '      Fix (Git Bash, needs internet once): scripts/fetch_models.sh --skip-lfs,'
+        Write-Host "      or set `$env:FASTER_WHISPER_MODEL='tiny.en' if only tiny.en is cached (D26)."
     }
 
     if (-not $NoApp) {

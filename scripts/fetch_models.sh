@@ -9,7 +9,7 @@
 # Usage (from anywhere; needs internet once):
 #   scripts/fetch_models.sh [--skip-lfs] [python-interpreter] [-- model_cache args]
 # The interpreter defaults to backend/venv/bin/python, then python3.
-# Extra models, e.g. both faster-whisper candidates of D13:
+# Extra models, e.g. also the faster tiny.en (FASTER_WHISPER_MODEL=tiny.en, D13):
 #   scripts/fetch_models.sh --skip-lfs -- --faster-whisper tiny.en base.en
 # After this, the backend runs with HF_HUB_OFFLINE=1 and no network access.
 
