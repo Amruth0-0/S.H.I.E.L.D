@@ -263,6 +263,38 @@ class TestAnalyticsAuthorization:
 
         assert client.post("/analytics/fp-fn/reviews", json=review, headers=moderator["headers"]).status_code == 201
 
+    def test_session_reviews_readable_by_owner_and_admin_only(self):
+        alice, mallory = _new_user(), _new_user()
+        moderator, admin = _new_user(role="moderator"), _new_user(role="admin")
+        session_id = _owned_session_with_decision(alice)
+        decision_id = self._decision_id(alice, session_id)
+        url = f"/analytics/fp-fn/reviews?session_id={session_id}"
+
+        empty = client.get(url, headers=alice["headers"])
+        assert empty.status_code == 200
+        assert empty.json()["reviews"] == []
+
+        first = {"decision_id": decision_id, "is_correct": True}
+        second = {"decision_id": decision_id, "is_correct": False, "correct_action": "mask", "notes": "slur"}
+        assert client.post("/analytics/fp-fn/reviews", json=first, headers=alice["headers"]).status_code == 201
+        assert client.post("/analytics/fp-fn/reviews", json=second, headers=moderator["headers"]).status_code == 201
+
+        # Only the latest review of each decision is returned.
+        reviews = client.get(url, headers=alice["headers"]).json()["reviews"]
+        assert len(reviews) == 1
+        assert reviews[0]["decision_id"] == decision_id
+        assert reviews[0]["is_correct"] is False
+        assert reviews[0]["correct_action"] == "mask"
+        assert reviews[0]["reviewer"] == moderator["username"]
+        assert reviews[0]["reviewed_at"].endswith("+00:00")
+
+        assert client.get(url, headers=admin["headers"]).status_code == 200
+        # Same read rule as the session's decisions: other users and moderators get 404.
+        assert client.get(url, headers=mallory["headers"]).status_code == 404
+        assert client.get(url, headers=moderator["headers"]).status_code == 404
+        assert client.get("/analytics/fp-fn/reviews?session_id=nope", headers=admin["headers"]).status_code == 404
+        assert client.get(url).status_code == 401
+
     def test_review_unknown_decision_404(self):
         alice = _new_user()
         resp = client.post("/analytics/fp-fn/reviews", json={"decision_id": 987654321, "is_correct": True}, headers=alice["headers"])

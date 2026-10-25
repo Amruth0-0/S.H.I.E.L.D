@@ -7,6 +7,12 @@
  *   GET /analytics/trends/totals     → ActionTotalsResult
  *   GET /analytics/trends/daily      → TrendResult
  *   GET /analytics/sessions/summary  → SessionSummaryResult
+ *
+ * Human review (Review page):
+ *   POST /analytics/fp-fn/reviews              → ReviewResult      (owner, moderator, admin)
+ *   GET  /analytics/fp-fn/reviews?session_id=  → SessionReviewsResult (owner, admin)
+ *   GET  /analytics/fp-fn/rates                → FpFnRatesResult   (moderator, admin)
+ *   GET  /analytics/bias/report                → BiasReport        (moderator, admin)
  */
 
 import { apiJson } from './http';
@@ -118,4 +124,99 @@ export async function getSessionSummary(): Promise<SessionSummaryResult> {
   );
   const rows = (raw.rows ?? []).map(normaliseSummaryRow);
   return { success: raw.success, total_sessions: raw.total_sessions ?? rows.length, rows };
+}
+
+// ── Human review (FP/FN) and bias report ──────────────────────────────────────
+
+export interface ReviewRequest {
+  decision_id: number;
+  is_correct: boolean;
+  /** Required by the backend when is_correct is false. */
+  correct_action?: string;
+  notes?: string;
+}
+
+export interface ReviewResult {
+  success: boolean;
+  review_id: number;
+  decision_id: number;
+  reviewer: string;
+  is_correct: boolean;
+}
+
+/** Latest review of one decision. */
+export interface DecisionReview {
+  decision_id: number;
+  reviewer: string;
+  is_correct: boolean;
+  correct_action: string | null;
+  notes: string | null;
+  reviewed_at: string | null;
+}
+
+export interface SessionReviewsResult {
+  success: boolean;
+  session_id: string;
+  reviews: DecisionReview[];
+}
+
+/** FPFNTracker.compute_rates(); rates are null until their denominator is non-zero. */
+export interface FpFnRates {
+  reviewed_count: number;
+  tp: number;
+  tn: number;
+  fp: number;
+  fn: number;
+  fpr: number | null;
+  fnr: number | null;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  fpr_ci_95: [number, number] | null;
+  fnr_ci_95: [number, number] | null;
+}
+
+export interface FpFnRatesResult {
+  success: boolean;
+  rates: FpFnRates;
+}
+
+export interface BiasReport {
+  success: boolean;
+  total_evaluated: number;
+  aave_count: number;
+  sae_count: number;
+  uncertain_count: number;
+  aave_flagging_rate: number | null;
+  sae_flagging_rate: number | null;
+  flagging_rate_gap: number | null;
+  flagging_chi2_pvalue: number | null;
+  aave_fpr: number | null;
+  sae_fpr: number | null;
+  fpr_gap: number | null;
+  is_conclusive: boolean;
+  inconclusiveness_reasons: string[];
+  proxy_limitations: string[];
+  summary_text: string;
+}
+
+export function submitReview(review: ReviewRequest): Promise<ReviewResult> {
+  return apiJson<ReviewResult>('/analytics/fp-fn/reviews', {
+    method: 'POST',
+    body: JSON.stringify(review),
+  });
+}
+
+export function listSessionReviews(sessionId: string): Promise<SessionReviewsResult> {
+  return apiJson<SessionReviewsResult>(
+    `/analytics/fp-fn/reviews?session_id=${encodeURIComponent(sessionId)}`,
+  );
+}
+
+export function getFpFnRates(): Promise<FpFnRatesResult> {
+  return apiJson<FpFnRatesResult>('/analytics/fp-fn/rates');
+}
+
+export function getBiasReport(range: DateRange = {}): Promise<BiasReport> {
+  return apiJson<BiasReport>(`/analytics/bias/report${rangeQuery(range)}`);
 }

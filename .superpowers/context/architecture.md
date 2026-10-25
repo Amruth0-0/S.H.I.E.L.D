@@ -653,6 +653,7 @@ GET    /analytics/trends/totals          — Aggregate action distribution
 GET    /analytics/sessions/summary       — Per-session average scores and action distribution
 GET    /analytics/fp-fn/rates            — FP/FN rates from reviewed decisions
 POST   /analytics/fp-fn/reviews          — Submit a human review for a decision
+GET    /analytics/fp-fn/reviews          — Latest review per decision in one session (?session_id=)
 GET    /analytics/bias/report            — Dialect-based disparity evaluation
 GET    /analytics/bias/annotated         — Decisions annotated with dialect proxy scores
 ```
@@ -663,7 +664,8 @@ Analytics routes delegate heavy computation to the `shield_analytics` package vi
 All endpoints require a valid JWT Bearer token (consistent with history routes).
 Trends and session summaries are scoped to the caller's sessions (admins: all, optional `user_id`).
 FP/FN review submission requires owning the decision's session or the moderator/admin role, and the
-reviewer is recorded as the caller's username. `fp-fn/rates` and `bias/report` require moderator/admin;
+reviewer is recorded as the caller's username. Reading a session's reviews (`GET fp-fn/reviews`) follows
+the session read rule (owner or admin), like its decisions. `fp-fn/rates` and `bias/report` require moderator/admin;
 `bias/annotated` (raw transcripts) requires admin.
 
 ---

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
   Terminal, BarChart2, History, Settings, Upload,
-  FlaskConical, X, LayoutDashboard, LogOut, User, ChevronDown,
+  FlaskConical, X, LayoutDashboard, LogOut, User, ChevronDown, ClipboardCheck,
 } from 'lucide-react';
 import BrandLogo from '../BrandLogo';
 import OverlayToggle from '../OverlayToggle';
@@ -16,6 +16,8 @@ interface NavItem {
   to: string;
   label: string;
   icon: React.ReactNode;
+  /** Needs a signed-in account (saved data); hidden in a guest demo. */
+  account?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -24,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/upload',    label: 'Upload',       icon: <Upload          className="h-3.5 w-3.5" /> },
   { to: '/history',   label: 'History',      icon: <History         className="h-3.5 w-3.5" /> },
   { to: '/analytics', label: 'Analytics',    icon: <BarChart2       className="h-3.5 w-3.5" /> },
+  { to: '/review',    label: 'Review',       icon: <ClipboardCheck  className="h-3.5 w-3.5" />, account: true },
   { to: '/settings',  label: 'Settings',     icon: <Settings        className="h-3.5 w-3.5" /> },
 ];
 
@@ -142,7 +145,7 @@ const Navbar: React.FC = () => {
       {/* Navigation */}
       <nav aria-label="Main navigation">
         <ul className="flex items-center gap-0.5">
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.filter((item) => !item.account || authStatus === 'authenticated').map((item) => (
             <li key={item.to}>
               <NavLink
                 to={item.to}

@@ -104,6 +104,21 @@ class ReviewResponse(BaseModel):
     is_correct: bool
 
 
+class SessionReviewRow(BaseModel):
+    decision_id: int
+    reviewer: str
+    is_correct: bool
+    correct_action: Optional[str] = None
+    notes: Optional[str] = None
+    reviewed_at: Optional[str] = None
+
+
+class SessionReviewsResponse(BaseModel):
+    success: bool = True
+    session_id: str
+    reviews: List[SessionReviewRow]
+
+
 class FPFNRatesResponse(BaseModel):
     success: bool = True
     rates: dict
