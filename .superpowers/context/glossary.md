@@ -72,8 +72,8 @@ S.H.I.E.L.D. uses Whisper for STT.
 
 OpenAI's speech recognition model used for transcription.
 
-S.H.I.E.L.D. runs Whisper tiny.en on CPU through faster-whisper (CTranslate2,
-int8; D13) with bounded decoding: English only, greedy (temperature 0,
+S.H.I.E.L.D. runs Whisper base.en on CPU through faster-whisper (CTranslate2,
+int8; D13, D26) with bounded decoding: English only, greedy (temperature 0,
 beam size 1), and no conditioning on the previous text.
 Multilingual support is out of scope.
 

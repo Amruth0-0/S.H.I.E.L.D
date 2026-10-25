@@ -19,7 +19,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D10 | 2026-10-10 | Transcripts not logged; optional retention; offline model cache | #57 |
 | D11 | 2026-10-10 | Utterance-aware ASR windows and a Whisper hallucination guard | #58 |
 | D12 | 2026-10-09 | Out of scope: deployment (#30), multilingual support | — |
-| D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine | — |
+| D13 | 2026-10-10 | faster-whisper tiny.en int8 as the default ASR engine (base.en since D26) | — |
 | D14 | 2026-10-11 | SER scores a 1.5 s window per chunk; trigger threshold 0.60 | #67 |
 | D15 | 2026-10-11 | Operating point: SER threshold 0.50, offensive threshold kept at 0.50 | #69 |
 | D16 | 2026-10-11 | Calm-speech ASR fallback and toxicity-first mask, both opt-in (fallback on by default since D19) | #71 |
@@ -31,6 +31,7 @@ implemented it; measurements come from committed scripts (`backend/evaluation/`,
 | D22 | 2026-10-20 | Live transcript: every transcribed utterance sent as a `transcript` line; `PIPELINE_TRANSCRIBE_ALL` opt-in; clean lines not stored; hallucination guard unchanged | — |
 | D23 | 2026-10-20 | Streaming partial transcripts (`PIPELINE_PARTIAL_ASR`) shipped as an option, off by default | — |
 | D24 | 2026-10-20 | Binary SER aggression gate trained with CREMA-D becomes the default SER head (`binary`, 1.0 s window, threshold 0.85) | — |
+| D26 | 2026-10-25 | faster-whisper `base.en` int8 replaces `tiny.en` as the default ASR model now that the buffer is 3 s | — |
 
 ---
 
@@ -1077,6 +1078,82 @@ the emotion. It was not measured here and stays off.
   still unseen, but its sentences are not.
 - Not re-measured: decision latency on the 1 480 s stream (`decision_latency.py`).
   The shorter window makes SER cheaper per chunk, so it should not get worse.
+
+---
+
+## D26. faster-whisper `base.en` (int8) as the default ASR model
+
+**Decision.** `FASTER_WHISPER_MODEL` defaults to `base.en` (was `tiny.en`,
+D13). Engine, int8 quantisation, decoding and guard thresholds are unchanged.
+`scripts/fetch_models.sh` now caches `base.en`; the launchers warn when the
+configured model is missing from `models_cache/`, because they start the
+backend with `HF_HUB_OFFLINE=1`. Set `FASTER_WHISPER_MODEL=tiny.en` to go back.
+
+**Why.** Toxicity recall is the bottleneck (D16, D18), and part of it is lost
+in transcription: the spoken model flags 52 / 134 insults on ground-truth text
+but 43 on live pipeline text. D13 kept `tiny.en` because `base.en` was too slow
+for the 2 s buffer. Since D19 the buffer is 3 s.
+
+**Ship rule** (fixed before the runs): more than 41 / 134 insults masked or
+muted, no new false positive on the 150 clean MuTox and 300 CREMA-D clips,
+100% of decisions within 3 s, and p95 decision latency well under the buffer.
+
+**Frozen 584-clip set** (`live_eval.py`, current defaults: binary SER, spoken
+toxicity, WebRTC VAD, fallback `idle`; both rows on the same commit, back to
+back at `nice 10`; results in `datasets/raw/live_eval/asr_base_en/`,
+git-ignored). The `tiny.en` row reproduces D24 exactly.
+
+| Measure | `tiny.en` | **`base.en`** |
+|---|---|---|
+| MuTox insults masked or muted | 41 / 134 | **44 / 134** |
+| MuTox clean / CREMA-D masked or muted | 0 / 150, 0 / 300 | 0 / 150, 0 / 300 |
+| Pipeline toxicity P / R / F1 | 1.000 / 0.321 / 0.486 | 1.000 / **0.343 / 0.511** |
+| WER, whole clip / pipeline | 9.4% / 13.7% | **7.8% / 11.5%** |
+| Expected-action accuracy | 80.5% | **81.0%** |
+| ASR calls | 740 | 740 |
+| ASR latency p50 / p95 (ms)¹ | 452 / 671 | 836 / 1 208 |
+
+¹ Load average 10–15 from other jobs during both runs; the ratio (about 1.8×)
+is the comparison, not the absolute values.
+
+Four insults gain `mask` or `mute` and one loses it. Each change follows its
+transcript: `base.en` recovers "you're too *this*", "*say* that gay people",
+"*are* modern terrorists" and "*see the main* authority … shut up"; it loses
+"lesson, insecurity makes us *bitches*", which drops from `mask` to `warn`
+although the transcript is now correct.
+
+**Decision latency** (`decision_latency.py`, 1 480 s `natural_clean +
+natural_toxic` stream, real time; the two engines back to back, load average
+median 3.2 for `tiny.en` and 3.5 for `base.en`, maximum about 7 for both):
+
+| Measure | `tiny.en` | **`base.en`** |
+|---|---|---|
+| Decisions | 342 | 344 |
+| Decision latency p50 / p95 / max (ms) | 459 / 864 / 1 390 | 737 / 1 093 / 1 803 |
+| Pipeline time p50 / p95 (ms) | 384 / 430 | 590 / 755 |
+| In time at 3.0 s / 2.0 s | 100% / 100% | 100% / 100% |
+| Mean muteable share at 3.0 s (flagged ranges) | 73.9% (72.0%) | 68.2% (66.6%) |
+
+The `tiny.en` row is also the first decision-latency run with the D24 gate
+(D24 left it unmeasured). An earlier `tiny.en` run at load median 4.2 (peaks 11.6) reached 799 /
+1 139 / 4 152 ms and 98.2% in time at 3.0 s, so load matters more than the
+model here.
+
+**Rule outcome.** All four conditions hold: 44 > 41 insults, no new false
+positive, 100% in time, and p95 1.09 s (max 1.8 s) against the 3 s buffer.
+
+**Trade-offs.**
+- About 280 ms more decision latency at p50 and 230 ms at p95, so about 6
+  points less of a flagged range can still be muted at 3.0 s (73.9% →
+  68.2%).
+- Each Whisper call costs about 1.8× the CPU time. The calm-speech fallback
+  (`idle`) runs only when no ASR call waits, so on a busy machine it may
+  transcribe fewer calm utterances than `tiny.en` would.
+- The gain is three clips out of 134, and the D15 rule (≥ 60% masked or
+  muted) is still far away (32.8%).
+- Machines whose `models_cache/` holds only `tiny.en` need
+  `scripts/fetch_models.sh --skip-lfs` once (about 140 MB), or
+  `FASTER_WHISPER_MODEL=tiny.en`.
 
 ---
 

@@ -28,7 +28,7 @@ The project is currently under active development with a focus on building a mod
 - Python 3.12
 - PyTorch
 - Hugging Face Transformers
-- faster-whisper (Whisper `tiny.en`, int8)
+- faster-whisper (Whisper `base.en`, int8; `FASTER_WHISPER_MODEL=tiny.en` for the faster model)
 - Librosa
 - NumPy
 - Energy (RMS) voice activity detection
@@ -96,8 +96,10 @@ training and notebook extras. The CPU index keeps torch small (no CUDA).
 scripts/fetch_models.sh
 ```
 
-This runs `git lfs pull` (SER + toxicity ONNX weights) and caches the Whisper `tiny`
-weights and the DistilBERT tokenizer into `models_cache/` (git-ignored). The backend
+This runs `git lfs pull` (SER + toxicity ONNX weights) and caches the Whisper weights
+(faster-whisper `base.en` for the default ASR, D26) and the DistilBERT tokenizer into
+`models_cache/` (git-ignored). A cache filled before D26 holds only `tiny.en`: run the
+script again, or start the backend with `FASTER_WHISPER_MODEL=tiny.en`. The backend
 loads them from there, so the demo runs offline. To guarantee that no Hugging Face
 request is attempted, also set `HF_HUB_OFFLINE=1` when starting the backend. Use
 `SHIELD_MODELS_CACHE_DIR` to put the cache elsewhere. If the cache is missing, the

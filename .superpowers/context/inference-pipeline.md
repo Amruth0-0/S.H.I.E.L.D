@@ -428,7 +428,7 @@ confidence the hallucination guard needs.
 | `ASR_ENGINE` | Service | Model setting | Runtime |
 |---|---|---|---|
 | `openai` | `WhisperASRService` | `WHISPER_MODEL_SIZE` (`tiny`) | openai-whisper on PyTorch, fp32 |
-| `faster` (default) | `FasterWhisperASRService` | `FASTER_WHISPER_MODEL` (`tiny.en`) | faster-whisper on CTranslate2, `FASTER_WHISPER_COMPUTE_TYPE` (`int8`), `beam_size=1`, `ASR_CPU_THREADS` threads (0 = library default) |
+| `faster` (default) | `FasterWhisperASRService` | `FASTER_WHISPER_MODEL` (`base.en`, D26; `tiny.en` before) | faster-whisper on CTranslate2, `FASTER_WHISPER_COMPUTE_TYPE` (`int8`), `beam_size=1`, `ASR_CPU_THREADS` threads (0 = library default) |
 
 Both load from the offline cache filled by `scripts/fetch_models.sh`
 (`models_cache/whisper/<size>.pt`, `models_cache/faster-whisper/<name>/`, Hub
@@ -723,7 +723,7 @@ Target:
 | Audio Capture | < 20 ms | — |
 | Streaming | < 50 ms | — |
 | SER | < 30 ms (mock) / < 150 ms (real) | Runs on every chunk; measured ≈ 24 ms p50 / 30 ms p95 per 500 ms chunk (int8, see below) |
-| Whisper (faster-whisper tiny.en int8, CPU) | < 500 ms | Runs only when SER triggers; measured 597 ms p50 / 915 ms p95 per utterance under heavy background load (D13) |
+| Whisper (faster-whisper base.en int8, CPU) | < 1 000 ms | Runs only when SER triggers or the CPU is idle; `tiny.en` measured 597 ms p50 / 915 ms p95 per utterance under heavy background load (D13), `base.en` about 1.8× that (D26); decision latency p95 1 093 ms on the 1 480 s stream |
 | Toxicity | < 80 ms (mock) / < 100 ms (real) | Runs only when ASR succeeds |
 | Decision Engine | < 20 ms | Pure logic, no IO |
 | Dashboard Update | < 50 ms | — |
