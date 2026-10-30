@@ -1,79 +1,10 @@
-"""
-moderation_pipeline.py
-──────────────────────
-Core orchestrator for the S.H.I.E.L.D. moderation pipeline.
+"""Core moderation pipeline: SER → ASR → hallucination guard → toxicity → decision.
 
-Processing flow
-───────────────
-                    pcm_bytes + session_id
-                            │
-                            ▼
-              SERInference.predict()   ← timeout: SER_TIMEOUT_SECONDS
-                            │
-                ┌───────────┴───────────┐
-           triggered=False          triggered=True
-                │                       │
-                ▼                       ▼
-          allow (fast-path)   Collect rolling buffer window
-                                        │
-                                        ▼
-                            ASRService.transcribe()  ← timeout: ASR_TIMEOUT_SECONDS
-                                        │
-                              ┌─────────┴──────────┐
-                         fallback=True        success=True
-                              │                    │
-                              ▼                    ▼
-                        flag_for_review    hallucination guard ── degenerate/empty
-                                                   │                  │
-                                                   ▼                  ▼
-                                    ToxicityInference.classify()  no toxicity call
-                                                   │
-                                                   ▼
-                                          DecisionEngine.decide()
-                                                   │
-                                                   ▼
-                                          AuditLogger.log()
-                                                   │
-                                                   ▼
-                                          ModerationDecision
+If SER does not trigger, the chunk is allowed on the fast path. Every service is
+injected and the pipeline keeps no per-call state.
 
-Thread safety
-─────────────
-The pipeline is stateless per call.  Shared service instances (SERInference,
-ASRService, ToxicityInference) are injected at construction time.  Mocks are
-inherently stateless.  Real services guard model access internally.
-
-Rolling buffer
-──────────────
-When SER triggers, the caller passes up to ``config.asr_window_seconds`` of
-recent audio (``rolling_pcm_window``) from the session's ``RollingAudioBuffer``.
-This ensures Whisper receives enough context for a coherent transcript
-(rather than just the 500ms triggering chunk).  The live WebSocket path
-passes the whole utterance around the trigger instead (see
-``services/inference_worker.py``).  Whisper output then passes the hallucination
-guard (``pipeline/asr_guard.py``); rejected output is treated as an empty
-transcript and skips the toxicity stage.
-
-Callers that need to act on the SER result before deciding whether to run
-ASR (e.g. the WebSocket worker's utterance segmenter) call :meth:`analyze_emotion`
-first and pass the result to :meth:`process` via ``ser_result``.  The
-calm-speech ASR fallback (D16) passes ``transcribe_untriggered=True`` to send an
-untriggered utterance through ASR, the guard and toxicity anyway.
-
-Usage
-─────
-    pipeline = ModerationPipeline(
-        ser=MockSERInference(forced_emotion="angry", forced_confidence=0.91),
-        asr=MockASRService(forced_transcript="You're dead meat."),
-        toxicity=MockToxicityInference(forced_label="threat", forced_confidence=0.88),
-    )
-
-    decision = await pipeline.process(
-        pcm_bytes=chunk["pcm_data"],
-        session_id="session_abc",
-        sample_rate=16000,
-        rolling_pcm_window=window_bytes,  # Optional rolling ASR context
-    )
+Callers that must see the SER result first call :meth:`analyze_emotion` and pass it
+to :meth:`process`. The calm-speech fallback (D16) sets ``transcribe_untriggered``.
 """
 
 from __future__ import annotations

@@ -1,7 +1,4 @@
-"""
-pipeline_config.py
-──────────────────
-Typed configuration dataclass for the S.H.I.E.L.D. moderation pipeline.
+"""Typed configuration dataclass for the S.H.I.E.L.D. moderation pipeline.
 
 Reads defaults from the global Settings object so every threshold is
 controllable via environment variables.  Tests can construct a custom

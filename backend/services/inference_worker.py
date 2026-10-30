@@ -1,89 +1,17 @@
-"""
-services/inference_worker.py
-───────────────────────
-Per-session inference scheduling for the live WebSocket path.
+"""Per-session inference queue for the live WebSocket path.
 
-The WebSocket receive loop must never wait on model inference, otherwise
-audio frames back up in the socket while Whisper runs.  Instead, each speech
-chunk becomes an :class:`InferenceJob` on a bounded per-session queue that a
-single worker task drains (a pause long enough to end an utterance is
-enqueued too, as one cheap non-speech marker):
+Speech chunks go on a bounded queue drained by one worker task, so the receive
+loop never waits on a model. Full queue drops the oldest job; stale jobs are dropped.
 
-    receive loop ──submit()──► asyncio.Queue(maxsize) ──► worker task
-                     │                                     │
-          full → drop oldest job               older than stale_after → drop
-                                                           │
-                                     SER ─► segmenter (utterance windows) ─► pipeline
-                                                           │
-                                       persist ◄── decision ──► moderation_event
-                                                           └──► chunk_decision (shell intercept)
-
-Each stage change is also reported as a ``processing_status`` message
-(emotion_detection → transcription → toxicity_analysis → decision → idle),
-deduplicated so consecutive fast-path chunks do not repeat the same stage.
-
-ASR windows
-───────────
-Consecutive 500 ms chunks overlap by 250 ms; transcribing a window per
-SER-triggered chunk would re-run Whisper on the same audio four times a
-second.  A segmenter (``PIPELINE_ASR_SEGMENTATION``) decides when Whisper runs:
-
-- :class:`UtteranceSegmenter` (default) — one call per utterance that
-  contains at least one SER-triggered chunk, closed by
-  ``PIPELINE_UTTERANCE_END_SILENCE_SECONDS`` of VAD non-speech or cut at
-  ``PIPELINE_UTTERANCE_MAX_SECONDS`` (the next window overlaps the cut by
-  ``PIPELINE_UTTERANCE_OVERLAP_SECONDS``).  Whole sentences reach the
-  toxicity model instead of fragments.
-- :class:`AsrDebouncer` (legacy, ``debounce``) — non-overlapping windows of
-  at least ``PIPELINE_ASR_MIN_NEW_AUDIO_SECONDS``, cut wherever they fall.
-
-Either way the decision's seq range ends at the window's last speech chunk
-and is extended back over the transcribed audio (``asr_window_range``).
-
-Calm-speech fallback (D16)
-──────────────────────────
-With ``PIPELINE_ASR_FALLBACK`` set, the utterance segmenter also returns
-utterances in which no chunk triggered SER (``AsrRequest.untriggered``), scored
-by their strongest aggression probability.  :func:`admit_request` decides
-whether one is transcribed: ``always`` sends every one, ``idle`` only when the
-session queue is empty and no ASR call is in flight (:attr:`ModerationPipeline.asr_busy`),
-so a calm utterance never delays a triggered decision.  They are counted in
-``asr_fallback_invocations`` (also part of ``asr_invocations``) and
-``asr_fallback_skipped``; their ``allow`` decisions are not emitted
-(:func:`should_emit`).
-
-Live transcript (D22)
-─────────────────────
-Every transcribed window is also sent as a ``transcript`` message
-(:func:`build_transcript_message`), clean ones included, so the Console can
-show everything that was said.  ``PIPELINE_TRANSCRIBE_ALL`` makes the fallback
-``always``, so no calm utterance is skipped.  Clean fallback transcripts are
-shown but stored only with ``PERSIST_CLEAN_TRANSCRIPTS`` (:func:`should_persist`).
-
-Streaming partials (D23)
-────────────────────────
-With ``PIPELINE_PARTIAL_ASR`` on, the utterance segmenter also offers a
-*partial* request while an utterance is still open: the audio so far, once it
-holds ``PIPELINE_PARTIAL_MIN_SECONDS`` and then every
-``PIPELINE_PARTIAL_INTERVAL_SECONDS`` of new audio.  :func:`run_partial` runs
-it, inline, only when the session queue is empty and no ASR call is in
-flight.  It then holds the worker like any ASR call (measured cost in D23).  A
-partial that is masked or muted is sent at once as a ``chunk_decision``
-(``"partial": true``) for the audio so far, so the shell can act before the
-utterance ends.  It is not persisted and gets no ``moderation_event``.  Its
-text also reaches the live transcript as a ``partial`` line.  The
-whole-utterance decision then follows as usual.  It is never weaker than a
-partial action already sent (:func:`keep_applied_action`), matching the shell,
-which never downgrades a pending substitution (``decision_sync.rs``).
-
-Shutdown
-────────
-:meth:`SessionInferenceWorker.stop` discards pending jobs but lets an in-flight
-decision write finish: the persist call runs in its own shielded task, so
-cancelling the worker can never interrupt a DB transaction half-way (which
-would leave the SQLite write lock held and the pooled connection unusable).
-``stop()`` itself ignores cancellation of its caller and is bounded by
-``stop_timeout_s``, so a client disconnect never leaves the endpoint hanging.
+ASR windows: a segmenter picks when Whisper runs, because one call per triggered
+chunk would repeat the same audio. Default is one call per utterance.
+Calm-speech fallback (D16): untriggered utterances are transcribed when
+``admit_request`` allows, so they never delay a triggered decision.
+Live transcript (D22): every transcribed window is also sent to the Console.
+Streaming partials (D23): an open utterance can be transcribed when the worker is
+idle; a final decision is never weaker than a partial already sent.
+Shutdown: the persist call runs in a shielded task, because cancelling a DB write
+half-way would leave the SQLite lock held and the connection unusable.
 """
 
 from __future__ import annotations

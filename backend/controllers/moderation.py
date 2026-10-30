@@ -1,36 +1,7 @@
-"""
-controllers/moderation.py
-────────────────────
-REST API routes for the S.H.I.E.L.D. moderation pipeline.
+"""REST endpoints that run the pipeline on one audio segment and read the result.
 
-Endpoints
-─────────
-POST /moderation/audio            Run the full moderation pipeline on an audio segment.
-GET  /moderation/{session_id}     Retrieve the last stored moderation result for a session.
-
-Design
-──────
-Routes follow the thin-controller pattern:
-  - Validate input (Pydantic schemas)
-  - Call the ModerationPipeline service
-  - Persist decision + audit log transactionally via models/crud.py
-  - Return structured JSON responses
-
-No business logic lives inside routes.
-
-Auth (both endpoints require a JWT Bearer token)
-────────────────────────────────────────────────
-POST attaches the decision to a session owned by the caller (creating the
-session row if needed); posting to another user's session returns 404.
-GET returns 404 unless the caller owns the session or is an admin.
-Each audio field is capped at MAX_AUDIO_SECONDS of 16-bit PCM and must have
-an even byte length.
-
-Storage (Phase 2)
-─────────────────
-Results are now persisted to the database using persist_moderation_event(),
-which atomically writes a Decision row and an AuditLogEntry in a single
-transaction. The in-memory result store from Phase 1 is removed.
+POST attaches the decision to a session owned by the caller; another user's session
+is 404. GET needs the owner or an admin. Audio fields are capped at MAX_AUDIO_SECONDS.
 """
 
 from __future__ import annotations

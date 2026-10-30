@@ -1,7 +1,4 @@
-"""
-auth/password.py
-────────────────
-Password hashing and verification for S.H.I.E.L.D. user accounts.
+"""Password hashing and verification for S.H.I.E.L.D. user accounts.
 
 Uses bcrypt directly (bypassing passlib's bcrypt wrapper which has
 compatibility issues with bcrypt>=4.x). Plain-text passwords are never

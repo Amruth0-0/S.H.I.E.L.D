@@ -1,15 +1,10 @@
-"""
-ser_service.py
-──────────────
-Speech Emotion Recognition (SER) service interface and implementations.
+"""Speech Emotion Recognition (SER) service interface and implementations.
 
 Contract
-────────
 Every implementation must subclass SERInference and implement predict().
 The orchestrator treats these classes as black boxes — it only reads SERResult.
 
 Implementations
-───────────────
 - MockSERInference   : Deterministic mock for testing and parallel development.
                        No ML libraries needed.
 - RealSERInference   : Async adapter around shield_models SER v2

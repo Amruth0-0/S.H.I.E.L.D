@@ -1,7 +1,4 @@
-"""
-artifacts.py
-============
-Location and validation of exported model artifacts.
+"""Location and validation of exported model artifacts.
 
 All paths are resolved relative to this package (``Path(__file__)``), never
 the current working directory, so the backend finds the same weights whether

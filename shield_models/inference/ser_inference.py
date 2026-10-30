@@ -1,45 +1,13 @@
-"""
-ser_inference.py
-================
-S.H.I.E.L.D. Speech Emotion Recognition (SER) Production Inference Wrapper.
+"""SER production inference: raw 16 kHz audio → one ONNX file → emotion and trigger.
 
-Follows S.H.I.E.L.D. ML Inference Template (.superpowers/templates/ml-inference-model.md).
+Variants: "whole" (default file), "short" (crop-trained; fires on more calm speech, so
+not preferred, D17) and "binary" (the aggression gate, D24).
 
-Model (SER v2)
-─────────────
-One self-contained ONNX graph per head variant and precision:
-
-    raw 16 kHz float32 audio ──► ser_w2v_full_int8.onnx          (variant "whole", default; fp32: ser_w2v_full.onnx)
-                                 ser_w2v_short_full_int8.onnx    (variant "short")
-                                 ser_w2v_binary_full_int8.onnx   (variant "binary")
-        [wav2vec2-base layer 3 ─► mean+std pool ─► z-normalise ─► MLP head]
-    ──► 7 logits (2 for "binary") ──► logits / T ──► softmax
-
-Both variants share the frozen backbone and recipe (``train_ser.py``); "whole"
-was trained on whole clips only, "short" also on 0.5–1 s crops.  "short" is
-better on short validation windows but fires on far more calm speech on the
-live test set, so it is not the default (decisions.md D17).  Each variant has its own
-metadata (``ser_w2v_short_meta.json`` / ``ser_w2v_meta.json``).
-
-"binary" is the aggression gate of decisions.md D24: the same backbone with a
-two-output head (``non_aggressive`` / ``aggressive``), trained on RAVDESS, TESS
-and CREMA-D.  Its metadata lists ``trigger_labels: ["aggressive"]``, so the
-trigger score is P(aggressive) instead of max P(angry, disgust, fearful).
-
-No Hugging Face download is needed; the backbone is inside the ONNX file.
-
-``T`` is the temperature of a calibration condition in the metadata. The
-default is the condition ``anger_threshold`` was tuned at
-(``meta["anger_threshold_condition"]`` = "degraded", T = 1.0): the live
-module cannot tell clean from degraded audio, and the threshold is only
-valid at the temperature it was chosen with.
-
-The trigger is emotion-aware: it fires when the probability of any
-aggression-related label (``meta["trigger_labels"]``, by default angry,
-disgust, fearful) reaches ``anger_threshold``, not when *any* label is confident.
-
-There is no mock fallback: missing weights, Git LFS pointers or a missing
-onnxruntime raise :class:`ModelUnavailableError` at construction time.
+T is the temperature from the metadata condition ``anger_threshold`` was tuned at,
+because a threshold is only valid at its own temperature.
+The trigger fires on any aggression label, not on any confident label.
+Missing weights, LFS pointers or onnxruntime raise :class:`ModelUnavailableError`;
+there is no mock fallback.
 """
 
 from __future__ import annotations

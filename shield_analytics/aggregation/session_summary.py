@@ -1,11 +1,7 @@
-"""
-shield_analytics/aggregation/session_summary.py
-────────────────────────────────────────────────
-Per-session summary statistics: average emotion score, average toxicity score,
+"""Per-session summary statistics: average emotion score, average toxicity score,
 and action distribution.
 
 Design
-──────
 - Produces one summary row per session, suitable for tabular display in the
   analytics dashboard or inclusion in a research paper's results section.
 - Reads both the `sessions` and `decisions` tables; joined on session_id.
@@ -13,7 +9,6 @@ Design
   choose whether to drop or display them.
 
 Usage
-─────
     from shield_analytics.aggregation.session_summary import SessionSummaryAggregator
 
     summarizer = SessionSummaryAggregator(database_url="sqlite:///shield.db")

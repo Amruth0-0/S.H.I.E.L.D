@@ -1,11 +1,7 @@
-"""
-factory.py
-──────────
-Builds the process-wide ModerationPipeline from settings and records which
+"""Builds the process-wide ModerationPipeline from settings and records which
 models actually loaded, so readiness is visible via ``GET /health``.
 
 Modes (``PIPELINE_MODE``)
-─────────────────────────
 - ``real`` (default): SER v2 (single-file ONNX), Whisper, DistilBERT toxicity.
   A model that fails to load is reported with its error and the runtime is
   marked not ready — there is no silent fallback to a mock.

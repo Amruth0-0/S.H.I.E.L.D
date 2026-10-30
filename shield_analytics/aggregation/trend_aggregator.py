@@ -1,11 +1,7 @@
-"""
-shield_analytics/aggregation/trend_aggregator.py
-─────────────────────────────────────────────────
-Aggregate moderation decisions over time, producing daily and weekly action
+"""Aggregate moderation decisions over time, producing daily and weekly action
 counts and trends.
 
 Design
-──────
 - Reads the `decisions` table via a synchronous SQLAlchemy connection so that
   this module stays independent of the FastAPI async runtime and can be driven
   from notebooks, CLI scripts, or the reporting pipeline.
@@ -15,7 +11,6 @@ Design
 - The cache can be invalidated explicitly or by providing ``force_refresh=True``.
 
 Usage
-─────
     from shield_analytics.aggregation.trend_aggregator import TrendAggregator
 
     aggregator = TrendAggregator(database_url="sqlite:///shield.db")

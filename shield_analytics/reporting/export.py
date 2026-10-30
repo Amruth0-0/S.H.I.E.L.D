@@ -1,35 +1,7 @@
-"""
-shield_analytics/reporting/export.py
-─────────────────────────────────────
-Export analytics reports to file formats usable in research papers and
-dashboard integrations.
+"""Export analytics reports as CSV, PNG, SVG and Markdown.
 
-Supported export formats
-─────────────────────────
-  CSV  — Raw aggregate tables (trend, session summary, reviews).
-  PNG  — Static figures at configurable DPI (default 150).
-  SVG  — Vector figures for lossless embedding in LaTeX / Word.
-  MD   — Structured Markdown report document with tables and embedded metrics.
-
-Design
-──────
-- Each export function is independent; callers can invoke them individually
-  or use ``ReportExporter.export()`` to run all formats in one call.
-- Output directory is created if it does not already exist.
-- File names are deterministic and timestamped so that multiple export runs
-  do not overwrite each other (unless ``overwrite=True``).
-
-Usage
-─────
-    from shield_analytics.reporting.export import ReportExporter
-    from shield_analytics.reporting.report_generator import ReportGenerator
-
-    generator = ReportGenerator(database_url="sqlite:///shield.db")
-    report    = generator.build_full_report()
-
-    exporter = ReportExporter(output_dir="./analytics_output")
-    paths    = exporter.export(report)
-    print(paths)
+Use ``ReportExporter.export()`` for all formats. Timestamped names keep runs from
+overwriting each other unless ``overwrite=True``.
 """
 
 from __future__ import annotations

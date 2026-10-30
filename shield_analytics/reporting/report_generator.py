@@ -1,42 +1,6 @@
-"""
-shield_analytics/reporting/report_generator.py
-───────────────────────────────────────────────
-Assemble all analytics sub-modules into a unified report structure.
+"""Combine the analytics modules into one report for the paper and dashboard.
 
-The ReportGenerator is the primary entry point for producing complete analytics
-reports that can be exported for the research paper and/or embedded in the
-dashboard API.
-
-Design
-──────
-- Composes TrendAggregator, SessionSummaryAggregator, FPFNTracker, and
-  BiasEvaluator into a single report object.
-- Each section can be generated independently or as part of a full report run.
-- Produces both in-memory DataFrames (for downstream export) and a Matplotlib
-  Figure grid (for visual inspection and PNG/SVG export).
-- Does not write files itself — delegates to ReportExporter.
-
-Usage
-─────
-    from shield_analytics.reporting.report_generator import ReportGenerator
-
-    generator = ReportGenerator(database_url="sqlite:///shield.db")
-    report = generator.build_full_report()
-
-    # Access sections
-    report.trend_daily_df
-    report.session_summary_df
-    report.fp_fn_rates
-    report.bias_report
-
-    # Render plots
-    fig = report.render_figures()
-    fig.savefig("report_figures.png", dpi=150)
-
-    # Export
-    from shield_analytics.reporting.export import ReportExporter
-    exporter = ReportExporter(output_dir="./analytics_output")
-    exporter.export(report)
+Builds DataFrames and Matplotlib figures; ReportExporter writes the files.
 """
 
 from __future__ import annotations

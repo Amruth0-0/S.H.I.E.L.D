@@ -1,24 +1,7 @@
-"""
-controllers/auth.py
-──────────────
-Authentication REST API routes for S.H.I.E.L.D.
+"""Authentication endpoints: register, login and refresh.
 
-Endpoints
-─────────
-  POST /auth/register   Create a new user account.
-  POST /auth/login      Authenticate and receive access + refresh tokens.
-  POST /auth/refresh    Exchange a valid refresh token for a new access token.
-
-Design
-──────
-- Thin-controller pattern: routes validate input, call auth logic, return
-  structured responses. No business logic lives inside routes.
-- Passwords are hashed with bcrypt before storage; plain text never persists.
-- Tokens use PyJWT HS256 with expiry claims enforced on every request.
-- Auth scope: multi-user (any number of accounts can be registered).
-  Self-registered accounts get the least-privileged "user" role; moderator /
-  admin roles are granted by an operator (see docs/retention_and_auth_policy.md).
-- /auth/login locks a username / client IP after repeated failures (HTTP 429).
+New accounts get the "user" role; an operator grants moderator or admin
+(docs/retention_and_auth_policy.md). Login locks after repeated failures (HTTP 429).
 """
 
 from __future__ import annotations

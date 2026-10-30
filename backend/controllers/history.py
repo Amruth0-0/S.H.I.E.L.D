@@ -1,25 +1,7 @@
-"""
-controllers/history.py
-─────────────────
-Query API for moderation session history and per-session decision detail.
+"""Query API for stored sessions and their decisions.
 
-Endpoints
-─────────
-  GET    /history/sessions                       Paginated list of sessions.
-  GET    /history/sessions/{session_id}          Session metadata and stats.
-  GET    /history/sessions/{session_id}/decisions Paginated moderation decisions.
-  DELETE /history/sessions/{session_id}          Purge a session and all its data.
-
-Design
-──────
-- All endpoints are authenticated via JWT Bearer token.
-- Ownership (auth/permissions.py): non-admin callers only see their own
-  sessions; another user's session is reported as 404. Admins see all.
-  DELETE is allowed for the owner, moderators and admins.
-- Pagination uses `limit` / `offset` query parameters (default limit=20, max=100).
-- DELETE cascades through decisions → audit_log → audio_segments via the ORM
-  cascade rules defined in models/tables.py.
-- These routes are the data source for the analytics dashboard (Issue #10/11).
+Non-admins see only their own sessions; other sessions are 404. Owners, moderators
+and admins may delete. Pages use ``limit`` and ``offset`` (default 20, max 100).
 """
 
 from __future__ import annotations

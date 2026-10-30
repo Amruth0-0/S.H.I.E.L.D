@@ -1,24 +1,7 @@
-"""
-models/tables.py
-─────────────
-SQLAlchemy 2.x ORM models for the S.H.I.E.L.D. persistence layer.
+"""SQLAlchemy tables: users, sessions, audio_segments, decisions, audit_log.
 
-Schema
-──────
-  users        → User accounts (multi-user auth, stored credentials).
-  sessions     → Moderation sessions keyed by session_id, owned by a user.
-  audio_segments → Per-chunk VAD metadata for a session (no raw PCM stored).
-  decisions    → Per-segment moderation decision output from the pipeline.
-  audit_log    → Append-only audit trail of every moderation event.
-
-Design decisions
-────────────────
-- Raw PCM audio is NOT stored — only derived scores, transcripts, timestamps,
-  and decision metadata. This limits disk usage and preserves user privacy.
-- Cascade deletes on session → decisions / audit_log / audio_segments ensure
-  that purging a session removes all associated records atomically.
-- All timestamp columns use `func.now()` server default for timezone-aware
-  inserts, and Python `datetime.utcnow` as the application-side fallback.
+Raw PCM is never stored, for privacy and disk use. Deleting a session cascades to all
+of its records.
 """
 
 from __future__ import annotations
@@ -93,7 +76,7 @@ class Session(Base):
     )
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # Aggregated stream statistics (mirroring Phase 1 SessionStats)
+    # Aggregated stream statistics
     bytes_received: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     chunks_produced: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     speech_chunks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -209,7 +192,6 @@ class Decision(Base):
 class AuditLogEntry(Base):
     """
     Append-only structured audit log entry for every moderation decision.
-    Extends the structured audit log established in the decision engine (Issue #4).
 
     event_type values:
       - "moderation_decision"  (most common — emitted after every pipeline run)

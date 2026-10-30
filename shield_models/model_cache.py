@@ -1,7 +1,4 @@
-"""
-model_cache.py
-==============
-Local cache for the models S.H.I.E.L.D. would otherwise download on first use:
+"""Local cache for the models S.H.I.E.L.D. would otherwise download on first use:
 
 - the Hugging Face tokenizer of the toxicity model (``distilbert-base-uncased``)
 - the Whisper ASR weights (``tiny`` by default)

@@ -1,33 +1,11 @@
-"""
-controllers/sessions.py
-──────────────────
-Per-session moderation events and offline analysis, in the frontend's
-``ModerationEvent`` vocabulary (frontend/src/services/api.service.ts).
+"""Session events and offline analysis, in the frontend's ModerationEvent format.
 
-Endpoints
-─────────
-  GET  /sessions/{session_id}/events        Session decisions as ModerationEvents (oldest first).
-  POST /sessions/{session_id}/analyze       Moderate an uploaded audio file (raw request body).
-  POST /sessions/{session_id}/analyze-text  Moderate typed text.
+Reads need the owner or an admin; other sessions are 404 so existence is not leaked.
+Writes attach to a session owned by the caller, created on first use.
 
-Design
-──────
-- JWT required on every endpoint.
-- Reads follow /history (auth/permissions.py): owner or admin; any other
-  session is reported as 404 so existence is not leaked.
-- Writes (analyze, analyze-text) follow /moderation/audio: the decision is
-  attached to a session owned by the caller, created on first use; another
-  user's session is a 404.
-- ``analyze`` takes the file as the raw request body (``Content-Type`` names
-  the format; see services/audio_file.py), decodes it to 16 kHz mono PCM and
-  replays it through the live path's stages: 500 ms / 250 ms-overlap chunks
-  (AudioChunker) → VAD → SER → utterance segmenter → ASR → guard → toxicity → decision
-  engine (services.inference_worker.run_inference_job).  Triggered decisions (and
-  non-allow calm-speech fallback decisions, D16) are persisted exactly like
-  live ones and returned as events.
-- Uploads may exceed MAX_REQUEST_BODY_BYTES: the body is capped at
-  MAX_UPLOAD_BYTES (main.py exempts this route from the global cap) and the
-  decoded audio at MAX_UPLOAD_AUDIO_SECONDS.
+``analyze`` replays an uploaded file through the live stages. Uploads may exceed
+MAX_REQUEST_BODY_BYTES: main.py exempts this route and MAX_UPLOAD_BYTES applies.
+Non-allow fallback decisions are persisted like live ones (D16).
 """
 
 from __future__ import annotations

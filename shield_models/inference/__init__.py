@@ -1,7 +1,4 @@
-"""
-shield_models.inference
-=======================
-S.H.I.E.L.D. Real-time Inference Package.
+"""S.H.I.E.L.D. Real-time Inference Package.
 
 Exposes SERInference and ToxicityInference classes for real-time streaming
 pipeline integration. Both raise ModelUnavailableError when their weights or

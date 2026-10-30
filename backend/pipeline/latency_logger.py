@@ -1,7 +1,4 @@
-"""
-latency_logger.py
-─────────────────
-Structured per-stage latency logger for the S.H.I.E.L.D. moderation pipeline.
+"""Structured per-stage latency logger for the S.H.I.E.L.D. moderation pipeline.
 
 Every time a moderation decision is produced, a LatencyRecord is written to
 the standard logger under the [LATENCY] prefix.  These records can be

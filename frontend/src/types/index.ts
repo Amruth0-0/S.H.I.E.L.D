@@ -277,7 +277,7 @@ export interface AudioUploadResult {
   durationSec?: number;
 }
 
-// ─── Dashboard — Issue #6 ─────────────────────────────────────────────────────
+// ─── Dashboard ─────────────────────────────────────────────────────
 
 export interface TranscriptSegment {
   id: string;

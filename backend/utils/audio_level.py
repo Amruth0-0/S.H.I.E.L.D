@@ -1,25 +1,8 @@
-"""
-utils/audio_level.py
-───────────────────────
-Level normalization of the audio sent to Whisper (decisions.md D21), applied
-only with ``PIPELINE_INPUT_NORMALIZE=true``: on validation it raised Whisper's
-WER at every input level, so it is off by default.
+"""Level normalization of audio sent to Whisper (D21).
 
-Whisper's log-mel features are not gain invariant (``(log10(mel) + 4) / 4``),
-so an utterance from a quiet microphone looks different from the same words
-at a normal level. :func:`normalize_level` raises an utterance towards a
-target loudness:
-
-- loudness is the RMS of its louder 20 ms frames (the top half), so pauses
-  inside the utterance do not count as quiet speech;
-- the gain is capped at ``max_gain_db`` and by a −1 dBFS peak limit, so
-  silence or faint noise is never blown up to speech level;
-- it only amplifies: loud audio is passed through unchanged.
-
-Only VAD-gated utterances reach this function (the segmenter cuts ASR windows
-from speech chunks). SER is not normalized here: the model scales its input
-waveform to unit variance itself (``shield_models/ser/model.py``
-``normalize_waveform``), so a gain changes nothing there.
+Off by default: it raised Whisper's WER at every level during validation.
+It only amplifies, capped by max_gain_db and a −1 dBFS peak limit, so silence is never
+boosted to speech level. SER is skipped because that model scales its own input.
 """
 
 from __future__ import annotations

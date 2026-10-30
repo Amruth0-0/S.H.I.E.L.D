@@ -1,7 +1,4 @@
-"""
-views/moderation_events.py
-────────────────────────
-Serialises moderation decisions into the frontend ``ModerationEvent`` shape
+"""Serialises moderation decisions into the frontend ``ModerationEvent`` shape
 (frontend/src/types/index.ts, PIPELINE_MAP.md §4).
 
 Used by the live ``moderation_event`` WebSocket message, by

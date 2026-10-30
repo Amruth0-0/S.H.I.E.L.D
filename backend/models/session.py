@@ -1,10 +1,6 @@
-"""
-models/session.py
-─────────────
-Async SQLAlchemy engine and session factory for the S.H.I.E.L.D. backend.
+"""Async SQLAlchemy engine and session factory for the S.H.I.E.L.D. backend.
 
 Design
-──────
 - Uses SQLAlchemy 2.x AsyncSession via create_async_engine.
 - Default database: SQLite via aiosqlite driver (zero-config desktop mode).
 - Cloud deployment: PostgreSQL via asyncpg (set DATABASE_URL env var).

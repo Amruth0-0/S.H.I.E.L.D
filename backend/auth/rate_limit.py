@@ -1,7 +1,4 @@
-"""
-auth/rate_limit.py
-──────────────────
-In-memory failed-login tracking with temporary lockout.
+"""In-memory failed-login tracking with temporary lockout.
 
 Failures are counted separately per username and per client IP inside a
 sliding window (LOGIN_ATTEMPT_WINDOW_SECONDS). Reaching

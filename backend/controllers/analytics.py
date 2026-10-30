@@ -1,41 +1,10 @@
-"""
-controllers/analytics.py
-────────────────────
-REST API for the shield_analytics aggregation and evaluation pipeline.
+"""REST API for the shield_analytics aggregation and evaluation code.
 
-Endpoints
-─────────
-  GET  /analytics/trends/daily         — Daily action counts (filterable by date range).
-  GET  /analytics/trends/weekly        — Weekly action counts.
-  GET  /analytics/trends/totals        — Overall action totals with percentages.
-  GET  /analytics/sessions/summary     — Per-session summary statistics.
-  GET  /analytics/fp-fn/rates          — FP/FN rates from reviewed decisions.
-  POST /analytics/fp-fn/reviews        — Submit a human review for a decision.
-  GET  /analytics/bias/report          — Dialect-based disparity evaluation report.
-  GET  /analytics/bias/annotated       — Decisions annotated with dialect proxy scores.
+Trends and summaries are scoped to the caller (admins see all); rates and bias
+reports need moderator or admin, and annotated transcripts need admin.
 
-Design
-──────
-- All endpoints require JWT authentication (consistent with controllers/history.py).
-- Authorization (auth/permissions.py):
-    trends/*, sessions/summary  → scoped to the caller's own sessions; admins
-                                  see everything (optional ?user_id= filter).
-    fp-fn/reviews (POST)        → session owner, moderator or admin; the
-                                  reviewer is recorded as the caller's username.
-    fp-fn/rates, bias/report    → moderator or admin (corpus-wide aggregates).
-    bias/annotated              → admin only (exposes raw transcripts).
-- Heavy aggregation is performed by shield_analytics modules using synchronous
-  SQLAlchemy; run in a thread executor to avoid blocking the FastAPI event loop.
-- Response schemas use Pydantic models for type safety and auto-documentation.
-- The database URL is resolved from the application settings so the analytics
-  layer uses the same database as the rest of the backend.
-
-Note on thread executor usage
-─────────────────────────────
-shield_analytics uses synchronous SQLAlchemy (create_engine / Session) for
-compatibility with pandas read_sql and notebook environments. FastAPI's
-``run_in_executor`` executes these calls on a thread-pool worker so the async
-event loop is never blocked.
+shield_analytics uses synchronous SQLAlchemy for pandas and notebooks, so its calls
+run in a thread executor to keep the event loop free.
 """
 
 from __future__ import annotations

@@ -1,7 +1,4 @@
-"""
-models/retention.py
-───────────────
-Transcript retention (``TRANSCRIPT_RETENTION_DAYS``).
+"""Transcript retention (``TRANSCRIPT_RETENTION_DAYS``).
 
 Transcripts are the only stored field that holds what a speaker said, so they
 are the one thing with a TTL: once a decision is older than the retention

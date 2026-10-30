@@ -1,10 +1,6 @@
-"""
-shield_analytics/evaluation/fp_fn_tracker.py
-─────────────────────────────────────────────
-Human-review workflow and false-positive / false-negative rate computation.
+"""Human-review workflow and false-positive / false-negative rate computation.
 
 Terminology
-───────────
   True Positive  (TP) — Pipeline flagged content; reviewer confirmed correct.
   False Positive (FP) — Pipeline flagged content; reviewer marked as incorrect
                          (the content was actually benign).
@@ -13,7 +9,6 @@ Terminology
                          (the content should have been flagged).
 
 Design
-──────
 - Maintains a ``decision_reviews`` table in the same database as the decisions
   table so reviews are co-located with the data they annotate.
 - Schema is created lazily on first use via SQLAlchemy's ``create_all`` so no
@@ -23,7 +18,6 @@ Design
 - Rates are reported with confidence intervals using Wilson score intervals.
 
 Usage
-─────
     from shield_analytics.evaluation.fp_fn_tracker import FPFNTracker
 
     tracker = FPFNTracker(database_url="sqlite:///shield.db")

@@ -1,30 +1,7 @@
-"""
-auth/permissions.py
-───────────────────
-Role checks and session-ownership rules shared by every protected route.
+"""Role checks and session-ownership rules shared by protected routes.
 
-Roles
-─────
-  user       Self-registered account. Sees and manages only its own sessions.
-  moderator  May additionally submit FP/FN reviews and delete any session.
-             Reads are still limited to its own sessions.
-  admin      Full access: reads every session and all corpus-wide analytics.
-
-Ownership rules
-───────────────
-  can_read_session    owner or admin
-  can_modify_session  owner, moderator or admin  (DELETE, FP/FN review)
-
-Sessions without an owner (user_id NULL, created before ownership was
-enforced) are only readable by admins.
-
-Usage
-─────
-    from auth.permissions import require_role, ROLE_ADMIN
-
-    @router.get("/admin-only")
-    async def handler(user: dict = Depends(require_role(ROLE_ADMIN))):
-        ...
+user: own sessions. moderator: also FP/FN reviews and deleting any session.
+admin: everything. Sessions with no owner are readable by admins only.
 """
 
 from __future__ import annotations

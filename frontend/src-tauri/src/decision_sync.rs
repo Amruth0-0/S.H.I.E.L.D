@@ -7,11 +7,8 @@
 //! decision), the event is logged distinctly and the fallback strategy applied.
 //!
 //! # Fallback Strategy (Late Decisions)
-//! When a decision arrives too late to intercept, S.H.I.E.L.D. drops to
-//! Phase 1 post-hoc mode for that segment: the decision is logged with
-//! outcome=`late` and no audio substitution is attempted. This is the
-//! documented fallback — it preserves audio quality for false-positives
-//! while still producing an audit record for every flagged segment.
+//! A late decision is logged with outcome=`late` and no audio is substituted,
+//! so every flagged segment still has an audit record.
 
 use std::collections::HashMap;
 use crate::intercept::SubstitutionKind;
@@ -39,7 +36,7 @@ pub enum InterceptOutcome {
     Intercepted,
     /// Decision arrived in time — action was allow/warn, no substitution needed.
     PassThrough,
-    /// Decision arrived after chunk left the buffer — Phase 1 post-hoc fallback.
+    /// Decision arrived after chunk left the buffer — logged only, no substitution.
     Late,
     /// Chunk index not found in pending map (already processed or unknown).
     NotFound,

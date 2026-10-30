@@ -1,11 +1,7 @@
-"""
-shield_analytics/evaluation/bias_evaluation.py
-───────────────────────────────────────────────
-Dialect-based bias / fairness measurement for the S.H.I.E.L.D. moderation pipeline.
+"""Dialect-based bias / fairness measurement for the S.H.I.E.L.D. moderation pipeline.
 
 Background
-──────────
-The Davidson et al. (2017) hate-speech dataset used in Phase 1 was shown in
+The Davidson et al. (2017) hate-speech dataset used for early training was shown in
 subsequent fairness research (Sap et al. 2019; Davidson et al. 2019) to
 disproportionately label African-American English (AAVE) text as "offensive".
 This module operationalises that specific, documented caveat using the same
@@ -14,7 +10,6 @@ classifier** partitions transcripts into AAVE / Standard American English (SAE)
 groups, then per-group false-positive rates are compared.
 
 Critical framing decisions
-──────────────────────────
 1. This measures **dialect-based** disparity — not demographic or racial
    disparity. The proxy produces a dialect score; it does not infer race or
    ethnicity. All output metrics are labelled "dialect-based" to prevent
@@ -33,7 +28,6 @@ Critical framing decisions
    is both ethically fraught and outside the scope of this measurement.
 
 Dialect proxy methodology
-─────────────────────────
 The proxy follows the feature-based approach from Blodgett et al. (2016) /
 Sap et al. (2019):
 
@@ -59,7 +53,6 @@ Sap et al. (2019):
   reported so readers can assess partition quality.
 
 Proxy limitations (reported in every output)
-────────────────────────────────────────────
 - The word list is approximate; it will misclassify both AAVE and SAE texts.
 - Social-media / gaming voice-chat dialect patterns differ from the Twitter
   corpora on which the original features were validated.
@@ -68,7 +61,6 @@ Proxy limitations (reported in every output)
 - No external validation data is available for this deployment context.
 
 Usage
-─────
     from shield_analytics.evaluation.bias_evaluation import BiasEvaluator
 
     evaluator = BiasEvaluator(database_url="sqlite:///shield.db")

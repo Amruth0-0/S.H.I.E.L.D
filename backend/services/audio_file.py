@@ -1,11 +1,7 @@
-"""
-services/audio_file.py
-──────────────────────
-Decodes an uploaded audio file into the pipeline's audio contract:
+"""Decodes an uploaded audio file into the pipeline's audio contract:
 16 kHz, mono, 16-bit little-endian PCM.
 
 Accepted inputs
-───────────────
 - Container formats read by soundfile/libsndfile (WAV, FLAC, MP3, OGG, …),
   any sample rate or channel count — downmixed to mono and resampled.
 - Raw PCM (``Content-Type: application/octet-stream`` or ``audio/L16``,

@@ -1,51 +1,14 @@
-"""
-controllers/websocket.py
-────────────────
-WebSocket endpoint for real-time PCM audio streaming.
+"""WebSocket endpoints for live PCM audio and the control channel.
 
-Changes from Phase 1
-────────────────────
-- Session creation is persisted to the database via models/crud.create_session_record().
-- Session close/stats are persisted to the database on disconnect.
-- DB calls are wrapped in background coroutines so they never block the audio stream.
+Speech chunks go to a SessionInferenceWorker, so inference never blocks the receive
+loop. Decisions are sent as ``chunk_decision`` (shell) and ``moderation_event`` (UI).
+If models are not ready the socket closes with 1011: audio is never left unmoderated.
 
-Live moderation (Phase 2)
-─────────────────────────
-- Speech chunks (post-VAD) are handed to a per-session SessionInferenceWorker
-  (services/inference_worker.py) through a bounded queue, so inference never blocks
-  the receive loop.  The worker runs the default pipeline built by
-  pipeline/factory.py (real models unless PIPELINE_MODE=mock).
-- Triggered decisions are persisted via crud.persist_moderation_event, logged
-  via latency_logger.record, and emitted twice: ``chunk_decision`` (backend
-  action + inclusive absolute shell-seq range, consumed by the native shell's
-  delay-buffer intercept) and ``moderation_event`` (dashboard).
-- ``chunk_processed`` acknowledges a speech chunk with its own seq range only;
-  it no longer carries an action (decisions arrive asynchronously).
-- If the pipeline is not ready (models failed to load) the socket is closed
-  with 1011 after an ``error`` message — audio is never silently unmoderated.
+Auth: ``?token=<JWT>``. The static token works only with DEBUG and
+ALLOW_STATIC_WS_TOKEN. Ownership is checked before accept so it cannot race.
 
-Authentication & ownership
-──────────────────────────
-- /ws/audio/{session_id}?token=<JWT access token>. The legacy static
-  AUTH_SECRET_TOKEN is accepted only when DEBUG and ALLOW_STATIC_WS_TOKEN are
-  both enabled (dev-only); such sessions have no owner.
-- Session ids should be issued by POST /sessions (owned by the caller). A
-  client-chosen id is still accepted if unused, and becomes owned by the caller.
-- A connection is rejected (policy violation, before accept) when the id is
-  already live on another connection or its DB row belongs to another user.
-- The session row is created/verified synchronously before accept so the
-  ownership check cannot race.
-- Binary frames larger than MAX_WS_FRAME_BYTES (close 1009) or with an odd
-  byte length (not 16-bit PCM, close 1003) end the connection.
-- /ws (generic control channel) requires the same token.
-
-Disconnect cleanup
-──────────────────
-- On disconnect the worker is stopped (pending jobs discarded, an in-flight
-  decision write completes) and the final stats are written, each in its own
-  task waited on with a shielded, bounded wait.  A client disconnect can cancel
-  the endpoint task, but never splits a DB transaction (no decision without its
-  audit entry, no SQLite write lock left held) and never hangs the endpoint.
+On disconnect, cleanup uses shielded, bounded waits, so a client can neither split
+a DB transaction nor hang the endpoint.
 """
 
 import asyncio

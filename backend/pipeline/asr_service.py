@@ -1,17 +1,12 @@
-"""
-asr_service.py
-──────────────
-Automatic Speech Recognition (ASR) service interface and implementations.
+"""Automatic Speech Recognition (ASR) service interface and implementations.
 
 Contract
-────────
 Every implementation must subclass ASRService and implement transcribe().
 On timeout or internal error the service must return ASRResult with
 ``success=False, fallback=True`` — the pipeline will then default to
 "flag_for_review" rather than crashing or silently allowing.
 
 Implementations
-───────────────
 - MockASRService     : Deterministic mock for testing.  No ML libraries needed.
 - WhisperASRService  : Real OpenAI Whisper integration, lazy-loaded on first call.
 - FasterWhisperASRService : Whisper on CTranslate2 (faster-whisper, int8 on CPU),

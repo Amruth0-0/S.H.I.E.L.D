@@ -1,10 +1,6 @@
-"""
-models/crud.py
-──────────
-Async CRUD operations for all persistence models in S.H.I.E.L.D.
+"""Async CRUD operations for all persistence models in S.H.I.E.L.D.
 
 Design
-──────
 All functions accept an AsyncSession as their first argument, injected by
 FastAPI's get_db() dependency. Functions are kept thin — pure data access
 with no business logic. Callers own transaction boundaries.

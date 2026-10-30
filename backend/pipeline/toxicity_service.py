@@ -1,16 +1,11 @@
-"""
-toxicity_service.py
-───────────────────
-Toxicity Classification service interface and implementations.
+"""Toxicity Classification service interface and implementations.
 
 Contract
-────────
 Every implementation must subclass ToxicityInference and implement classify().
 Inputs are plain text strings (the Whisper transcript).  Outputs follow
 ToxicityResult.
 
 Implementations
-───────────────
 - MockToxicityInference  : Deterministic mock for testing.
 - RealToxicityInference  : Async adapter around the shield_models DistilBERT
                            ONNX classifier.

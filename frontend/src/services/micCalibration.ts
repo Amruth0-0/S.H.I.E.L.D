@@ -6,7 +6,7 @@
  * the backend's voice-activity detector needs, then recommend a gain change.
  *
  * The level the VAD needs depends on its engine (/health `pipeline.config.vad_engine`,
- * backend/app/vad.py, decisions.md D21):
+ * backend/services/vad.py, decisions.md D21):
  * - `webrtc` detects speech, not loudness. On the validation clips it kept 95%
  *   of speech chunks with the loudest chunk at −44 dBFS, so that is the minimum.
  * - the energy engines (and backends that do not report an engine) need

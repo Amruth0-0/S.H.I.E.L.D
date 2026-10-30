@@ -1,21 +1,9 @@
-"""
-services/vad.py
-──────────
-Voice activity detection for 500 ms live chunks (decisions.md D21).
+"""Voice activity detection for 500 ms live chunks (D21).
 
-- **WebRTC VAD** (``webrtcvad-wheels``, the default): a chunk is speech when at
-  least ``VAD_SILENCE_THRESHOLD`` of its 20 ms frames are voiced at
-  aggressiveness ``VAD_MODE``. It models speech, not loudness, so quiet but
-  clear speech passes.
-- **Energy fallback** (webrtcvad missing, or ``VAD_ENGINE=energy``): chunk RMS
-  against ``VAD_ENERGY_THRESHOLD``. With ``VAD_ENERGY_ADAPTIVE`` the threshold
-  follows the session's noise floor instead (see :class:`AdaptiveEnergyGate`).
-  The fallback is logged as a WARNING at startup: before D21 webrtcvad was not
-  installed, a fixed RMS of 0.015 was in use, and quiet microphones passed
-  no speech at all without any message.
-
-Both engines keep per-stream state (WebRTC's noise model, the noise floor), so
-every session or replayed clip gets its own detector from :func:`build_vad`.
+WebRTC VAD is the default because it models speech, not loudness, so quiet speech passes.
+The energy fallback logs a WARNING at startup: before D21 a silent fixed-RMS fallback
+dropped all speech from quiet microphones. Each stream gets its own detector
+(:func:`build_vad`) because both engines keep per-stream state.
 """
 
 from collections import deque

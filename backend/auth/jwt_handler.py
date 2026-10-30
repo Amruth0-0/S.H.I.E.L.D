@@ -1,34 +1,7 @@
-"""
-auth/jwt_handler.py
-───────────────────
-JWT token creation, decoding, and FastAPI dependency for S.H.I.E.L.D.
+"""JWT creation and decoding, plus the ``get_current_user`` FastAPI dependency.
 
-Token strategy
-──────────────
-- Access token:  short-lived (default 60 min), used to authenticate API calls.
-- Refresh token: long-lived (default 7 days), used to obtain a new access token.
-- Both are signed with HS256 using JWT_SECRET_KEY from app settings.
-
-Claims
-──────
-  sub      → user_id (int, as string)
-  username → username string (for convenience, not re-validated on every call)
-  role     → user role string
-  type     → "access" | "refresh"
-  exp      → standard JWT expiry
-
-The WebSocket audio endpoint accepts the access token as a query-parameter
-(?token=...) to extend the Phase 1 token-at-connection pattern.
-
-FastAPI dependency
-──────────────────
-    from auth.jwt_handler import get_current_user
-
-    @router.get("/protected")
-    async def protected(user: dict = Depends(get_current_user)):
-        ...
-
-The dependency raises HTTP 401 for missing, expired, or invalid tokens.
+Access and refresh tokens are HS256-signed with JWT_SECRET_KEY. Claims: sub, username,
+role, type, exp. Missing, expired or invalid tokens raise HTTP 401.
 """
 
 from __future__ import annotations
@@ -162,7 +135,6 @@ def verify_websocket_token(token: Optional[str]) -> Optional[dict]:
     Validate a JWT access token supplied as a WebSocket query-parameter.
 
     Returns the claims dict on success, or None if the token is absent/invalid.
-    Extends the Phase 1 static-secret token pattern with full JWT validation.
     """
     if not token:
         return None

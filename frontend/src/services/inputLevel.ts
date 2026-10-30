@@ -14,7 +14,7 @@ import { wsService } from './websocket.service';
 
 /**
  * Normalised RMS the backend's energy VAD treats as speech
- * (backend/app/vad.py `_energy_vad_check`: rms / 32768 ≥ 0.015, about −36 dBFS).
+ * (backend/services/vad.py `_energy_vad_check`: rms / 32768 ≥ 0.015, about −36 dBFS).
  * The WebRTC engine needs less (`micCalibration.speechThresholdRms`).
  */
 export const SPEECH_RMS = 0.015;
