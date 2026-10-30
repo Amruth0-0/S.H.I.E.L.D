@@ -158,8 +158,8 @@ def test_factory_selects_faster_whisper_from_offline_cache(monkeypatch, tmp_path
         runtime.executor.shutdown(wait=False)
 
 
-def test_default_engine_is_faster_whisper_tiny_en_int8():
+def test_default_engine_is_faster_whisper_base_en_int8():
     fields = Settings.model_fields
     assert fields["ASR_ENGINE"].default == "faster"  # D13
-    assert fields["FASTER_WHISPER_MODEL"].default == "tiny.en"
+    assert fields["FASTER_WHISPER_MODEL"].default == "base.en"  # D26
     assert fields["FASTER_WHISPER_COMPUTE_TYPE"].default == "int8"

@@ -95,10 +95,11 @@ function RootPath([string]$Rel) { Get-SubPath $script:Root $Rel }
 # Fresh fake repository at $script:Root that passes every preflight check.
 function New-Tree {
     $script:Root = Join-Path $Tmp ("repo-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    foreach ($d in 'scripts', 'backend\venv\Scripts', 'shield_models\exported\phase2', 'frontend\node_modules', 'models_cache') {
+    foreach ($d in 'scripts', 'backend\venv\Scripts', 'shield_models\exported\phase2', 'frontend\node_modules', 'models_cache\faster-whisper\base.en') {
         New-Item -ItemType Directory -Force -Path (RootPath $d) | Out-Null
     }
     Copy-Item -LiteralPath (Get-SubPath $Repo 'scripts\shield.ps1') -Destination (RootPath 'scripts')
+    Set-Content -LiteralPath (RootPath 'models_cache\faster-whisper\base.en\model.bin') -Value 'ct2'
     Set-Content -LiteralPath (RootPath 'backend\venv\Scripts\python.exe') -Value 'stub'
     Set-Content -LiteralPath (RootPath 'backend\venv\Scripts\uvicorn.exe') -Value 'stub'
     Set-Content -LiteralPath (RootPath 'shield_models\exported\ser_model_int8.onnx') -Value 'ONNX weights'
@@ -218,6 +219,19 @@ try {
     New-Tree; Get-ChildItem -Recurse -Filter '*.onnx' (RootPath 'shield_models') | Remove-Item -Force
     Invoke-Shield @('solo', '-DryRun', '-Port', "$P1")
     Check 'no models -> 1'                          ($Code -eq 1)
+
+    New-Tree
+    Invoke-Shield @('solo', '-DryRun', '-Port', "$P1")
+    Check 'base.en cached: no ASR warning'          (-not (Has 'not cached'))
+    Remove-Item -Recurse -Force (RootPath 'models_cache\faster-whisper\base.en')
+    New-Item -ItemType Directory -Force -Path (RootPath 'models_cache\faster-whisper\tiny.en') | Out-Null
+    Set-File 'models_cache\faster-whisper\tiny.en\model.bin' @('ct2')
+    Invoke-Shield @('solo', '-DryRun', '-Port', "$P1")
+    Check 'base.en missing: still starts'           ($Code -eq 0)
+    Check 'base.en missing: warned'                 (Has 'faster-whisper base.en not cached')
+    Check 'base.en missing: tiny.en hint'           (Has "FASTER_WHISPER_MODEL='tiny.en'")
+    Invoke-Shield @('solo', '-DryRun', '-Port', "$P1") @{ FASTER_WHISPER_MODEL = 'tiny.en' }
+    Check 'tiny.en override: no warning'            (-not (Has 'not cached'))
 
     New-Tree; Remove-Item -Force (RootPath 'backend\.env')
     Invoke-Shield @('solo', '-DryRun', '-Port', "$P1")

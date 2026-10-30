@@ -346,7 +346,7 @@ class FasterWhisperASRService(WhisperASRService):
 
     def __init__(
         self,
-        model: str = "tiny.en",
+        model: str = "base.en",
         executor: Optional[Executor] = None,
         cpu_threads: int = 0,
         compute_type: str = "int8",

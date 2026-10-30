@@ -275,6 +275,29 @@ is unchanged.
 
 ---
 
+# ASR Model base.en (D26, 2026-10-25)
+
+With the 3 s buffer (D19) there is room for the larger Whisper model that D13
+rejected at 2 s. `FASTER_WHISPER_MODEL` now defaults to `base.en` int8
+(`decisions.md` D26). Same commit, both engines back to back, report only:
+
+| Measure | `tiny.en` | **`base.en`** |
+|---|---|---|
+| MuTox insults masked or muted | 41 / 134 | **44 / 134** |
+| MuTox clean / CREMA-D masked or muted | 0 / 150, 0 / 300 | 0 / 150, 0 / 300 |
+| Pipeline toxicity F1 (P = 1.000) | 0.486 | **0.511** |
+| WER, whole clip / pipeline | 9.4% / 13.7% | **7.8% / 11.5%** |
+| Decision latency p50 / p95 (ms), 1 480 s stream | 459 / 864 | 737 / 1 093 |
+| Decisions in time at 3.0 s | 100% | 100% |
+| Mean muteable share at 3.0 s | 73.9% | 68.2% |
+
+Better transcripts recover four insults and lose one. Decisions arrive about
+0.25 s later, still at most 1.8 s after the end of the utterance, so a little
+less of each flagged range can be muted. `FASTER_WHISPER_MODEL=tiny.en`
+restores the faster model.
+
+---
+
 # Limitations
 
 1. **Calm-voiced abuse is transcribed only when the CPU is free.** ASR runs on
@@ -323,7 +346,10 @@ is unchanged.
    pauses, utterances run longer (half reach the 4 s cap). The muteable share at
    3.0 s falls to 72.5%, against 79.1% with the old RMS check on the same commit
    (46.4% against 53.5% at 2.0 s). Latency stays at p50 / p95 757 / 1 005 ms, and
-   every decision arrives within 2 s (`decisions.md` D21).
+   every decision arrives within 2 s (`decisions.md` D21). Whisper `base.en` (D26)
+   adds about 0.25 s: p50 / p95 737 / 1 093 ms against 459 / 864 ms for `tiny.en`
+   on the same stream, all decisions within 2 s, and the muteable share at 3.0 s
+   falls from 73.9% to 68.2%.
 5. **Remote callers.** The moderated stream reaches a remote party only if the
    user routes it through a virtual device (D6).
 6. **English only, single local machine** (D12).

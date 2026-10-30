@@ -5,7 +5,7 @@ Local cache for the models S.H.I.E.L.D. would otherwise download on first use:
 
 - the Hugging Face tokenizer of the toxicity model (``distilbert-base-uncased``)
 - the Whisper ASR weights (``tiny`` by default)
-- the faster-whisper CTranslate2 models (``tiny.en`` by default; ``ASR_ENGINE=faster``)
+- the faster-whisper CTranslate2 models (``base.en`` by default, D26; ``ASR_ENGINE=faster``)
 
 Fill the cache once while online (``scripts/fetch_models.sh`` or
 ``python -m shield_models.model_cache``); afterwards the backend loads both
@@ -18,7 +18,7 @@ Layout (default ``<repo>/models_cache``, override with ``SHIELD_MODELS_CACHE_DIR
     models_cache/
         tokenizers/distilbert-base-uncased/   # AutoTokenizer.save_pretrained()
         whisper/tiny.pt                       # whisper checkpoint
-        faster-whisper/tiny.en/model.bin      # Systran/faster-whisper-tiny.en snapshot
+        faster-whisper/base.en/model.bin      # Systran/faster-whisper-base.en snapshot
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ CACHE_DIR_ENV = "SHIELD_MODELS_CACHE_DIR"
 DEFAULT_CACHE_DIR = REPO_ROOT / "models_cache"
 DEFAULT_TOKENIZER = "distilbert-base-uncased"
 DEFAULT_WHISPER_MODEL = "tiny"
-DEFAULT_FASTER_WHISPER_MODEL = "tiny.en"
+DEFAULT_FASTER_WHISPER_MODEL = "base.en"
 FASTER_WHISPER_REPO = "Systran/faster-whisper-{name}"
 #: Pinned Hub revisions, so every machine caches the same weights.
 FASTER_WHISPER_REVISIONS = {
