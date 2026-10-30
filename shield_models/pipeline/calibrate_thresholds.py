@@ -48,7 +48,7 @@ from shield_models.toxicity.metrics import (
 logger = logging.getLogger(__name__)
 
 EXPORT_DIR = Path("shield_models/exported/phase2")
-# Backend defaults (backend/app/config.py); pass the live values if they change.
+# Backend defaults (backend/config/settings.py); pass the live values if they change.
 SER_TRIGGER_THRESHOLD = 0.60
 EMOTION_WEIGHT = 0.40
 TOXICITY_WEIGHT = 0.60

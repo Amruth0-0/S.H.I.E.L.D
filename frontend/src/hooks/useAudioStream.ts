@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsService } from '../services/websocket.service';
 import { isTauri } from '../services/nativeAudioBridge';
 import { useNativeAudio } from './useNativeAudio';
-import { PcmFramer, SEQ_HEADER_BYTES } from '../services/pcmFramer';
+import { PcmFramer, SEQ_HEADER_BYTES } from '../utils/pcmFramer';
 import { pcm16Rms, publishLevel, resetLevel } from '../services/inputLevel';
 import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../types';
 

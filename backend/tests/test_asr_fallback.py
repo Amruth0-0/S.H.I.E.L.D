@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.config import settings
-from app.inference_worker import (
+from config.settings import settings
+from services.inference_worker import (
     AsrRequest,
     SessionInferenceWorker,
     UtteranceSegmenter,
@@ -24,7 +24,7 @@ from app.inference_worker import (
 )
 from pipeline.asr_service import MockASRService
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference, SERResult, aggression_result
 from pipeline.toxicity_service import MockToxicityInference
 from tests.test_asr_segmentation import AUDIO, SLOT, _job, _range, _Recorder, _ser, _wait_for

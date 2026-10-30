@@ -25,8 +25,8 @@ from alembic import context
 # Ensure the backend package root is on sys.path so imports resolve.
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.config import settings  # noqa: E402
-from db.models import Base       # noqa: E402
+from config.settings import settings  # noqa: E402
+from models.tables import Base       # noqa: E402
 
 # ── Alembic config ─────────────────────────────────────────────────────────────
 

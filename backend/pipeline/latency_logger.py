@@ -22,7 +22,7 @@ import time
 import typing
 
 from pipeline.decision_engine import ModerationDecision
-from app.logger import logger
+from utils.logger import logger
 
 
 @dataclasses.dataclass

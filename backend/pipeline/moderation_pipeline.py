@@ -50,7 +50,7 @@ recent audio (``rolling_pcm_window``) from the session's ``RollingAudioBuffer``.
 This ensures Whisper receives enough context for a coherent transcript
 (rather than just the 500ms triggering chunk).  The live WebSocket path
 passes the whole utterance around the trigger instead (see
-``app/inference_worker.py``).  Whisper output then passes the hallucination
+``services/inference_worker.py``).  Whisper output then passes the hallucination
 guard (``pipeline/asr_guard.py``); rejected output is treated as an empty
 transcript and skips the toxicity stage.
 
@@ -83,9 +83,9 @@ import time
 from dataclasses import replace
 from typing import Awaitable, Callable, Optional
 
-from app.logger import describe_transcript, logger
-from app.config import settings
-from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
+from utils.logger import describe_transcript, logger
+from config.settings import settings
+from config.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERInference, SERResult
 from pipeline.asr_service import ASRService, ASRResult
 from pipeline.asr_guard import check_transcript

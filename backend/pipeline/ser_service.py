@@ -27,7 +27,7 @@ from typing import Optional
 
 import numpy as np
 
-from app.logger import logger
+from utils.logger import logger
 
 
 # ── Data contract ──────────────────────────────────────────────────────────────

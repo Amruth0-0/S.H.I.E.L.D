@@ -28,13 +28,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import app.websocket as ws_module
-from app.config import settings
+import controllers.websocket as ws_module
+from config.settings import settings
 from app.main import app
 from pipeline import factory
 from pipeline.decision_engine import DecisionEngine
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import SERInference, SERResult
 from pipeline.asr_service import MockASRService
 from pipeline.toxicity_service import MockToxicityInference

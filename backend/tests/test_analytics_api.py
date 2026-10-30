@@ -21,7 +21,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from analytics import routes as analytics_routes
+from controllers import analytics as analytics_routes
+from services import analytics_bridge
 from app.main import app
 from auth.jwt_handler import create_access_token
 
@@ -97,7 +98,7 @@ def test_import_failure_is_json_500(monkeypatch):
     def _boom(name, *args, **kwargs):
         raise ModuleNotFoundError("No module named 'shield_analytics'")
 
-    monkeypatch.setattr(analytics_routes.importlib, "import_module", _boom)
+    monkeypatch.setattr(analytics_bridge.importlib, "import_module", _boom)
     resp = client.get("/analytics/trends/daily", headers=user["headers"])
     assert resp.status_code == 500
     assert resp.headers["content-type"].startswith("application/json")
@@ -113,10 +114,10 @@ _STARTED_FROM_BACKEND = textwrap.dedent(
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
 
-    from analytics.routes import _sync_db_url
+    from controllers.analytics import _sync_db_url
     from app.main import app
     from auth.jwt_handler import get_current_user
-    from db.models import Base
+    from models.tables import Base
 
     Base.metadata.create_all(create_engine(_sync_db_url()))
     app.dependency_overrides[get_current_user] = lambda: {"sub": "1", "username": "u", "role": "admin"}

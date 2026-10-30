@@ -13,7 +13,7 @@ import type {
   NativeAudioWarning,
   NativePermissionState,
 } from '../types';
-import { nativeErrorGuidance } from '../services/audioDeviceGuidance';
+import { nativeErrorGuidance } from '../utils/audioDeviceGuidance';
 
 type NativeAudioStatus =
   | 'idle'

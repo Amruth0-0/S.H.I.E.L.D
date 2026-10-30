@@ -1,16 +1,16 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.config import settings
-from app.logger import enable_transcript_debug_logging, install_token_redaction, logger
-from app.websocket import router as websocket_router
-from routes.health import router as health_router
-from routes.status import router as status_router
-from routes.moderation import router as moderation_router
-from auth.routes import router as auth_router
-from history.routes import router as history_router
-from analytics.routes import router as analytics_router
-from sessions.routes import router as sessions_router
+from config.settings import settings
+from utils.logger import enable_transcript_debug_logging, install_token_redaction, logger
+from controllers.websocket import router as websocket_router
+from controllers.health import router as health_router
+from controllers.status import router as status_router
+from controllers.moderation import router as moderation_router
+from controllers.auth import router as auth_router
+from controllers.history import router as history_router
+from controllers.analytics import router as analytics_router
+from controllers.sessions import router as sessions_router
 
 from contextlib import asynccontextmanager
 
@@ -46,16 +46,16 @@ async def lifespan(app: FastAPI):
         f"toxicity={settings.PIPELINE_TOXICITY_WEIGHT}"
     )
 
-    from app.vad import log_vad_engine
+    from services.vad import log_vad_engine
     log_vad_engine()
 
     # Initialise the database (create tables on first run for SQLite desktop mode).
     # In PostgreSQL / cloud mode, apply migrations with: alembic upgrade head
-    from db.session import init_db
+    from models.session import init_db
     await init_db()
     logger.info(f"[DB] Persistence layer ready — {settings.async_database_url.split('?')[0]}")
 
-    from db.retention import purge_expired_transcripts_on_startup
+    from models.retention import purge_expired_transcripts_on_startup
     await purge_expired_transcripts_on_startup()
 
     # Load moderation models up front so the first session does not pay the

@@ -132,7 +132,7 @@ scripts/shield.sh play-caller gaming  # a 15-18 line scenario reel (see docs/dem
    - `PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true`: mask a toxic line whatever the emotion (D16).
    - `PIPELINE_TRANSCRIBE_ALL=true`: show every sentence in the Console's live transcript (D22).
 
-   `backend/.env` and the defaults in `config.py` (D15, D19) are not changed. A banner
+   `backend/.env` and the defaults in `config/settings.py` (D15, D19) are not changed. A banner
    lists the settings. To extend the profile, add one `"VAR=value|why"` entry to that list.
 2. Mixes your mic and `shield_in`. It creates the virtual devices and loads a loopback
    from your default mic into `shield_in`. After you press **Start**, it moves the app's

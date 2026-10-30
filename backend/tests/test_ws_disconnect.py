@@ -35,10 +35,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import settings
+from config.settings import settings
 from app.main import app
-from app.session_manager import session_manager
-from db import crud as db_crud
+from services.session_manager import session_manager
+from models import crud as db_crud
 from pipeline import factory
 from pipeline.asr_service import MockASRService
 from pipeline.moderation_pipeline import ModerationPipeline

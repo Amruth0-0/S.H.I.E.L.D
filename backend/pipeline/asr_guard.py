@@ -30,7 +30,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Optional
 
-from app.config import settings
+from config.settings import settings
 from pipeline.asr_service import ASRResult
 
 _WORD_RE = re.compile(r"[a-z0-9']+")

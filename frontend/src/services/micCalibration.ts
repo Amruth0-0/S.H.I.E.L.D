@@ -17,7 +17,7 @@
  * with the OS command or setting to change, not an automatic change.
  */
 
-import type { DesktopPlatform } from './audioDeviceGuidance';
+import type { DesktopPlatform } from '../utils/audioDeviceGuidance';
 import { SPEECH_RMS, toDbfs } from './inputLevel';
 
 /** How long the user speaks for. */

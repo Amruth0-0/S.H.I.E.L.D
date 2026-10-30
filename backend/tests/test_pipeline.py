@@ -26,9 +26,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.config import settings
+from config.settings import settings
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference
 from pipeline.asr_service import MockASRService
 from pipeline.toxicity_service import MockToxicityInference

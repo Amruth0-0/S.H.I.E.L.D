@@ -1,5 +1,5 @@
 """
-Utterance-aware ASR windows (app/inference_worker.py).
+Utterance-aware ASR windows (services/inference_worker.py).
 
 Byte offsets use the shell's 250 ms slots: slot ``s`` holds bytes
 ``[s * SLOT, (s + 1) * SLOT)``, and a 500 ms chunk ending at slot ``e`` covers
@@ -14,8 +14,8 @@ from typing import Optional
 
 import pytest
 
-from app.config import settings
-from app.inference_worker import (
+from config.settings import settings
+from services.inference_worker import (
     AsrDebouncer,
     InferenceJob,
     SessionInferenceWorker,

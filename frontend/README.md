@@ -147,7 +147,7 @@ Source: `PIPELINE_TOXICITY_MODEL`, `PIPELINE_ASR_FALLBACK`,
 `PIPELINE_TOXICITY_THRESHOLD`, `PIPELINE_OFFENSIVE_THRESHOLD`,
 `PIPELINE_FUSION_MUTE_THRESHOLD` (or the thresholds file's `fusion_theta`),
 `PIPELINE_FUSION_MASK_THRESHOLD`, `PIPELINE_TOXIC_MASK_IGNORES_EMOTION`
-(`backend/app/config.py`), via `PipelineRuntime.describe()`.
+(`backend/config/settings.py`), via `PipelineRuntime.describe()`.
 
 ### Protection status
 

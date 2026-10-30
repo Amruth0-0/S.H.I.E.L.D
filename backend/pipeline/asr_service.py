@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Optional
 if TYPE_CHECKING:
     import numpy as np
 
-from app.logger import logger
+from utils.logger import logger
 
 
 # ── Data contract ──────────────────────────────────────────────────────────────

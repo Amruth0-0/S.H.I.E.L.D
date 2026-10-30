@@ -21,7 +21,7 @@ import time
 from collections import deque
 from typing import Deque, Dict, Iterable, Optional
 
-from app.config import settings
+from config.settings import settings
 
 
 IP_ATTEMPT_MULTIPLIER = 4

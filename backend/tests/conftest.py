@@ -65,8 +65,8 @@ def _target_is_safe(url: str) -> bool:
 
 @pytest.fixture(scope="session", autouse=True)
 def _create_schema():
-    from db.models import Base
-    from db.session import engine
+    from models.tables import Base
+    from models.session import engine
 
     try:
         url = engine.url.render_as_string(hide_password=False)

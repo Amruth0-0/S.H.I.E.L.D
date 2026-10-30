@@ -25,7 +25,7 @@ from concurrent.futures import Executor
 from dataclasses import dataclass
 from typing import Optional
 
-from app.logger import logger
+from utils.logger import logger
 
 
 # ── Data contract ──────────────────────────────────────────────────────────────

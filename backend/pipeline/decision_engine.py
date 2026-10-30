@@ -46,7 +46,7 @@ fall into the toxic tier.
 
 All thresholds and weights are injected via PipelineConfig (see
 ``PIPELINE_FUSION_MUTE_THRESHOLD`` / ``PIPELINE_FUSION_MASK_THRESHOLD`` and
-``PIPELINE_THRESHOLDS_FILE`` in app/config.py).
+``PIPELINE_THRESHOLDS_FILE`` in config/settings.py).
 
 Text-only decisions (:meth:`DecisionEngine.decide_text`, used by
 ``POST /sessions/{id}/analyze-text``) have no audio, so fusion is P(toxic)
@@ -68,22 +68,17 @@ Responsibilities
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 from typing import Optional
 
-from app.logger import logger
-from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
+from utils.logger import logger
+from models.decision import ALLOWED_ACTIONS, ModerationAction, ModerationDecision
+from config.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERResult
 from pipeline.asr_service import ASRResult
 from pipeline.toxicity_service import ToxicityResult
 
 
-# ── Output contract ────────────────────────────────────────────────────────────
-
-# All possible moderation actions.
-ModerationAction = str  # "allow" | "warn" | "mask" | "mute" | "flag_for_review"
-
-ALLOWED_ACTIONS = ("allow", "warn", "mask", "mute", "flag_for_review")
+# ── Label sets ─────────────────────────────────────────────────────────────────
 
 _SAFE_LABELS = {"safe", "non-toxic", "non_toxic", "neither", "neutral"}
 
@@ -105,46 +100,6 @@ def _prob_toxic(toxicity_result: ToxicityResult) -> float:
     if label in _SAFE_LABELS:
         return max(0.0, min(1.0, 1.0 - toxicity_result.confidence))
     return max(0.0, min(1.0, toxicity_result.confidence))
-
-
-@dataclass
-class ModerationDecision:
-    """Complete, auditable output from the decision engine."""
-
-    action: ModerationAction
-    """Moderation action: allow | warn | mask | mute | flag_for_review."""
-
-    reason: str
-    """Human-readable explanation of the decision."""
-
-    fusion_score: float
-    """Combined emotion+toxicity score used to reach the decision (0–1)."""
-
-    # ── SER inputs ─────────────────────────────────────────────────────────────
-    emotion: str
-    emotion_confidence: float
-    ser_triggered: bool
-
-    # ── ASR inputs ─────────────────────────────────────────────────────────────
-    transcript: str
-    asr_success: bool
-    asr_fallback: bool
-
-    # ── Toxicity inputs ────────────────────────────────────────────────────────
-    toxicity_label: str
-    toxicity_confidence: float
-
-    # ── Audit metadata ─────────────────────────────────────────────────────────
-    session_id: str
-    timestamp: float = field(default_factory=time.time)
-
-    # ── Latency breakdown ──────────────────────────────────────────────────────
-    ser_latency_ms: float = 0.0
-    asr_latency_ms: float = 0.0
-    toxicity_latency_ms: float = 0.0
-    total_latency_ms: float = 0.0
-    start_chunk_idx: int = 0
-    end_chunk_idx: int = 0
 
 
 # ── Decision engine ────────────────────────────────────────────────────────────

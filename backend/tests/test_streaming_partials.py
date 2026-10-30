@@ -15,8 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.config import settings
-from app.inference_worker import (
+from config.settings import settings
+from services.inference_worker import (
     SessionInferenceWorker,
     UtteranceSegmenter,
     build_chunk_decision,

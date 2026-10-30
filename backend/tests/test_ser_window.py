@@ -11,11 +11,11 @@ import time
 
 import pytest
 
-from app.config import settings
-from app.inference_worker import InferenceJob, UtteranceSegmenter, asr_context_seconds, run_inference_job
+from config.settings import settings
+from services.inference_worker import InferenceJob, UtteranceSegmenter, asr_context_seconds, run_inference_job
 from pipeline.asr_service import MockASRService
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference, ser_analysis_audio
 from pipeline.toxicity_service import MockToxicityInference
 

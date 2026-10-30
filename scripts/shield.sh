@@ -64,7 +64,7 @@ DEMO_DIR="${SHIELD_DEMO_DIR:-$REPO_ROOT/datasets/raw/demo}"
 BUILDER="$SCRIPT_DIR/demo/build_caller_reel.py"
 
 # Demo profile: environment for the backend process started with --demo (and for
-# 'rehearse'). backend/.env and the defaults in config.py stay as measured (D15,
+# 'rehearse'). backend/.env and the defaults in config/settings.py stay as measured (D15,
 # D19). One entry per setting, "VAR=value|why"; add new demo settings here.
 DEMO_PROFILE=(
   "PIPELINE_ASR_FALLBACK=always|transcribe calm speech too, so a calmly spoken insult is caught (D16)"
@@ -72,7 +72,7 @@ DEMO_PROFILE=(
   "PIPELINE_TRANSCRIBE_ALL=true|every sentence appears in the Console's live transcript, clean ones too (D22)"
 )
 
-# Built-in defaults the backend refuses (backend/app/config.py).
+# Built-in defaults the backend refuses (backend/config/settings.py).
 DEFAULT_JWT="shield_jwt_secret_key_change_in_production"
 DEFAULT_AUTH="shield_secret"
 
@@ -296,7 +296,7 @@ demo_banner() {
   echo "┌──────────────────────────────────────────────────────────────────"
   echo "│ DEMO PROFILE ON: $1"
   for e in "${DEMO_PROFILE[@]}"; do printf '│   %-40s %s\n' "${e%%|*}" "${e#*|}"; done
-  echo "│ backend/.env and the defaults in backend/app/config.py are unchanged."
+  echo "│ backend/.env and the defaults in backend/config/settings.py are unchanged."
   echo "└──────────────────────────────────────────────────────────────────"
 }
 

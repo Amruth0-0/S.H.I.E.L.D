@@ -11,8 +11,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 
-from db.models import Base, User, Session, Decision, AuditLogEntry
-from db.crud import (
+from models.tables import Base, User, Session, Decision, AuditLogEntry
+from models.crud import (
     create_user,
     get_user_by_username,
     get_user_by_id,

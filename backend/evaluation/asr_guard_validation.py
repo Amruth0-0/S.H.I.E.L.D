@@ -61,7 +61,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from app.config import settings  # noqa: E402
+from config.settings import settings  # noqa: E402
 from pipeline.asr_guard import AsrGuardConfig, check_transcript  # noqa: E402
 
 SAMPLE_RATE = 16_000

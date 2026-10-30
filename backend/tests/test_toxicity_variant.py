@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings
+from config.settings import Settings
 from pipeline import factory
 
 factory._ensure_shield_models_importable()

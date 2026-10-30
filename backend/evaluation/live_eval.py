@@ -482,15 +482,15 @@ class ClipRun:
 async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
     """Replay ``pcm`` through the live path, as ``POST /sessions/{id}/analyze`` does.
 
-    Mirrors the loop in ``sessions/routes.py::analyze_audio`` minus persistence:
+    Mirrors the loop in ``controllers/sessions.py::analyze_audio`` minus persistence:
     250 ms frames with consecutive seqs → AudioChunker → VAD → run_inference_job,
     with the configured ASR segmenter (utterance windows by default) flushed
     on silence and at the end of the clip.
     """
-    from app.audio_buffer import RollingAudioBuffer  # noqa: PLC0415
-    from app.chunk_processor import AudioChunker  # noqa: PLC0415
-    from app.config import settings  # noqa: PLC0415
-    from app.inference_worker import (  # noqa: PLC0415
+    from services.audio_buffer import RollingAudioBuffer  # noqa: PLC0415
+    from services.chunk_processor import AudioChunker  # noqa: PLC0415
+    from config.settings import settings  # noqa: PLC0415
+    from services.inference_worker import (  # noqa: PLC0415
         InferenceJob,
         admit_request,
         asr_context_seconds,
@@ -500,7 +500,7 @@ async def run_clip(pipeline, pcm: bytes, session_id: str, vad=None) -> ClipRun:
         run_inference_job,
         should_emit,
     )
-    from app.vad import build_vad  # noqa: PLC0415
+    from services.vad import build_vad  # noqa: PLC0415
 
     vad = vad or build_vad()
     bps = settings.bytes_per_sample
@@ -602,7 +602,7 @@ def apply_gain(audio: np.ndarray, gain_db: float) -> np.ndarray:
 
 async def evaluate_clip(pipeline, ann: Annotation, audio: np.ndarray, vad=None, gain_db: float = 0.0) -> dict:
     """Run one clip through the live path and the two isolated text checks."""
-    from app.inference_worker import asr_input_audio  # noqa: PLC0415
+    from services.inference_worker import asr_input_audio  # noqa: PLC0415
 
     pcm = (np.clip(apply_gain(audio, gain_db), -1.0, 1.0) * 32767).astype("<i2").tobytes()
     session_id = f"live_eval_{uuid.uuid4().hex[:8]}"
@@ -1026,8 +1026,8 @@ async def evaluate(
 
 
 def build_report(records, issues, runtime, data_dir: Path, hardware: str, gain_db: float = 0.0) -> dict:
-    from app.config import settings  # noqa: PLC0415
-    from app.vad import vad_engine_name  # noqa: PLC0415
+    from config.settings import settings  # noqa: PLC0415
+    from services.vad import vad_engine_name  # noqa: PLC0415
 
     description = runtime.describe()
     config = asdict(runtime.pipeline.config) if runtime.pipeline is not None else {}

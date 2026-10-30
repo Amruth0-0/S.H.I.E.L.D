@@ -35,7 +35,7 @@ import type {
   NativeAudioWarning,
   NativePermissionState,
 } from '../types';
-import { parseNativeError } from './audioDeviceGuidance';
+import { parseNativeError } from '../utils/audioDeviceGuidance';
 
 // ─── Tauri Detection ─────────────────────────────────────────────────────────
 
