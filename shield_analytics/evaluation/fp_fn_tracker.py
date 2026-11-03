@@ -199,6 +199,33 @@ class FPFNTracker:
             df["reviewed_at"] = pd.to_datetime(df["reviewed_at"], utc=True)
         return df
 
+    def get_session_reviews(self, session_id: str) -> list[dict]:
+        """
+        Latest review of each reviewed decision in one session, oldest decision first.
+
+        Each dict has decision_id, reviewer, is_correct, correct_action, notes
+        and reviewed_at (ISO 8601, UTC).
+        """
+        query = text(
+            "SELECT r.decision_id, r.reviewer, r.is_correct, r.correct_action, r.notes, r.reviewed_at "
+            "FROM decision_reviews r JOIN decisions d ON d.id = r.decision_id "
+            "WHERE d.session_id = :session_id ORDER BY r.decision_id, r.id"
+        )
+        latest: dict[int, dict] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(query, {"session_id": session_id}).mappings():
+                # A raw query on SQLite returns the stored text, not a datetime.
+                reviewed_at = pd.to_datetime(row["reviewed_at"], utc=True) if row["reviewed_at"] else None
+                latest[row["decision_id"]] = {
+                    "decision_id": row["decision_id"],
+                    "reviewer": row["reviewer"],
+                    "is_correct": bool(row["is_correct"]),
+                    "correct_action": row["correct_action"],
+                    "notes": row["notes"],
+                    "reviewed_at": reviewed_at.isoformat() if reviewed_at is not None else None,
+                }
+        return list(latest.values())
+
     def compute_rates(self) -> dict:
         """
         Compute FP/FN rates from all reviewed decisions.

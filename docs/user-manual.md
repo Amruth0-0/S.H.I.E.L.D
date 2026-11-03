@@ -140,6 +140,7 @@ restart the app.
 | **Upload** (`/upload`) | Analyse a recorded file (≤ 25 MB, ≤ 120 s) through the same pipeline |
 | **History** (`/history`) | Past sessions; open one for its decisions and transcripts (`/sessions` links redirect here) |
 | **Analytics** (`/analytics`) | Emotion and toxicity trends across sessions |
+| **Review** (`/review`) | Check what the system did. **Needs review** lists masked, muted and flagged decisions from your recent sessions; mark each **Correct** or **False positive** (it should have been allowed), with an optional note. **All unreviewed** adds allowed decisions, which you can mark **False negative** and say what should have happened. Moderators and admins also see the false-positive / false-negative rates over every review and the dialect bias report. Admins see everyone's sessions; moderators and users see their own |
 | **Settings** (`/settings`) | Backend health, delay length, output device |
 
 **Status line** (top of the Live Console): **PROTECTED** only when the backend is

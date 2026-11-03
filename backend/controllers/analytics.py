@@ -1,7 +1,8 @@
 """REST API for the shield_analytics aggregation and evaluation code.
 
 Trends and summaries are scoped to the caller (admins see all); rates and bias
-reports need moderator or admin, and annotated transcripts need admin.
+reports need moderator or admin, and annotated transcripts need admin. A session's
+reviews (GET fp-fn/reviews) are readable by whoever may read the session.
 
 shield_analytics uses synchronous SQLAlchemy for pandas and notebooks, so its calls
 run in a thread executor to keep the event loop free.
@@ -20,6 +21,7 @@ from auth.permissions import (
     ROLE_ADMIN,
     ROLE_MODERATOR,
     can_modify_session,
+    can_read_session,
     require_role,
     scoped_user_id,
 )
@@ -34,6 +36,8 @@ from views.analytics import (
     _summary_row,
     ReviewRequest,
     ReviewResponse,
+    SessionReviewRow,
+    SessionReviewsResponse,
     FPFNRatesResponse,
     BiasReportResponse,
     BiasAnnotatedResponse,
@@ -261,6 +265,48 @@ async def submit_review(
         decision_id=review.decision_id,
         reviewer=review.reviewer,
         is_correct=review.is_correct,
+    )
+
+
+@router.get(
+    "/fp-fn/reviews",
+    response_model=SessionReviewsResponse,
+    summary="Reviews of one session's decisions",
+    description=(
+        "Return the latest human review of each reviewed decision in a session, "
+        "so a review queue can show what is already done. Readable by whoever "
+        "may read the session's decisions (owner or admin); otherwise 404."
+    ),
+)
+async def list_session_reviews(
+    session_id: str = Query(..., description="Session whose decisions' reviews to return."),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+) -> SessionReviewsResponse:
+    """Return the latest review per decision for one session."""
+    session = await crud.get_session_record(db, session_id)
+    if session is None or not can_read_session(current_user, session.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found.",
+        )
+    FPFNTracker = _analytics_attr("evaluation.fp_fn_tracker", "FPFNTracker")
+
+    def _load():
+        return FPFNTracker(_sync_db_url()).get_session_reviews(session_id)
+
+    try:
+        rows = await _run_sync(_load)
+    except Exception as exc:
+        logger.error("analytics/fp-fn/reviews (GET): %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load reviews.",
+        )
+
+    return SessionReviewsResponse(
+        session_id=session_id,
+        reviews=[SessionReviewRow(**row) for row in rows],
     )
 
 

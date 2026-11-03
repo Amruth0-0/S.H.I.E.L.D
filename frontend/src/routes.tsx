@@ -15,6 +15,7 @@ const UploadPage = lazy(() => import('./pages/UploadPage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
 const HistoryDetailPage = lazy(() => import('./pages/HistoryDetailPage'));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const ReviewPage = lazy(() => import('./pages/ReviewPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import NotFoundPage from './pages/NotFoundPage';
 
@@ -53,6 +54,9 @@ const AppRoutes: React.FC = () => {
 
             {/* Analytics */}
             <Route path="analytics" element={<AnalyticsPage />} />
+
+            {/* Human review of saved decisions (every role reviews its own sessions) */}
+            <Route path="review" element={<ReviewPage />} />
           </Route>
 
           {/* Settings */}

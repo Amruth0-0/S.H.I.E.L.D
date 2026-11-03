@@ -50,6 +50,7 @@ npx tsc --noEmit
 | `/analytics` | Analytics | Persisted totals, daily trend and top sessions (`/analytics/*`) plus live-feed charts |
 | `/sessions`, `/sessions/:id` | — | Redirect to `/history`, `/history/:id` (the old Sessions pages were removed) |
 | `/history` | History | Paginated past sessions and decisions (`/history/*`) |
+| `/review` | Review | Human review queue: mark saved decisions correct, false positive or false negative with a note (`POST /analytics/fp-fn/reviews`); moderators and admins also see FP/FN rates and the dialect bias report. Hidden in a guest demo |
 | `/settings` | Settings | Backend + model health (`GET /health`), delay buffer, output device, demo mode |
 
 ### Backend API shapes
@@ -62,6 +63,7 @@ the backend's response into the UI type, so pages never see raw shapes:
 | `GET/POST /sessions`, `GET /sessions/{id}` | `normaliseSession` (`api.service.ts`) | snake_case live stats (`session_id`, `created_at`, no event counts) → `Session`; unknown counts show as "—" |
 | `POST /sessions/{id}/analyze` | `moderationApi.uploadFile` | raw file body; refresh-on-401 like `apiFetch`; 413 / 415 / 503 mapped to actionable text (`uploadErrorMessage`) |
 | `GET /analytics/sessions/summary` | `normaliseSummaryRow` (`analytics.service.ts`) | pandas output: `total_decisions: null`, `is_active: 0/1`, `ended_at: "NaT"` |
+| `/history/sessions` + `/decisions`, `GET /analytics/fp-fn/reviews?session_id=` | `useReviewQueue.ts` | queue = the 20 most recent sessions the caller can read (admins: everyone's; moderators: their own, as `/history` allows) joined with each decision's latest review; a false positive is sent with `correct_action: "allow"`, a false negative with the action the reviewer picks |
 | `GET /health` | `modelServiceStates` (`useSystemStatus.ts`) | reads `pipeline.models.{ser,asr,toxicity}`; mock models show as Degraded |
 | `GET /health` | `parseEngineConfig` (`useHealthCheck.ts`) | reads `pipeline.config` **if present** (not sent yet) for Settings → Decision Rules; without it the defaults are shown and labelled as such |
 
@@ -182,7 +184,7 @@ Demo mode simulates the entire pipeline without a running backend.
 - Click **Try Live Demo** on the home page, **or**
 - Go to `/settings` → Demo Mode → **Launch Demo**
 
-Without an account, History, Analytics and Sessions show a "sign in" page
+Without an account, History, Analytics, Review and Sessions show a "sign in" page
 (`components/Auth/RequiresAccount.tsx`) instead of calling the API, and the
 Console's text analysis is off (it needs the real models). Demo Mode survives a
 reload of the window (`sessionStorage` key `shield_demo`); the script restarts.
@@ -292,7 +294,7 @@ cd src-tauri && cargo test   # native shell tests
 ```
 
 Bundle: Login, Home and the Live Console are in the main chunk (~306 kB,
-95 kB gzip); Dashboard, Upload, History, Analytics and Settings load on first
+95 kB gzip); Dashboard, Upload, History, Analytics, Review and Settings load on first
 visit (`React.lazy` in `routes.tsx`), and recharts comes with them.
 
 Test coverage worth knowing: WebSocket reconnect and token refresh
