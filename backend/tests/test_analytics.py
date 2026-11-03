@@ -59,7 +59,7 @@ def _make_temp_db():
     Create a temporary SQLite file, initialise all required tables, and return
     (engine, db_url, tmp_path) where the caller must delete tmp_path on teardown.
     """
-    from db.models import Base
+    from models.tables import Base
     from shield_analytics.evaluation.fp_fn_tracker import _ReviewBase
 
     tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

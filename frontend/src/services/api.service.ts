@@ -34,7 +34,7 @@ async function request<T>(
 // ─── Session shape ───────────────────────────────────────────────────────────
 
 /**
- * The /sessions endpoints (backend/routes/status.py) return snake_case live
+ * The /sessions endpoints (backend/controllers/status.py) return snake_case live
  * stats — `session_id`, `created_at`, `is_active`, no event counts — while
  * the UI uses `Session`. Missing counts are 0; a missing start time is
  * derived from `duration_seconds` (live list) or left as now.

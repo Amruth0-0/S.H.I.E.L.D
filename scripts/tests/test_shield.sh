@@ -271,7 +271,7 @@ shield solo --demo --dry-run
 check "solo --demo exits 0"          code 0
 check "demo banner"                  has "DEMO PROFILE ON"
 check "banner lists fallback"        has "PIPELINE_ASR_FALLBACK=always"
-check "banner says .env unchanged"   has "backend/.env and the defaults in backend/app/config.py are unchanged"
+check "banner says .env unchanged"   has "backend/.env and the defaults in backend/config/settings.py are unchanged"
 check "demo env on backend only"     has "env HF_HUB_OFFLINE=1 PIPELINE_ASR_FALLBACK=always PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true PIPELINE_TRANSCRIBE_ALL=true setsid venv/bin/uvicorn"
 check "banner lists live transcript" has "PIPELINE_TRANSCRIBE_ALL=true"
 check "app has no demo env"          hasnt "PIPELINE_ASR_FALLBACK=always setsid npm"

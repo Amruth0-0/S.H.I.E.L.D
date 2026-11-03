@@ -1,11 +1,7 @@
-"""
-factory.py
-──────────
-Builds the process-wide ModerationPipeline from settings and records which
+"""Builds the process-wide ModerationPipeline from settings and records which
 models actually loaded, so readiness is visible via ``GET /health``.
 
 Modes (``PIPELINE_MODE``)
-─────────────────────────
 - ``real`` (default): SER v2 (single-file ONNX), Whisper, DistilBERT toxicity.
   A model that fails to load is reported with its error and the runtime is
   marked not ready — there is no silent fallback to a mock.
@@ -28,9 +24,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from app.config import Settings, settings as global_settings
-from app.logger import logger
-from app.vad import vad_engine_name
+from config.settings import Settings, settings as global_settings
+from utils.logger import logger
+from services.vad import vad_engine_name
 from pipeline.asr_service import (
     ASRService,
     FasterWhisperASRService,
@@ -38,7 +34,7 @@ from pipeline.asr_service import (
     WhisperASRService,
 )
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference, RealSERInference, SERInference
 from pipeline.toxicity_service import MockToxicityInference, RealToxicityInference, ToxicityInference
 

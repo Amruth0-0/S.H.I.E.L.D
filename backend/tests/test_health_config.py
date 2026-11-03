@@ -13,9 +13,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings, settings
+from config.settings import Settings, settings
 from app.main import app
-from app.vad import vad_engine_name
+from services.vad import vad_engine_name
 from pipeline import factory
 
 EXPECTED_KEYS = {

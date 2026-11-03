@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.moderation_events import moderation_event_payload, toxicity_score
+from views.moderation_events import moderation_event_payload, toxicity_score
 
 
 @pytest.mark.parametrize(

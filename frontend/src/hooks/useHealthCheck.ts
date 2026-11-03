@@ -1,27 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { healthApi } from '../services/api.service';
+import type { EngineConfig } from '../types';
 
 const POLL_INTERVAL_MS = 15_000;
-
-/**
- * Engine settings the backend reports as /health `pipeline.config`
- * (backend/pipeline/factory.py `engine_config`; shown in SettingsPage "Decision Rules").
- */
-export interface EngineConfig {
-  toxicityModel?: string;
-  asrFallback?: string;
-  /** Live transcript mode (`PIPELINE_TRANSCRIBE_ALL`, D22): every utterance is transcribed. */
-  transcribeAll?: boolean;
-  /** Streaming partial transcripts (`PIPELINE_PARTIAL_ASR`, D23): off | triggered | all. */
-  partialAsr?: string;
-  toxicityThreshold?: number;
-  offensiveThreshold?: number;
-  fusionMuteThreshold?: number;
-  fusionMaskThreshold?: number;
-  toxicMaskIgnoresEmotion?: boolean;
-  /** Voice-activity engine: `webrtc`, `energy_adaptive` or `energy_fixed` (D21 backends). */
-  vadEngine?: string;
-}
 
 export interface HealthState {
   isOnline: boolean;

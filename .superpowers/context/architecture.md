@@ -274,7 +274,7 @@ Should NOT own
 # Communication Flow
 
 Communication follows a one-way pipeline per WebSocket session
-(`backend/app/inference_worker.py`, `backend/pipeline/moderation_pipeline.py`).
+(`backend/services/inference_worker.py`, `backend/pipeline/moderation_pipeline.py`).
 
 ```mermaid
 flowchart TD
@@ -309,12 +309,23 @@ No module should directly bypass another layer.
 
 # Backend Architecture
 
-The backend follows a layered architecture.
+The backend follows an MVC layout with a service layer.
+
+| Layer | Folder | Holds |
+|-------|--------|-------|
+| Config | `config/` | `settings.py`, `pipeline_config.py` |
+| Model | `models/` | `ModerationDecision` record, database tables, session, CRUD, retention |
+| View | `views/` | Request/response schemas and WebSocket payloads |
+| Controller | `controllers/` | REST and WebSocket endpoints |
+| Service | `services/`, `pipeline/`, `auth/` | Streaming, moderation pipeline, auth helpers |
+| Utils | `utils/` | Logger, audio level |
+
+`app/main.py` only builds the FastAPI app. WebSocket database writes live in
+`services/session_store.py` and the shield_analytics loader in
+`services/analytics_bridge.py`. Known gap: some endpoint functions
+(`websocket_audio_endpoint`, `analyze_audio`) still orchestrate work directly.
 
 ```text
-API Routes
-      │
-      ▼
 Controllers
       │
       ▼
@@ -327,7 +338,7 @@ ML Interface
 Decision Engine
 ```
 
-### Routes
+### Controllers
 
 Responsible only for:
 
@@ -365,7 +376,6 @@ Directory layout:
 ```text
 backend/pipeline/
     __init__.py
-    pipeline_config.py      — All tunable thresholds and weights (reads from Settings)
     ser_service.py          — SERInference ABC + MockSERInference + RealSERInference (SER v2 adapter)
     asr_service.py          — ASRService ABC + MockASRService + WhisperASRService
     asr_guard.py            — Hallucination guard on Whisper output (repeats, compression, log-prob, no-speech)
@@ -375,6 +385,8 @@ backend/pipeline/
     factory.py              — Builds the process-wide pipeline from Settings; per-model load status
     latency_logger.py       — [LATENCY] JSON record per decision
 ```
+
+Tunable thresholds and weights are in `backend/config/pipeline_config.py` (reads from Settings).
 
 Pipeline wiring (`pipeline/factory.py`):
 
@@ -417,9 +429,9 @@ if runtime.ready:
 
 ### Live WebSocket Moderation
 
-`app/websocket.py` keeps the receive loop free of inference.  Each speech
+`controllers/websocket.py` keeps the receive loop free of inference.  Each speech
 chunk (after VAD) becomes an `InferenceJob` on a bounded per-session queue
-drained by a `SessionInferenceWorker` (`app/inference_worker.py`); a pause of
+drained by a `SessionInferenceWorker` (`services/inference_worker.py`); a pause of
 `PIPELINE_UTTERANCE_END_SILENCE_SECONDS` is enqueued as one non-speech marker
 (`submit_silence`) so the worker sees utterance ends in stream order:
 
@@ -492,14 +504,14 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
 
 ### Persistence Module (Phase 2)
 
-The `backend/db/` package implements the relational persistence layer added in Phase 2.
+The `backend/models/` package implements the relational persistence layer added in Phase 2.
 
 Directory layout:
 
 ```text
-backend/db/
+backend/models/
     __init__.py
-    models.py       — SQLAlchemy 2.x ORM models (User, Session, AudioSegment, Decision, AuditLogEntry)
+    tables.py       — SQLAlchemy 2.x ORM models (User, Session, AudioSegment, Decision, AuditLogEntry)
     session.py      — Async engine, AsyncSessionLocal factory, get_db() FastAPI dependency, init_db()
     crud.py         — All async CRUD operations and persist_moderation_event() transactional helper
 ```
@@ -514,7 +526,7 @@ Key design properties:
 - Raw PCM audio is NOT stored — only derived scores, transcripts, and decision metadata.
 - Transcripts are never logged at INFO (length + SHA-256 prefix only; text at DEBUG with
   `LOG_TRANSCRIPTS=true`). `TRANSCRIPT_RETENTION_DAYS` (default off) blanks older transcripts in
-  `decisions` and their audit payloads at startup / `python -m db.retention` (`db/retention.py`).
+  `decisions` and their audit payloads at startup / `python -m models.retention` (`models/retention.py`).
 
 Migration workflow (PostgreSQL / cloud):
 
@@ -539,8 +551,9 @@ backend/auth/
     jwt_handler.py  — create_access_token(), create_refresh_token(), decode_token(), FastAPI dependencies
     permissions.py  — roles, require_role() dependency, session ownership rules
     rate_limit.py   — in-memory failed-login lockout (per username and client IP)
-    routes.py       — POST /auth/register, POST /auth/login, POST /auth/refresh
 ```
+
+The endpoints `POST /auth/register`, `/auth/login` and `/auth/refresh` are in `backend/controllers/auth.py`.
 
 Token strategy:
 
@@ -548,7 +561,7 @@ Token strategy:
 - Refresh token: 7-day lifetime, used to obtain a new access token.
 - Both signed with HS256 using `JWT_SECRET_KEY` from application settings.
 - WebSocket connections (`/ws` and `/ws/audio/{session_id}`) authenticate with the access token as `?token=` query parameter.
-  uvicorn would print that URL on every connect, so `app/logger.py` (`TokenRedactionFilter`, installed by
+  uvicorn would print that URL on every connect, so `utils/logger.py` (`TokenRedactionFilter`, installed by
   `app/main.py` on `uvicorn.access` and `uvicorn.error`) logs it as `token=***`.
 - The legacy static `AUTH_SECRET_TOKEN` is accepted on WebSockets only when `DEBUG=true` and `ALLOW_STATIC_WS_TOKEN=true` (dev-only, off by default).
 
@@ -586,15 +599,8 @@ See `backend/docs/retention_and_auth_policy.md` for the full auth scope decision
 
 ### History Query Module (Phase 2)
 
-The `backend/history/` package exposes the retrieval API consumed by the analytics dashboard.
-
-Directory layout:
-
-```text
-backend/history/
-    __init__.py
-    routes.py       — GET/DELETE /history/sessions and /history/sessions/{id}/decisions
-```
+`backend/controllers/history.py` exposes the retrieval API consumed by the analytics dashboard;
+its schemas are in `backend/views/history.py`.
 
 Endpoints:
 
@@ -612,16 +618,12 @@ All endpoints require a valid JWT Bearer token and apply the ownership rules abo
 
 ### Sessions API Module
 
-The `backend/sessions/` package serves per-session events and offline
+`backend/controllers/sessions.py` serves per-session events and offline
 analysis in the frontend's `ModerationEvent` vocabulary
 (`frontend/src/services/api.service.ts`).
 
-```text
-backend/sessions/
-    __init__.py
-    audio_file.py   — Upload decoding (soundfile: WAV/FLAC/MP3 → 16 kHz mono s16le; raw PCM passthrough)
-    routes.py       — /sessions/{id}/events, /analyze, /analyze-text
-```
+Upload decoding (soundfile: WAV/FLAC/MP3 → 16 kHz mono s16le; raw PCM passthrough)
+is in `backend/services/audio_file.py`; schemas are in `backend/views/sessions.py`.
 
 ```http
 GET    /sessions/{session_id}/events        — Persisted decisions as ModerationEvents, oldest first
@@ -634,21 +636,13 @@ decisions to a session owned by the caller (created on first use; another
 user's session is 404). Uploads are capped at `MAX_UPLOAD_BYTES` (25 MB,
 exempt from the 2 MB `MAX_REQUEST_BODY_BYTES`) and `MAX_UPLOAD_AUDIO_SECONDS`
 (120 s); undecodable audio is 415; unloaded models are 503. Session
-create/list/end live in `backend/routes/status.py` (`/sessions`).
+create/list/end live in `backend/controllers/status.py` (`/sessions`).
 
 ---
 
 ### Analytics API Module (Phase 2)
 
-The `backend/analytics/` package exposes the aggregation and evaluation pipeline via REST endpoints consumed by the dashboard and the research reporting workflow.
-
-Directory layout:
-
-```text
-backend/analytics/
-    __init__.py
-    routes.py       — GET /analytics/trends/* and /analytics/fp-fn/* and /analytics/bias/*
-```
+`backend/controllers/analytics.py` exposes the aggregation and evaluation pipeline via REST endpoints consumed by the dashboard and the research reporting workflow; schemas are in `backend/views/analytics.py`.
 
 Endpoints:
 
@@ -772,6 +766,9 @@ types/
 utils/
 assets/
 ```
+
+In MVC terms: `services/` and `types/` are the model layer, `pages/` and `components/` the
+views, and `hooks/` and `context/` the controllers. Pure helpers live in `utils/`.
 
 Business logic should remain inside hooks or services.
 

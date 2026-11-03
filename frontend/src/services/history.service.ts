@@ -3,7 +3,7 @@
  * ──────────────────
  * Typed wrappers for the history REST API.
  *
- * Backend contract (confirmed from history/routes.py):
+ * Backend contract (confirmed from controllers/history.py):
  *   GET    /history/sessions                           → PaginatedSessionsResponse
  *   GET    /history/sessions/{id}                      → SessionDetailResponse
  *   GET    /history/sessions/{id}/decisions            → PaginatedDecisionsResponse

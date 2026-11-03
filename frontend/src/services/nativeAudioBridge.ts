@@ -1,31 +1,6 @@
 /**
- * nativeAudioBridge.ts
- *
- * Typed abstraction over the Tauri IPC bridge for native audio capture.
- *
- * The Native Shell module (src-tauri/) owns raw audio capture (mic and
- * system-audio loopback). This service is the frontend's contract with it.
- *
- * In the Tauri webview, calls are forwarded to real Tauri commands.
- * In plain-browser dev mode (no window.__TAURI__), a no-op stub is used so
- * the rest of the UI does not crash.
- *
- * Expected Tauri commands (defined in the native shell):
- *   - request_audio_permission(source: AudioSource) → NativePermissionState
- *   - start_audio_capture(source: AudioSource, outputDevice?: string) → void
- *   - stop_audio_capture()                           → void
- *   - get_audio_devices()                            → string[]
- *   - get_output_devices()                           → string[]
- *   - register_moderation_decision / set_playback_config — see
- *     chunkDecisionBridge.ts and playbackConfig.ts
- *
- * Expected Tauri events emitted by the native shell:
- *   - audio_chunk   → AudioChunkPayload
- *   - capture_error   → { code: NativeAudioErrorCode, message: string }
- *   - capture_warning → { code: NativeAudioWarningCode, message: string }
- *
- * A start failure rejects start_audio_capture with "<code>: <message>"
- * (see audioDeviceGuidance.parseNativeError).
+ * Typed wrapper over the Tauri IPC commands and events for native audio capture.
+ * In plain-browser dev (no window.__TAURI__) a no-op stub keeps the UI working.
  */
 
 import type {
@@ -35,7 +10,7 @@ import type {
   NativeAudioWarning,
   NativePermissionState,
 } from '../types';
-import { parseNativeError } from './audioDeviceGuidance';
+import { parseNativeError } from '../utils/audioDeviceGuidance';
 
 // ─── Tauri Detection ─────────────────────────────────────────────────────────
 

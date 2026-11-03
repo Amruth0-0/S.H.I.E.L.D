@@ -19,16 +19,19 @@ Pipeline details: [`PIPELINE_MAP.md`](../PIPELINE_MAP.md) and
 
 ```text
 backend/
-├── app/            FastAPI entrypoint (main.py), settings (config.py), logging,
-│                   WebSocket audio stream, chunker, VAD, per-session inference worker
+├── app/            FastAPI entrypoint (main.py)
+├── config/         settings.py (env settings), pipeline_config.py (thresholds and weights)
+├── models/         decision.py (ModerationDecision), tables.py (SQLAlchemy), session.py,
+│                   crud.py, retention.py
+├── views/          request/response schemas and WebSocket payloads, one module per API area
+├── controllers/    REST and WebSocket endpoints: auth, analytics, history, sessions,
+│                   health, moderation, status, websocket
+├── services/       chunker, VAD, audio buffer, per-session inference worker, session
+│                   manager, upload decoding, WebSocket DB writes, analytics loader
 ├── pipeline/       moderation pipeline, SER / ASR / toxicity adapters, decision engine,
 │                   factory (builds the real or mock runtime, reports /health readiness)
-├── auth/           JWT, password hashing, roles, login rate limiting, /auth routes
-├── db/             SQLAlchemy models, CRUD, async session, transcript retention
-├── routes/         /health, /status, /sessions (live), /moderation
-├── sessions/       /sessions/{id}/analyze (audio file upload)
-├── history/        /history (stored sessions and decisions)
-├── analytics/      /analytics (summaries, trends, FP/FN, bias)
+├── auth/           JWT, password hashing, roles, login rate limiting
+├── utils/          logger.py, audio_level.py
 ├── evaluation/     offline latency / intercept evaluation scripts
 ├── alembic/        migrations (PostgreSQL); SQLite tables are created at startup
 ├── docs/           retention_and_auth_policy.md
@@ -54,7 +57,7 @@ settings in effect (`pipeline.config`). Swagger UI is at
 ## Configuration
 
 All settings are environment variables (or `backend/.env`), defined in
-[`app/config.py`](app/config.py) and documented in [`.env.example`](.env.example).
+[`config/settings.py`](config/settings.py) and documented in [`.env.example`](.env.example).
 The ones most often changed:
 
 | Variable | Default | Purpose |
@@ -107,7 +110,7 @@ database. Tests needing real model weights skip when they are absent;
 
 ```bash
 # Blank transcripts older than TRANSCRIPT_RETENTION_DAYS (also runs at startup)
-PYTHONPATH=..:. venv/bin/python -m db.retention
+PYTHONPATH=..:. venv/bin/python -m models.retention
 
 # PostgreSQL schema migrations
 venv/bin/alembic upgrade head

@@ -18,7 +18,7 @@ import pytest
 import logging
 
 from pipeline.decision_engine import DecisionEngine, ModerationDecision
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import SERResult
 from pipeline.asr_service import ASRResult
 from pipeline.toxicity_service import ToxicityResult
@@ -551,7 +551,7 @@ class TestConfigurableThresholds:
             PipelineConfig(**kwargs)
 
     def test_settings_feed_pipeline_config(self, tmp_path):
-        from app.config import Settings
+        from config.settings import Settings
         from pipeline.factory import build_pipeline_config
 
         cfg = Settings(
@@ -568,7 +568,7 @@ class TestConfigurableThresholds:
 
     def test_thresholds_file_fusion_theta_sets_mute_threshold(self, tmp_path):
         import json
-        from app.config import Settings
+        from config.settings import Settings
         from pipeline.factory import build_pipeline_config
 
         path = tmp_path / "thresholds.json"
@@ -578,7 +578,7 @@ class TestConfigurableThresholds:
         assert config.mask_fusion_threshold <= config.mute_fusion_threshold
 
     def test_missing_thresholds_file_keeps_setting(self, tmp_path):
-        from app.config import Settings
+        from config.settings import Settings
         from pipeline.factory import build_pipeline_config
 
         cfg = Settings(

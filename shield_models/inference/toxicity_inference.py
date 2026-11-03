@@ -1,7 +1,4 @@
-"""
-toxicity_inference.py
-=====================
-S.H.I.E.L.D. Toxicity Classification Production Inference Wrapper.
+"""S.H.I.E.L.D. Toxicity Classification Production Inference Wrapper.
 
 Follows S.H.I.E.L.D. ML Inference Template (.superpowers/templates/ml-inference-model.md).
 Scores text transcripts with the exported DistilBERT classifier via ONNX Runtime.

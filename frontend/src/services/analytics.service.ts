@@ -1,7 +1,7 @@
 /**
  * analytics.service.ts
  * ────────────────────
- * Typed wrappers for the analytics REST API (backend/analytics/routes.py).
+ * Typed wrappers for the analytics REST API (backend/controllers/analytics.py).
  * Results are scoped to the caller's own sessions (admins: everything).
  *
  *   GET /analytics/trends/totals     → ActionTotalsResult

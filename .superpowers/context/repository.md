@@ -74,14 +74,16 @@ Example structure
 ```text
 backend/
 
-app/
-api/
-services/
-models/
-schemas/
-core/
-utils/
-websocket/
+app/            FastAPI entrypoint
+config/         settings and pipeline thresholds
+models/         database tables and data access
+views/          request/response schemas, WebSocket payloads
+controllers/    REST and WebSocket endpoints
+services/       audio streaming and session services
+pipeline/       moderation pipeline and decision engine
+auth/           auth helpers
+utils/          logger, audio level
+evaluation/     offline evaluation scripts
 tests/
 ```
 

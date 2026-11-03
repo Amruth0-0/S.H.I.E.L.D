@@ -1,5 +1,4 @@
-"""
-Moderation action names as the analytics code counts them.
+"""Moderation action names as the analytics code counts them.
 
 The decision engine stores ``flag_for_review`` (ASR failed, a human should
 check), while every aggregation, chart and FP/FN bucket here uses the short

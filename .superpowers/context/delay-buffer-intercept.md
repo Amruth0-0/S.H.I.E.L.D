@@ -185,7 +185,7 @@ CLI script to evaluate intercept effectiveness from a JSONL events file.
 
 # IPC Contract (decision feedback)
 
-Decisions flow backend → webview → shell. The backend's per-session inference worker (`backend/app/inference_worker.py`) emits a `chunk_decision` WS message once a decision is ready (asynchronously — `chunk_processed` only acknowledges a window's own seq range and carries no action):
+Decisions flow backend → webview → shell. The backend's per-session inference worker (`backend/services/inference_worker.py`) emits a `chunk_decision` WS message once a decision is ready (asynchronously — `chunk_processed` only acknowledges a window's own seq range and carries no action):
 
 ```json
 { "type": "chunk_decision", "chunk_id": "…", "session_id": "…",

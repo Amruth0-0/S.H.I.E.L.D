@@ -3,7 +3,7 @@ test_log_redaction.py
 ─────────────────────
 The /ws/audio JWT arrives as ``?token=<JWT>`` and must never reach the server
 log: uvicorn prints WebSocket handshakes on ``uvicorn.error`` and HTTP
-request lines on ``uvicorn.access`` (app/logger.py, TokenRedactionFilter).
+request lines on ``uvicorn.access`` (utils/logger.py, TokenRedactionFilter).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from uvicorn.config import LOGGING_CONFIG
 from uvicorn.logging import AccessFormatter
 
 import app.main  # noqa: F401 — installs the filter at import time
-from app.logger import TokenRedactionFilter, install_token_redaction, redact_tokens
+from utils.logger import TokenRedactionFilter, install_token_redaction, redact_tokens
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.c2lnbmF0dXJl"
 

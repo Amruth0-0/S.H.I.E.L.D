@@ -5,10 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from app.config import settings
-from app.inference_worker import asr_input_audio
-from app.vad import WEBRTCVAD_AVAILABLE, AdaptiveEnergyGate, VoiceActivityDetector, build_vad, vad_engine_name
-from pipeline.audio_level import active_rms, normalize_level
+from config.settings import settings
+from services.inference_worker import asr_input_audio
+from services.vad import WEBRTCVAD_AVAILABLE, AdaptiveEnergyGate, VoiceActivityDetector, build_vad, vad_engine_name
+from utils.audio_level import active_rms, normalize_level
 
 SR = 16_000
 

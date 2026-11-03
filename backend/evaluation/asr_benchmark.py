@@ -157,7 +157,7 @@ def _load_average() -> str:
 
 
 async def benchmark(args) -> dict:
-    from app.config import settings  # noqa: PLC0415
+    from config.settings import settings  # noqa: PLC0415
     from evaluation.decision_latency import _hardware, load_wav  # noqa: PLC0415
     from pipeline.asr_guard import AsrGuardConfig  # noqa: PLC0415
 

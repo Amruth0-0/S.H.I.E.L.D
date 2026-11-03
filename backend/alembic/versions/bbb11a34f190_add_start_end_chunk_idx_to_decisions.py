@@ -7,7 +7,7 @@ Create Date: 2026-10-07
 Adds ``start_chunk_idx`` / ``end_chunk_idx`` to the decisions table so the
 model introduced in ddd3e3d is actually represented in the migrated schema.
 No ``duration_ms`` column exists on the model — verified via
-``git grep duration_ms`` and ``git show ddd3e3d -- backend/db/models.py`` —
+``git grep duration_ms`` and ``git show ddd3e3d -- backend/models/tables.py`` —
 so there is nothing to migrate for it.
 """
 from typing import Sequence, Union

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from app.config import Settings, settings
+from config.settings import Settings, settings
 from pipeline import factory
 from pipeline.asr_guard import AsrGuardConfig, check_transcript
 from pipeline.asr_service import FasterWhisperASRService

@@ -630,7 +630,7 @@ data and counterfactual identity-term augmentation (the D18 plan), and accept it
 it passes both gates.
 
 **Not carried over from the fork branch.** The branch started from PR #37, so its edits
-to the backend (`config.py`, `main.py`, `websocket.py`, `asr_service.py`,
+to the backend (`config/settings.py`, `main.py`, `websocket.py`, `asr_service.py`,
 `decision_engine.py`, `moderation_pipeline.py`, `pipeline_config.py`, `toxicity_service.py`,
 `model_loader.py` and their tests) predate PRs #41–#73. `main` already covers them:
 faster-whisper (D13), warm model loading in `factory.py`, and the calibration hooks. Its
@@ -645,7 +645,7 @@ the teammate's fork, to spare the team's LFS quota.
 ## D21. Quiet speech: WebRTC VAD, adaptive energy fallback
 
 **Problem.** During manual testing, speech reached SER and Whisper only when
-the presenter shouted. `webrtcvad` was not installed, so `app/vad.py` silently
+the presenter shouted. `webrtcvad` was not installed, so `services/vad.py` silently
 used its fallback: chunk RMS ≥ 0.015 (≈ −36 dBFS). The demo headset peaks around
 0.008 at 100% gain, so the backend heard nothing. Every result before D21 was
 measured with that fallback.

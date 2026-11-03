@@ -318,7 +318,7 @@ def test_coverage_counts_clean_transcripts_only_in_live_transcript_mode():
 
 
 def test_run_clip_follows_legacy_asr_debounce(monkeypatch):
-    from app.config import settings
+    from config.settings import settings
 
     monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "debounce")
     pcm = (_tone(3.0) * 32767).astype("<i2").tobytes()

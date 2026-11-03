@@ -21,7 +21,7 @@ $ReadyTimeout = if ($env:SHIELD_READY_TIMEOUT) { [int]$env:SHIELD_READY_TIMEOUT 
 $OnWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
 $VbCablePage = 'https://vb-audio.com/Cable/'
 
-# Built-in defaults the backend refuses (backend/app/config.py).
+# Built-in defaults the backend refuses (backend/config/settings.py).
 $DefaultJwt = 'shield_jwt_secret_key_change_in_production'
 $DefaultAuth = 'shield_secret'
 

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useAudioStreamContext } from '../../context/AudioStreamContext';
 import { isTauri } from '../../services/nativeAudioBridge';
-import { nativeErrorGuidance } from '../../services/audioDeviceGuidance';
+import { nativeErrorGuidance } from '../../utils/audioDeviceGuidance';
 import type { AudioSource, NativeAudioError, NativeAudioWarning } from '../../types';
 import Loader from '../Loader';
 

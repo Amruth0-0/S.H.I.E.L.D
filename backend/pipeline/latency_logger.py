@@ -1,7 +1,4 @@
-"""
-latency_logger.py
-─────────────────
-Structured per-stage latency logger for the S.H.I.E.L.D. moderation pipeline.
+"""Structured per-stage latency logger for the S.H.I.E.L.D. moderation pipeline.
 
 Every time a moderation decision is produced, a LatencyRecord is written to
 the standard logger under the [LATENCY] prefix.  These records can be
@@ -22,7 +19,7 @@ import time
 import typing
 
 from pipeline.decision_engine import ModerationDecision
-from app.logger import logger
+from utils.logger import logger
 
 
 @dataclasses.dataclass

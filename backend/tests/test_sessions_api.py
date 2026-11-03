@@ -21,9 +21,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import settings
+from config.settings import settings
 from app.main import app
-from app.session_manager import session_manager
+from services.session_manager import session_manager
 from auth.jwt_handler import create_access_token
 from pipeline import factory
 from pipeline.asr_service import MockASRService

@@ -1,47 +1,15 @@
-//! Audio capture — IPC commands for starting and stopping native audio capture.
+//! Audio capture: IPC commands that start and stop native capture.
 //!
-//! # Design
-//! Audio capture runs on a dedicated OS thread (spawned by `cpal`).
-//! The capture thread emits `audio_chunk` Tauri events to the webview at a
-//! 250 ms cadence so the frontend can stream binary PCM frames to the
-//! FastAPI WebSocket without changing the backend protocol.
+//! Capture runs on a `cpal` OS thread and emits `audio_chunk` events every 250 ms
+//! (16 kHz, mono, 16-bit PCM, 8 000 bytes; matches backend/config/settings.py).
+//! Other device formats are converted by `audio::dsp::FrameAssembler`.
 //!
-//! # Chunk Contract (matches backend/app/config.py)
-//! | Property      | Value                  |
-//! |---------------|------------------------|
-//! | Sample rate   | 16 000 Hz              |
-//! | Channels      | 1 (mono, downmixed)    |
-//! | Bit depth     | 16-bit PCM signed      |
-//! | Chunk window  | 250 ms                 |
-//! | Chunk bytes   | 16 000 * 0.25 * 2 = 8 000 |
+//! Events: `audio_chunk`, `capture_error` (capture stopped) and `capture_warning`
+//! (running with a fallback). Start failures reject with `"<code>: <message>"`.
 //!
-//! Devices that do not run at 16 kHz mono i16 (e.g. 48 kHz stereo f32) are
-//! downmixed and resampled by `audio::dsp::FrameAssembler`; playback is
-//! resampled back to the output device's native format.
-//!
-//! # IPC Events emitted
-//! - `audio_chunk`     → `AudioChunkPayload`
-//! - `capture_error`   → `CaptureErrorPayload` (capture stopped or broke)
-//! - `capture_warning` → `CaptureErrorPayload` (capture runs, but with a
-//!   fallback the user should know about, e.g. no loopback device)
-//!
-//! Failures before capture starts reject `start_audio_capture` with
-//! `"<code>: <message>"` instead (see `audio::guidance`). All messages are
-//! actionable and name the virtual-device setup for the OS.
-//!
-//! # Binary Frame Contract (native shell → backend)
-//! Each binary PCM frame sent over the webview WebSocket is prefixed with a
-//! little-endian uint32 sequence number (`seq`) identifying the 250 ms shell
-//! chunk — the webview packs it in before forwarding to the backend.
-//!
-//!   | uint32 seq LE (4 B) | 16 kHz i16 mono PCM payload |
-//!
-//! # Index Contract
-//! `seq` is 0-based and is the chunk's slot in the `DelayBuffer`: it is
-//! assigned by the `PlaybackPipeline` under the same lock that buffers the
-//! chunk, and it is never rewound (not on WS reconnect, not on stop/start),
-//! so a decision for `[start_chunk_idx, end_chunk_idx]` (inclusive) always
-//! names exactly the buffered audio it was computed from.
+//! The webview prefixes each frame with a little-endian uint32 `seq`. `seq` is the
+//! chunk's `DelayBuffer` slot, assigned under the buffering lock and never rewound,
+//! so a decision's chunk range always names the audio it was computed from.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};

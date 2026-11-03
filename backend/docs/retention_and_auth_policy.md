@@ -105,13 +105,13 @@ Phase 2 analytics (Issue #10) and the historical dashboard (Issue #11) require a
 
 Set `TRANSCRIPT_RETENTION_DAYS=<N>` (integer ≥ 1) in `backend/.env`. Transcripts of decisions created more than *N* days ago are replaced with an empty string — in the `decisions` row and in the `transcript` field of its `moderation_decision` audit payload. Everything else in the row stays.
 
-The purge (`db/retention.py`) runs:
+The purge (`models/retention.py`) runs:
 
 - at every server startup, before models load (logged as `[Retention] … blanked: X decision(s), Y audit entr(y/ies)`);
 - on demand, e.g. from a cron job on a long-running machine:
 
   ```bash
-  cd backend && PYTHONPATH=..:. venv/bin/python -m db.retention
+  cd backend && PYTHONPATH=..:. venv/bin/python -m models.retention
   ```
 
 Code can call `purge_expired_transcripts(db, retention_days)` directly; it is idempotent and the caller commits.

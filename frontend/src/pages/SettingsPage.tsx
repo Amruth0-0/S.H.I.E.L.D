@@ -21,7 +21,7 @@ import {
   saveOutputDevice,
 } from '../services/playbackConfig';
 import { isTauri, nativeAudioBridge } from '../services/nativeAudioBridge';
-import { detectPlatform, virtualDeviceSetup } from '../services/audioDeviceGuidance';
+import { detectPlatform, virtualDeviceSetup } from '../utils/audioDeviceGuidance';
 
 // Settings that no longer exist; removed from storage once.
 const STALE_KEYS = ['shield_thresholds', 'shield_prefer_system_audio', 'shield_auto_start'];

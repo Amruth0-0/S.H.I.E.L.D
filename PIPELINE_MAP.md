@@ -30,25 +30,25 @@ PORT=8000
 
 | Frontend Source | Function | HTTP Method | Backend Endpoint | Backend Source |
 |---|---|---|---|---|
-| `frontend/src/services/api.service.ts` | `healthApi.check()` | `GET` | `/health` | `backend/routes/health.py` |
-| `frontend/src/services/api.service.ts` | `sessionApi.list()` | `GET` | `/sessions` | `backend/routes/status.py` |
-| `frontend/src/services/api.service.ts` | `sessionApi.create()` | `POST` | `/sessions` | `backend/routes/status.py` |
-| `frontend/src/services/api.service.ts` | `sessionApi.get(id)` | `GET` | `/sessions/:id` | `backend/routes/status.py` |
-| `frontend/src/services/api.service.ts` | `sessionApi.end(id)` | `DELETE` | `/sessions/:id` | `backend/routes/status.py` |
-| `frontend/src/services/api.service.ts` | `eventsApi.list(sessionId)` | `GET` | `/sessions/:id/events` | `backend/sessions/routes.py` |
-| `frontend/src/services/api.service.ts` | `moderationApi.uploadFile()` | `POST` raw body (`Content-Type` = file type) | `/sessions/:id/analyze` | `backend/sessions/routes.py` |
-| `frontend/src/services/api.service.ts` | `moderationApi.analyzeText()` | `POST` JSON | `/sessions/:id/analyze-text` | `backend/sessions/routes.py` |
-| `frontend/src/services/analytics.service.ts` | `getActionTotals()` / `getDailyTrends()` / `getSessionSummary()` (via `useAnalytics`) | `GET` | `/analytics/trends/totals`, `/analytics/trends/daily`, `/analytics/sessions/summary` | `backend/analytics/routes.py` |
-| `frontend/src/services/history.service.ts` | `listHistorySessions()` … | `GET` / `DELETE` | `/history/sessions[/:id[/decisions]]` | `backend/history/routes.py` |
+| `frontend/src/services/api.service.ts` | `healthApi.check()` | `GET` | `/health` | `backend/controllers/health.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.list()` | `GET` | `/sessions` | `backend/controllers/status.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.create()` | `POST` | `/sessions` | `backend/controllers/status.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.get(id)` | `GET` | `/sessions/:id` | `backend/controllers/status.py` |
+| `frontend/src/services/api.service.ts` | `sessionApi.end(id)` | `DELETE` | `/sessions/:id` | `backend/controllers/status.py` |
+| `frontend/src/services/api.service.ts` | `eventsApi.list(sessionId)` | `GET` | `/sessions/:id/events` | `backend/controllers/sessions.py` |
+| `frontend/src/services/api.service.ts` | `moderationApi.uploadFile()` | `POST` raw body (`Content-Type` = file type) | `/sessions/:id/analyze` | `backend/controllers/sessions.py` |
+| `frontend/src/services/api.service.ts` | `moderationApi.analyzeText()` | `POST` JSON | `/sessions/:id/analyze-text` | `backend/controllers/sessions.py` |
+| `frontend/src/services/analytics.service.ts` | `getActionTotals()` / `getDailyTrends()` / `getSessionSummary()` (via `useAnalytics`) | `GET` | `/analytics/trends/totals`, `/analytics/trends/daily`, `/analytics/sessions/summary` | `backend/controllers/analytics.py` |
+| `frontend/src/services/history.service.ts` | `listHistorySessions()` … | `GET` / `DELETE` | `/history/sessions[/:id[/decisions]]` | `backend/controllers/history.py` |
 
 All of these except `/health` require `Authorization: Bearer <access token>`.
 
 ### Backend REST Response Shapes
 
-**`GET /sessions/:id/events`** → `backend/sessions/routes.py` — `ModerationEvent[]` (same shape as the
+**`GET /sessions/:id/events`** → `backend/controllers/sessions.py` — `ModerationEvent[]` (same shape as the
 `moderation_event` payload in §4), oldest first; `?limit=` (default 500, max 2000). Owner or admin, else 404.
 
-**`POST /sessions/:id/analyze`** → `backend/sessions/routes.py` — body is the file itself
+**`POST /sessions/:id/analyze`** → `backend/controllers/sessions.py` — body is the file itself
 (`audio/wav`, `audio/flac`, `audio/mpeg`, … any rate/channels; or raw 16 kHz mono s16le as
 `application/octet-stream`), ≤ 25 MB and ≤ 120 s. Runs the live chunk path (500 ms / 250 ms → VAD →
 SER → utterance segmenter → ASR → hallucination guard → toxicity → decision engine) and persists triggered decisions. The session
@@ -70,7 +70,7 @@ Summary fields describe the most severe decision; with no decision, `eventId` is
 **`POST /sessions/:id/analyze-text`** → `{"text": "..."}` (1–5000 chars); same response shape with one
 event. Fusion is P(toxic) (no audio); safe text → `allow`, otherwise the decision-engine tiers.
 
-**`GET /health`** → `backend/routes/health.py`
+**`GET /health`** → `backend/controllers/health.py`
 ```json
 {
   "status": "ok",
@@ -90,7 +90,7 @@ event. Fusion is P(toxic) (no audio); safe text → `allow`, otherwise the decis
 ```
 `status` is `"degraded"` when any model failed to load. `GET /health/ready` returns 200 / 503 for readiness probes.
 
-**`GET /status`** → `backend/routes/status.py`
+**`GET /status`** → `backend/controllers/status.py`
 ```json
 {
   "status": "operational",
@@ -104,7 +104,7 @@ event. Fusion is P(toxic) (no audio); safe text → `allow`, otherwise the decis
 }
 ```
 
-**`GET /sessions`** → `backend/routes/status.py`
+**`GET /sessions`** → `backend/controllers/status.py`
 ```json
 {
   "sessions": [
@@ -134,11 +134,11 @@ frontend/src/hooks/useAudioStream.ts         ← Initiates WS + streams PCM audi
 
 ### Backend Source
 ```
-backend/app/websocket.py                     ← WebSocket endpoint handler
-backend/app/audio_buffer.py                  ← Rolling PCM buffer
-backend/app/chunk_processor.py              ← 500ms/250ms chunk extractor
-backend/app/vad.py                           ← Voice Activity Detection
-backend/app/session_manager.py              ← Session lifecycle & auth
+backend/controllers/websocket.py                     ← WebSocket endpoint handler
+backend/services/audio_buffer.py                  ← Rolling PCM buffer
+backend/services/chunk_processor.py              ← 500ms/250ms chunk extractor
+backend/services/vad.py                           ← Voice Activity Detection
+backend/services/session_manager.py              ← Session lifecycle & auth
 ```
 
 ### WebSocket URL Pattern
@@ -197,11 +197,11 @@ Frontend                                         Backend
 ### Audio Format Contract (Both Sides Must Match)
 | Property | Value | Defined In |
 |---|---|---|
-| Sample Rate | `16000 Hz` | `backend/app/config.py -> SAMPLE_RATE` |
-| Channels | `1` (Mono) | `backend/app/config.py -> CHANNELS` |
-| Bit Depth | `16-bit PCM` | `backend/app/config.py -> SAMPLE_WIDTH = 2` |
-| Chunk Window | `500 ms` | `backend/app/config.py -> CHUNK_DURATION_MS` |
-| Chunk Overlap | `250 ms` | `backend/app/config.py -> CHUNK_OVERLAP_MS` |
+| Sample Rate | `16000 Hz` | `backend/config/settings.py -> SAMPLE_RATE` |
+| Channels | `1` (Mono) | `backend/config/settings.py -> CHANNELS` |
+| Bit Depth | `16-bit PCM` | `backend/config/settings.py -> SAMPLE_WIDTH = 2` |
+| Chunk Window | `500 ms` | `backend/config/settings.py -> CHUNK_DURATION_MS` |
+| Chunk Overlap | `250 ms` | `backend/config/settings.py -> CHUNK_OVERLAP_MS` |
 | Chunk Size (bytes) | `16,000 bytes` | `config.chunk_bytes = 16000*0.5*2` |
 | Step (bytes) | `8,000 bytes` | `config.step_bytes = chunk - overlap` |
 
@@ -209,7 +209,7 @@ Frontend                                         Backend
 
 ## 4. Inference Pipeline WebSocket Messages
 
-`moderation_event` is emitted by `backend/app/inference_worker.py` for every decision on the
+`moderation_event` is emitted by `backend/services/inference_worker.py` for every decision on the
 ASR path (SER triggered); its `id` is the persisted Decision row id. `processing_status` is emitted
 by the same worker whenever its stage changes. If the moderation models are
 not loaded, `/ws/audio/{id}` sends `{"type": "error", "payload": {"code": "models_unavailable", ...}}`
@@ -272,27 +272,40 @@ non-`allow` decisions are emitted with the same contract. See `.superpowers/cont
 ```
 backend/
 ├── app/
-│   ├── __init__.py             <- Package marker
-│   ├── main.py                 <- FastAPI app entry, CORS, router registration
-│   ├── config.py               <- All settings (Pydantic BaseSettings)
-│   ├── logger.py               <- Structured logger setup
-│   ├── websocket.py            <- WS endpoint /ws/audio/{session_id}
+│   └── main.py                 <- FastAPI app entry, CORS, router registration
+├── config/
+│   ├── settings.py             <- All settings (Pydantic BaseSettings)
+│   └── pipeline_config.py      <- Thresholds and weights (reads settings)
+├── models/
+│   ├── decision.py             <- ModerationDecision record
+│   ├── tables.py               <- SQLAlchemy tables
+│   ├── session.py              <- Async engine, get_db, init_db
+│   ├── crud.py                 <- Database reads and writes
+│   └── retention.py            <- Transcript retention
+├── views/
+│   ├── auth.py, analytics.py, history.py, moderation.py, sessions.py <- Request/response schemas
+│   └── moderation_events.py    <- ModerationEvent / processing_status serialisation
+├── controllers/
+│   ├── auth.py                 <- /auth/…
+│   ├── analytics.py            <- /analytics/…
+│   ├── history.py              <- /history/sessions…
+│   ├── sessions.py             <- /sessions/{id}/events, /analyze, /analyze-text
+│   ├── health.py               <- GET /health
+│   ├── moderation.py           <- POST /moderation/audio, GET /moderation/{id}
+│   ├── status.py               <- GET /status, GET/POST /sessions, GET/DELETE /sessions/{id}
+│   └── websocket.py            <- WS endpoint /ws/audio/{session_id}
+├── services/
 │   ├── audio_buffer.py         <- RollingAudioBuffer (PCM accumulation)
 │   ├── chunk_processor.py      <- AudioChunker (500ms/250ms extractor)
 │   ├── vad.py                  <- VoiceActivityDetector per session (WebRTC; adaptive RMS fallback, D21)
 │   ├── inference_worker.py     <- Per-session queue + run_inference_job (SER → ASR segmenter → pipeline)
-│   ├── moderation_events.py    <- ModerationEvent / processing_status serialisation
-│   └── session_manager.py      <- SessionManager (auth, lifecycle, metrics)
+│   ├── session_manager.py      <- SessionManager (auth, lifecycle, metrics)
+│   ├── audio_file.py           <- Upload decoding to 16 kHz mono PCM
+│   ├── session_store.py        <- WebSocket session/decision DB writes
+│   └── analytics_bridge.py     <- Loads shield_analytics, runs it off the event loop
 ├── pipeline/                   <- SER / ASR / toxicity services, decision engine, factory
-├── sessions/
-│   ├── routes.py               <- /sessions/{id}/events, /analyze, /analyze-text
-│   └── audio_file.py           <- Upload decoding to 16 kHz mono PCM
-├── history/routes.py           <- /history/sessions…
-├── analytics/routes.py         <- /analytics/…
-├── routes/
-│   ├── health.py               <- GET /health
-│   ├── moderation.py           <- POST /moderation/audio, GET /moderation/{id}
-│   └── status.py               <- GET /status, GET/POST /sessions, GET/DELETE /sessions/{id}
+├── auth/                       <- JWT, passwords, roles, login rate limiting
+├── utils/                      <- logger.py, audio_level.py
 ├── tests/
 │   └── test_streaming.py       <- Pytest: health, chunker, VAD, WS streaming
 ├── requirements.txt            <- Pinned runtime dependencies
@@ -381,11 +394,11 @@ frontend/src/
 
 ## 6. How to Connect When Adding ML Models
 
-When you add the SER / Whisper / Toxicity models to `backend/app/`, follow this wiring:
+When you add the SER / Whisper / Toxicity models to `backend/pipeline/`, follow this wiring:
 
 ### Step 1 — Create the inference module
 ```
-backend/app/inference/
+backend/pipeline/inference/
 ├── __init__.py
 ├── ser_model.py          <- SER: input PCM bytes -> emotion + confidence
 ├── asr_model.py          <- ASR: input PCM bytes -> transcript string
@@ -393,7 +406,7 @@ backend/app/inference/
 └── decision_engine.py    <- Input (emotion, toxicity) -> severity + action
 ```
 
-### Step 2 — Plug into `backend/app/websocket.py`
+### Step 2 — Plug into `backend/controllers/websocket.py`
 Replace the current stub `"status": "forwarded_to_inference"` block with:
 ```python
 from app.inference.ser_model import ser_model

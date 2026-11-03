@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app.config import DEFAULT_AUTH_SECRET_TOKEN, DEFAULT_JWT_SECRET_KEY, settings
+from config.settings import DEFAULT_AUTH_SECRET_TOKEN, DEFAULT_JWT_SECRET_KEY, settings
 from app.main import app, lifespan
 from auth.jwt_handler import create_access_token
 
@@ -379,7 +379,7 @@ class TestSyncDbUrl:
         ("postgresql://u:p@host:5432/db", "postgresql://u:p@host:5432/db"),
     ])
     def test_sync_url(self, monkeypatch, configured, expected):
-        from analytics.routes import _sync_db_url
+        from controllers.analytics import _sync_db_url
 
         monkeypatch.setattr(settings, "DATABASE_URL", configured)
         assert _sync_db_url() == expected

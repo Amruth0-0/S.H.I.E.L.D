@@ -282,7 +282,7 @@ No code crashes. The browser fallback sends **exactly the native wire format** �
 | Pause | `AudioContext.suspend()` — no audio is captured, so no seqs are consumed and a pause is **not** a drop |
 | Decision bridge | Not started — there is no `DelayBuffer` to intercept in the browser, so decisions are display-only |
 
-The backend enforces the format explicitly (`backend/app/websocket.py`): a frame starting with the webm/Matroska EBML magic (`1A 45 DF A3`) closes the socket with **1003 Unsupported Data**, and a payload that is not a whole number of i16 samples is dropped with a warning — neither is ever read as a seq, so neither inflates `dropped_chunks`.
+The backend enforces the format explicitly (`backend/controllers/websocket.py`): a frame starting with the webm/Matroska EBML magic (`1A 45 DF A3`) closes the socket with **1003 Unsupported Data**, and a payload that is not a whole number of i16 samples is dropped with a warning — neither is ever read as a seq, so neither inflates `dropped_chunks`.
 
 Tests: `frontend/src/services/__tests__/pcmFramer.test.ts` (framing, seq, resampling) and `backend/tests/test_index_contract.py` (webm rejection, partial-sample frames).
 

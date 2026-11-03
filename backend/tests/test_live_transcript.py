@@ -14,11 +14,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.config import settings
-from app.inference_worker import admit_request, build_segmenter, build_transcript_message, should_persist
-from app.session_manager import SessionStats
+from config.settings import settings
+from services.inference_worker import admit_request, build_segmenter, build_transcript_message, should_persist
+from services.session_manager import SessionStats
 from pipeline.factory import engine_config
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from tests.test_asr_fallback import _calm, _calm_utterance_then_pause, _fallback_worker, _request
 from tests.test_asr_segmentation import _job, _Recorder, _wait_for
 

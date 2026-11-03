@@ -22,7 +22,7 @@ Three studies, one JSON report:
   pink, −60/−50/−40 dBFS RMS, 30 s each) and on the clips with white noise at
   10 dB SNR (``ser_augment`` ``noise10``).
 - ``ser``: whether a gain changes SER. 1.5 s windows of a clip subset are
-  scored at 0 dB, at −18 dB and after :func:`pipeline.audio_level.normalize_level`;
+  scored at 0 dB, at −18 dB and after :func:`utils.audio_level.normalize_level`;
   reports the largest change in P(angry|disgust|fearful) and the trigger flips at
   ``PIPELINE_SER_AGGRESSION_THRESHOLD``.
 - ``asr``: Whisper (the configured engine, as the live path runs it) on CREMA-D
@@ -60,9 +60,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from app.config import settings  # noqa: E402
-from app.vad import VoiceActivityDetector  # noqa: E402
-from pipeline.audio_level import normalize_level  # noqa: E402
+from config.settings import settings  # noqa: E402
+from services.vad import VoiceActivityDetector  # noqa: E402
+from utils.audio_level import normalize_level  # noqa: E402
 
 SAMPLE_RATE = 16_000
 CHUNK = 8_000   # 0.5 s

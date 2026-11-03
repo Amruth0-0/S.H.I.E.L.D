@@ -1,7 +1,4 @@
-"""
-auth/rate_limit.py
-──────────────────
-In-memory failed-login tracking with temporary lockout.
+"""In-memory failed-login tracking with temporary lockout.
 
 Failures are counted separately per username and per client IP inside a
 sliding window (LOGIN_ATTEMPT_WINDOW_SECONDS). Reaching
@@ -21,7 +18,7 @@ import time
 from collections import deque
 from typing import Deque, Dict, Iterable, Optional
 
-from app.config import settings
+from config.settings import settings
 
 
 IP_ATTEMPT_MULTIPLIER = 4

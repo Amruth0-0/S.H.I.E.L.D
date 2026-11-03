@@ -28,7 +28,7 @@ pub struct PlaybackConfig {
     /// Delay window held back before playback.
     pub delay_seconds: f64,
     /// When false the buffer is bypassed (zero delay) and decisions are
-    /// not applied — post-hoc (Phase 1) behaviour.
+    /// not applied.
     pub intercept_enabled: bool,
     /// Substitution used for `mask` decisions. `mute` is always silence.
     pub mask_substitution: SubstitutionKind,

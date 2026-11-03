@@ -2,11 +2,11 @@ import pytest
 import numpy as np
 from fastapi.testclient import TestClient
 from app.main import app
-from app.config import settings
-from app.audio_buffer import RollingAudioBuffer
-from app.chunk_processor import AudioChunker
-from app.vad import VoiceActivityDetector
-from app.session_manager import session_manager
+from config.settings import settings
+from services.audio_buffer import RollingAudioBuffer
+from services.chunk_processor import AudioChunker
+from services.vad import VoiceActivityDetector
+from services.session_manager import session_manager
 
 
 client = TestClient(app)

@@ -121,7 +121,7 @@ The preprocessing pipeline should remain independent of individual models.
 ## Voice activity detection and input level (D21)
 
 Each session (and each `POST /sessions/{id}/analyze` upload or `live_eval` clip)
-gets its own detector from `app/vad.py::build_vad()`, because both engines keep
+gets its own detector from `services/vad.py::build_vad()`, because both engines keep
 per-stream state.
 
 | Engine (`GET /health` `pipeline.config.vad_engine`) | When | Speech if |
@@ -135,7 +135,7 @@ D21, webrtcvad was not installed and the fixed 0.015 check ran silently. It
 passed no speech from a quiet headset at 100% gain (peaks around 0.008 RMS).
 
 **Whisper input (option, off by default).** With `PIPELINE_INPUT_NORMALIZE=true`,
-`pipeline/audio_level.py::normalize_level` raises each ASR window before
+`utils/audio_level.py::normalize_level` raises each ASR window before
 Whisper. The target is `PIPELINE_INPUT_TARGET_DBFS` (−20), measured as the RMS
 of the louder half of its 20 ms frames. The gain is capped at
 `PIPELINE_INPUT_MAX_GAIN_DB` (+20) and by a −1 dBFS peak limit, and the
@@ -607,7 +607,7 @@ For every decision on the ASR path (SER triggered), the worker:
 
 `id` is the persisted Decision row id (a UUID only if persistence failed), so
 live events and `GET /sessions/{id}/events` share ids. Serialisation lives in
-`backend/app/moderation_events.py`.
+`backend/views/moderation_events.py`.
 
 Mappings: `fearful → fear`, `surprised → surprise`; action
 `flag_for_review → flag`; severity `allow → safe`, `mask / flag_for_review → flag`.
@@ -787,7 +787,7 @@ in the first live evaluation (2026-10-09) "Go away, you annoying piece of
 trash" became "Go out there you annoying" + "peace of trash.", and toxicity F1
 dropped from 0.97 (whole-clip Whisper text) to 0.73 through the live path.
 
-`UtteranceSegmenter` (`app/inference_worker.py`, default
+`UtteranceSegmenter` (`services/inference_worker.py`, default
 `PIPELINE_ASR_SEGMENTATION=utterance`) transcribes whole utterances instead:
 
 - Every speech chunk (VAD) extends the open utterance, which starts at its

@@ -68,10 +68,10 @@ from shield_models.ser.evaluation import TRIGGER_INDICES, OnnxSER, assert_tuning
 
 logger = logging.getLogger(__name__)
 
-# Live chunking (backend/app/config.py CHUNK_DURATION_MS / CHUNK_OVERLAP_MS).
+# Live chunking (backend/config/settings.py CHUNK_DURATION_MS / CHUNK_OVERLAP_MS).
 CHUNK_SECONDS = 0.5
 HOP_SECONDS = 0.25
-# backend/app/vad.py energy fallback: normalised RMS of the 0.5 s chunk.
+# backend/services/vad.py energy fallback: normalised RMS of the 0.5 s chunk.
 VAD_RMS = 0.015
 # Corpora are recorded at very different gains (most RAVDESS chunks are below
 # VAD_RMS), so the VAD is applied after scaling a clip's loudest chunk to this

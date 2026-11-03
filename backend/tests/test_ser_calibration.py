@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from app.config import Settings
+from config.settings import Settings
 from pipeline import factory
 
 factory._ensure_shield_models_importable()

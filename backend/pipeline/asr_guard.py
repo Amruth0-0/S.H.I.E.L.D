@@ -1,26 +1,10 @@
-"""
-asr_guard.py
-────────────
-Hallucination guard between Whisper and the toxicity classifier.
+"""Hallucination guard between Whisper and the toxicity classifier.
 
-Whisper sometimes "transcribes" clipped audio, noise or silence as degenerate
-text — e.g. ``H-H-H-H-H-H-…`` — and DistilBERT may score that as toxic,
-producing a false mute.  :func:`check_transcript` rejects such output so the
-pipeline treats it as an empty transcript (no toxicity call).
+Whisper can turn noise into text like ``H-H-H-H`` that DistilBERT scores as toxic,
+causing a false mute. Rejected text is treated as an empty transcript.
 
-Checks, in order (each threshold is a setting):
-
-- **word repeats** — the same word more than ``max_word_repeats`` times in a
-  row (``H-H-H-H-H-H``, ``the the the …``);
-- **compression ratio** — ``len(text) / len(zlib(text))`` above
-  ``max_compression_ratio`` (Whisper's own decode-failure test; catches long
-  repeated phrases);
-- **avg log-prob** — the decode's token-weighted mean log-probability below
-  ``min_avg_logprob`` (Whisper's own decode-failure test);
-- **no-speech probability** — above ``max_no_speech_prob``.
-
-The last two need Whisper's segment data and are skipped when the ASR result
-does not carry it (mocks, other engines).
+Checks in order: word repeats, compression ratio, avg log-prob, no-speech probability.
+The last two are skipped when the ASR result has no segment data (mocks).
 """
 
 from __future__ import annotations
@@ -30,7 +14,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Optional
 
-from app.config import settings
+from config.settings import settings
 from pipeline.asr_service import ASRResult
 
 _WORD_RE = re.compile(r"[a-z0-9']+")

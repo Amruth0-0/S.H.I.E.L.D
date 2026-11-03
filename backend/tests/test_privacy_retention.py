@@ -11,15 +11,15 @@ import pytest_asyncio
 from sqlalchemy import event as sa_event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.config import settings
-from app.logger import describe_transcript
-from db.crud import create_session_record, persist_moderation_event
-from db.models import AuditLogEntry, Base, Decision
-from db.retention import PurgeResult, purge_expired_transcripts
+from config.settings import settings
+from utils.logger import describe_transcript
+from models.crud import create_session_record, persist_moderation_event
+from models.tables import AuditLogEntry, Base, Decision
+from models.retention import PurgeResult, purge_expired_transcripts
 from pipeline.asr_service import MockASRService
 from pipeline.decision_engine import DecisionEngine, ModerationDecision
 from pipeline.moderation_pipeline import ModerationPipeline
-from pipeline.pipeline_config import PipelineConfig
+from config.pipeline_config import PipelineConfig
 from pipeline.ser_service import MockSERInference
 from pipeline.toxicity_service import MockToxicityInference
 
@@ -144,7 +144,7 @@ async def test_purge_disabled(db, days):
 def test_retention_setting_defaults_off_and_rejects_zero():
     from pydantic import ValidationError
 
-    from app.config import Settings
+    from config.settings import Settings
 
     assert Settings().TRANSCRIPT_RETENTION_DAYS is None
     assert Settings(TRANSCRIPT_RETENTION_DAYS=30).TRANSCRIPT_RETENTION_DAYS == 30

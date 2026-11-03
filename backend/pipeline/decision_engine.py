@@ -1,89 +1,38 @@
-"""
-decision_engine.py
-──────────────────
-Rule-based moderation decision engine for the S.H.I.E.L.D. pipeline.
+"""Rule-based decision engine: combines emotion and toxicity into one action.
 
-Design
-──────
-Rather than checking emotion and toxicity thresholds independently (which
-makes borderline cases hard to reason about), the engine first computes a
-single **fusion score**:
+Rules use a single fusion score (emotion_weight × emotion + toxicity_weight ×
+toxicity), because separate thresholds make borderline cases hard to reason about.
 
-    fusion = emotion_weight × emotion_confidence
-           + toxicity_weight × toxicity_confidence
+Rules, highest priority first:
+ 1. ASR failed                         → flag_for_review
+ 2. SER not triggered, no transcript   → allow
+ 3. Toxic-tier label (toxic, harassment, hate_speech, threat, unknown non-safe)
+      fusion ≥ mute threshold          → mute
+      fusion ≥ mask threshold          → mask
+      P(toxic) ≥ threshold and toxic_mask_ignores_emotion → mask (D16)
+      otherwise                        → warn
+ 4. Offensive label: fusion ≥ mask threshold → mask, otherwise warn
+ 5. Safe or unknown label after a SER trigger → warn
 
-This score captures combined severity.  Decision rules are then evaluated in
-strict priority order against the fusion score and toxicity label.
-
-Decision rules (highest → lowest priority)
-──────────────────────────────────────────
- 1. ASR fallback                         → flag_for_review (transcription failed)
- 2. SER did not trigger, no transcript   → allow           (fast path)
- 3. toxic-tier label   (toxic, harassment, hate_speech, threat, or any
-    unrecognised non-safe label)
-        fusion ≥ mute_fusion_threshold   → mute
-        fusion ≥ mask_fusion_threshold   → mask
-        P(toxic) ≥ toxicity_threshold and
-        toxic_mask_ignores_emotion       → mask            (toxicity-first, D16)
-        otherwise                        → warn
- 4. offensive label
-        fusion ≥ mask_fusion_threshold   → mask
-        otherwise                        → warn
- 5. safe / unknown label (emotion triggered) → warn
-
-Untriggered utterances transcribed by the calm-speech ASR fallback
-(``PIPELINE_ASR_FALLBACK``, D16) reach rules 3–4 with a transcript; their
-emotion term is the strongest aggression probability, which is below the SER
-trigger.  If their transcription fails, or the transcript is empty or safe, the
-action is ``allow``, as if they had never been transcribed.
-
-A toxic or offensive label therefore never yields ``allow``.  The real
-classifier is binary (P(toxic)); RealToxicityInference maps its score onto
-``toxic`` / ``offensive`` / ``safe`` using ``toxicity_threshold`` and
-``offensive_threshold``, so rules 3–5 cover everything it can produce, while
-multi-class labels (hate_speech, threat, harassment) from other classifiers
-fall into the toxic tier.
-
-All thresholds and weights are injected via PipelineConfig (see
-``PIPELINE_FUSION_MUTE_THRESHOLD`` / ``PIPELINE_FUSION_MASK_THRESHOLD`` and
-``PIPELINE_THRESHOLDS_FILE`` in app/config.py).
-
-Text-only decisions (:meth:`DecisionEngine.decide_text`, used by
-``POST /sessions/{id}/analyze-text``) have no audio, so fusion is P(toxic)
-alone and a safe label is ``allow`` rather than ``warn``.
-
-Audit logging
-─────────────
-Every decision emits a structured audit log entry via Python's standard
-logging module for the "Logging & Audit" stage in the system architecture.
-
-Responsibilities
-────────────────
-- Combine model signals into a single decision
-- Produce an explainable reason string
-- Emit an audit log entry per decision
-- Remain independent of ML model internals
+Fallback utterances (D16) that fail or come back safe are ``allow``. Text-only
+decisions use P(toxic) as fusion, and a safe label is ``allow``.
+A toxic or offensive label never yields ``allow``.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 from typing import Optional
 
-from app.logger import logger
-from pipeline.pipeline_config import PipelineConfig, default_pipeline_config
+from utils.logger import logger
+from models.decision import ALLOWED_ACTIONS, ModerationAction, ModerationDecision
+from config.pipeline_config import PipelineConfig, default_pipeline_config
 from pipeline.ser_service import SERResult
 from pipeline.asr_service import ASRResult
 from pipeline.toxicity_service import ToxicityResult
 
 
-# ── Output contract ────────────────────────────────────────────────────────────
-
-# All possible moderation actions.
-ModerationAction = str  # "allow" | "warn" | "mask" | "mute" | "flag_for_review"
-
-ALLOWED_ACTIONS = ("allow", "warn", "mask", "mute", "flag_for_review")
+# ── Label sets ─────────────────────────────────────────────────────────────────
 
 _SAFE_LABELS = {"safe", "non-toxic", "non_toxic", "neither", "neutral"}
 
@@ -105,46 +54,6 @@ def _prob_toxic(toxicity_result: ToxicityResult) -> float:
     if label in _SAFE_LABELS:
         return max(0.0, min(1.0, 1.0 - toxicity_result.confidence))
     return max(0.0, min(1.0, toxicity_result.confidence))
-
-
-@dataclass
-class ModerationDecision:
-    """Complete, auditable output from the decision engine."""
-
-    action: ModerationAction
-    """Moderation action: allow | warn | mask | mute | flag_for_review."""
-
-    reason: str
-    """Human-readable explanation of the decision."""
-
-    fusion_score: float
-    """Combined emotion+toxicity score used to reach the decision (0–1)."""
-
-    # ── SER inputs ─────────────────────────────────────────────────────────────
-    emotion: str
-    emotion_confidence: float
-    ser_triggered: bool
-
-    # ── ASR inputs ─────────────────────────────────────────────────────────────
-    transcript: str
-    asr_success: bool
-    asr_fallback: bool
-
-    # ── Toxicity inputs ────────────────────────────────────────────────────────
-    toxicity_label: str
-    toxicity_confidence: float
-
-    # ── Audit metadata ─────────────────────────────────────────────────────────
-    session_id: str
-    timestamp: float = field(default_factory=time.time)
-
-    # ── Latency breakdown ──────────────────────────────────────────────────────
-    ser_latency_ms: float = 0.0
-    asr_latency_ms: float = 0.0
-    toxicity_latency_ms: float = 0.0
-    total_latency_ms: float = 0.0
-    start_chunk_idx: int = 0
-    end_chunk_idx: int = 0
 
 
 # ── Decision engine ────────────────────────────────────────────────────────────
@@ -427,11 +336,7 @@ class DecisionEngine:
         )
 
     def _emit_audit_log(self, decision: ModerationDecision) -> None:
-        """Emit a structured audit log entry for every moderation decision.
-
-        This feeds the Logging & Audit stage described in the system architecture
-        and provides the data needed for false-positive analysis in Phase 1.
-        """
+        """Emit a structured audit log entry for false-positive analysis."""
         logger.info(
             "[AUDIT] moderation_decision | "
             f"session_id={decision.session_id} | "

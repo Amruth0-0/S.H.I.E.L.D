@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle, Mic, MicOff, Volume2 } from 'lucide-react';
 import { useAudioStreamContext } from '../../context/AudioStreamContext';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
-import { detectPlatform } from '../../services/audioDeviceGuidance';
+import { detectPlatform } from '../../utils/audioDeviceGuidance';
 import { getLevel, subscribeFrames, toDbfs } from '../../services/inputLevel';
 import {
   analyseCalibration,
