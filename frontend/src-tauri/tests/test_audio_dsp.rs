@@ -87,7 +87,7 @@ fn explicit_non_default_output_cannot_loop() {
     // Default output + a regular monitor = loop; a chosen non-default output does not.
     assert!(playback_would_loop("system_audio", "Monitor of Built-in Speakers", true));
     assert!(!playback_would_loop("system_audio", "Monitor of Built-in Speakers", false));
-    // The shield_in monitor never loops, wherever playback goes.
+    // With a dedicated ingress, an unrelated default output is normally safe.
     assert!(!playback_would_loop("system_audio", "Monitor of shield_in", true));
     assert!(!playback_would_loop("microphone", "Built-in Mic", true));
 }
@@ -103,4 +103,20 @@ fn output_device_is_picked_by_exact_name() {
     assert_eq!(pick_output_device(&names, "  shield_out "), Some(1));
     assert_eq!(pick_output_device(&names, "shield"), None); // no partial matches
     assert_eq!(pick_output_device(&names, ""), None);
+}
+
+#[test]
+fn system_audio_does_not_recapture_the_egress_monitor() {
+    let names = [
+        "Monitor of SHIELD_out",
+        "shield_internal.monitor",
+        "Monitor of SHIELD_in",
+    ]
+    .map(String::from);
+    assert_eq!(pick_system_audio_device(&names), Some(2));
+    assert_eq!(pick_system_audio_device(&names[..2]), Some(1));
+    assert_eq!(pick_system_audio_device(&names[..1]), None);
+    assert!(feedback_loop_risk("system_audio", "Monitor of SHIELD_out"));
+    assert!(routing::is_ingress_sink("SHIELD_in"));
+    assert!(!routing::is_ingress_sink("shield_out"));
 }

@@ -30,10 +30,11 @@ fn loopback_messages_point_to_virtual_device_setup() {
 }
 
 #[test]
-fn linux_loopback_fallback_explains_the_listen_step() {
-    let msg = loopback_fallback_message("linux", "default");
-    assert!(msg.contains("setup_virtual_sink.sh up"));
-    assert!(msg.contains("setup_virtual_sink.sh listen"));
+fn linux_loopback_guidance_names_exact_ingress_and_dependencies() {
+    let message = virtual_device_setup("linux");
+    assert!(message.contains("setup_virtual_sink.sh up"));
+    assert!(message.contains("pulseaudio-utils"));
+    assert!(message.contains("SHIELD_in for System Audio capture"));
 }
 
 #[test]

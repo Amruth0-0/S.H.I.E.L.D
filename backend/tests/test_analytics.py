@@ -374,8 +374,46 @@ class TestFPFNTracker:
                 is_correct=False, correct_action="allow"
             )
         rates = self.tracker.compute_rates()
-        assert rates["fp"] >= 0
+        assert rates["fp"] == 2
         assert rates["reviewed_count"] == 2
+
+    def test_compute_rates_uses_the_same_latest_verdict_as_the_queue(self):
+        dec_id, _ = self.decision_rows[3]  # mask
+        self.tracker.mark_review(dec_id, "reviewer", False, correct_action="allow")
+        self.tracker.mark_review(dec_id, "reviewer", True)
+
+        queue = self.tracker.get_session_reviews("sess_000")
+        assert len(queue) == 1 and queue[0]["is_correct"] is True
+        assert len(self.tracker.get_reviews(dec_id)) == 2  # retain the review history
+        rates = self.tracker.compute_rates()
+        assert (rates["reviewed_count"], rates["tp"], rates["fp"]) == (1, 1, 0)
+
+    @pytest.mark.parametrize(("row", "correction", "bucket"), [
+        (3, "warn", "tp"),  # mask → warn still flags the content
+        (0, "flag_for_review", "fn"),
+    ])
+    def test_compute_rates_classifies_the_corrected_action(self, row, correction, bucket):
+        dec_id, _ = self.decision_rows[row]
+        self.tracker.mark_review(dec_id, "reviewer", False, correct_action=correction)
+
+        rates = self.tracker.compute_rates()
+        assert rates["reviewed_count"] == 1
+        assert rates[bucket] == 1
+
+    def test_mark_review_rejects_unknown_correction(self):
+        dec_id, _ = self.decision_rows[0]
+        with pytest.raises(ValueError, match="correct_action must be a moderation action"):
+            self.tracker.mark_review(dec_id, "reviewer", False, correct_action="unknown")
+
+    def test_compute_rates_excludes_unusable_legacy_correction(self):
+        dec_id, _ = self.decision_rows[3]
+        review = self.tracker.mark_review(dec_id, "reviewer", False, correct_action="allow")
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE decision_reviews SET correct_action = '' WHERE id = :id"),
+                         {"id": review.id})
+
+        assert self.tracker.get_session_reviews("sess_000")[0]["correct_action"] == ""
+        assert self.tracker.compute_rates()["reviewed_count"] == 0
 
     def test_compute_rates_does_not_crash(self):
         dec_id, action = self.decision_rows[0]

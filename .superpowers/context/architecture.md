@@ -486,6 +486,9 @@ receive loop ─► chunker ─► VAD ─► submit(job) ─► asyncio.Queue(P
   the endpoint's cleanup (worker stop, final session stats) uses shielded,
   bounded waits, so a disconnect can neither split a decision/audit
   transaction nor hang the endpoint (`tests/test_ws_disconnect.py`).
+- `DELETE /sessions/{session_id}` stops the active WebSocket with a normal
+  close (1000) and waits for the same worker and session cleanup. A session
+  that never opened a socket is closed directly in the database.
 - Stage changes are sent as `processing_status` (`emotion_detection` →
   `transcription` → `toxicity_analysis` → `decision` → `idle`), deduplicated.
 - `run_inference_job` (SER → segmenter → pipeline) and `run_asr_request`
@@ -635,7 +638,8 @@ Reads follow the history rules (owner or admin, otherwise 404). Writes attach
 decisions to a session owned by the caller (created on first use; another
 user's session is 404). Uploads are capped at `MAX_UPLOAD_BYTES` (25 MB,
 exempt from the 2 MB `MAX_REQUEST_BODY_BYTES`) and `MAX_UPLOAD_AUDIO_SECONDS`
-(120 s); undecodable audio is 415; unloaded models are 503. Session
+(120 s); undecodable audio is 415; decoded audio below the 100 ms model
+minimum is 422; unloaded models are 503. Session
 create/list/end live in `backend/controllers/status.py` (`/sessions`).
 
 ---
@@ -667,6 +671,13 @@ FP/FN review submission requires owning the decision's session or the moderator/
 reviewer is recorded as the caller's username. Reading a session's reviews (`GET fp-fn/reviews`) follows
 the session read rule (owner or admin), like its decisions. `fp-fn/rates` and `bias/report` require moderator/admin;
 `bias/annotated` (raw transcripts) requires admin.
+
+The Review queue and FP/FN rates both use the latest saved verdict per decision.
+The original action and the reviewer's chosen action each count as either `allow`
+or a flagging action. A change from `mask` to `warn` still counts as a true positive.
+Older verdicts remain in the review history. The denominator includes only saved
+decisions whose latest verdict can be classified, so these rates describe reviewed
+decisions rather than every live utterance.
 
 ---
 

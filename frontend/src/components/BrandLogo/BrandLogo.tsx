@@ -20,7 +20,6 @@ const SIZE_MAP: Record<BrandLogoSize, number> = {
  * BrandLogo
  *
  * Renders the S.H.I.E.L.D. logo from `/SmallSquareLogoJpg.jpg`.
- * Used in the Navbar (sm/md) and the StartupSplash (lg/xl).
  */
 const BrandLogo: React.FC<BrandLogoProps> = ({ size = 'sm', className = '' }) => {
   const px = SIZE_MAP[size];

@@ -108,7 +108,7 @@ Ring buffer (`VecDeque`) of 250 ms PCM chunks.
 ## `audio/dsp.rs` and `audio/routing.rs`
 
 - `FrameAssembler` downmixes and linearly resamples any capture format (e.g. 48 kHz stereo f32) to 16 kHz mono i16 and cuts exact 4 000-sample frames, so one `seq` is always 250 ms of wall-clock audio. `OutputResampler` converts the 16 kHz sink back to the output device's rate/channels/format.
-- `feedback_loop_risk`: capturing `system_audio` from the monitor of the default output and playing back to the default output loops the delayed audio into itself. Playback is disabled for such monitors; route the source app to a dedicated null sink (`pactl load-module module-null-sink sink_name=shield_in`) and S.H.I.E.L.D. prefers that sink's monitor and plays the intercepted audio to the real output.
+- System Audio on Linux captures `shield_in.monitor` directly. Playback targeting `shield_in` is blocked to avoid feeding delayed audio into capture. Legacy CPAL monitor capture on other hosts also blocks playback to the default output when the monitor could capture it. See [Frontend Native Bridge](frontend-native-bridge.md) for device setup.
 
 ## `intercept.rs`
 

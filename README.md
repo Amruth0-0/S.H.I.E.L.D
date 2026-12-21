@@ -209,19 +209,19 @@ measured defaults stay as they are. The script, the honesty line and the backups
 Keep the room speaker away from your mic, or wear a headset: otherwise the censored
 copy feeds back into the mic.
 
-*Manual fallback.* Start the backend and the app as in Getting Started, press
-**Start** in the app, then:
+*Manual fallback.* Install `pactl`, `parec`, and `pacat` (on Debian/Ubuntu,
+`pulseaudio-utils`) and create the virtual devices before starting capture:
 
 ```bash
-scripts/setup_virtual_sink.sh up       # create shield_in, shield_out, shield_mic
-scripts/setup_virtual_sink.sh speak    # censor your voice: call app mic = "SHIELD_mic"
-scripts/setup_virtual_sink.sh listen   # censor incoming audio: call app output = "SHIELD_in"
-pactl load-module module-loopback source=shield_out.monitor sink="$(pactl get-default-sink)"   # hear yourself
-scripts/setup_virtual_sink.sh down     # remove the virtual devices
+scripts/setup_virtual_sink.sh up
 ```
 
-The scripts only move S.H.I.E.L.D.'s own streams; they never change your default
-speakers or microphone.
+To censor incoming audio, send the call app's output to **SHIELD_in**. In
+S.H.I.E.L.D., select **System Audio** and set **Intercepted Audio Output** to your
+speakers or headphones. To censor your own voice, select **Microphone** and
+**SHIELD_out**, and set the call app's microphone to **SHIELD_mic**. Start capture
+after choosing the route. Run `scripts/setup_virtual_sink.sh down` after stopping
+capture to remove the virtual devices.
 
 **Windows (VB-Cable): one command.** Install [VB-Cable](https://vb-audio.com/Cable/)
 first (run its setup as administrator, then reboot). From the repository root in

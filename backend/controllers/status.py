@@ -123,10 +123,30 @@ async def end_session(
     current_user: dict = Depends(get_current_user),
 ):
     """End a live session (owner, moderator or admin). Persisted history is kept."""
-    exists, owner_id = await _session_owner(db, session_id)
-    if not exists or not can_modify_session(current_user, owner_id):
+    live = session_manager.get_session(session_id)
+    record = None
+    if live is None:
+        record = await crud.get_session_record(db, session_id)
+        live = session_manager.get_session(session_id)
+    owner = live or record
+    if owner is None or not can_modify_session(current_user, owner.user_id):
         raise _not_found(session_id)
-    session_manager.remove_session(session_id)
+
+    if live is not None:
+        # The socket owns worker shutdown and commits its final stats before
+        # releasing the session ID. Do not remove it while it is still running.
+        await live.end()
+    elif record is not None and record.is_active:
+        await crud.close_session_record(db, session_id)
+        await crud.create_audit_entry(
+            db,
+            event_type="session_ended",
+            session_id=session_id,
+            payload={"session_id": session_id, "bytes_received": record.bytes_received,
+                     "chunks_produced": record.chunks_produced, "speech_chunks": record.speech_chunks,
+                     "dropped_chunks": record.dropped_chunks},
+        )
+
     return {
         "success": True,
         "message": f"Session {session_id} ended."

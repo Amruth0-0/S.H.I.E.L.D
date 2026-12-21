@@ -101,7 +101,7 @@ Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
 
 | OS | Virtual device |
 |----|----------------|
-| Linux | `scripts/shield.sh call` does it all (see below); by hand: `scripts/setup_virtual_sink.sh up`, then `speak` or `listen` |
+| Linux | `scripts/shield.sh call` sets up the outgoing call route. For manual routing, create the virtual devices with `scripts/setup_virtual_sink.sh up` first. |
 | Windows | VB-Cable; `.\scripts\shield.ps1 call` checks it is installed and prints what to select |
 | macOS | BlackHole, used the same way |
 
@@ -114,6 +114,16 @@ Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
 3. In Meet or Discord, choose **SHIELD_mic** as the microphone.
 4. If you press Stop and then Start again, run `scripts/setup_virtual_sink.sh speak`.
 5. Use `--monitor <sink>` to hear the audio on a device other than your default output.
+
+**Linux, manual audio routing:** Install `pulseaudio-utils` or the equivalent
+package that provides `pactl`, `parec`, and `pacat`. Run
+`scripts/setup_virtual_sink.sh up` before starting capture.
+
+- For incoming audio, select **System Audio** in S.H.I.E.L.D. and route the call
+  app's output to **SHIELD_in**. Leave **Intercepted Audio Output** on the
+  default speakers or headphones.
+- For outgoing audio, keep **Microphone** as the source and select **shield_out**
+  under **Intercepted Audio Output**. In the call app, choose **SHIELD_mic**.
 
 **Windows, a live call with your own voice moderated:**
 

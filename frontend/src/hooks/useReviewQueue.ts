@@ -7,14 +7,14 @@ import {
   type ReviewRequest,
 } from '../services/analytics.service';
 
-/** Most recent sessions scanned for the queue, and decisions read per session (API maximum). */
-export const QUEUE_SESSION_LIMIT = 20;
-export const QUEUE_DECISIONS_PER_SESSION = 200;
+/** Page sizes bound the number of requests and decisions per view. */
+export const QUEUE_SESSION_LIMIT = 5;
+export const QUEUE_DECISIONS_PER_SESSION = 50;
 
 /** Actions that act on speech; the "Needs review" filter shows these. */
 const QUEUE_ACTIONS = new Set(['mask', 'mute', 'flag', 'flag_for_review']);
 
-/** Actions FPFNTracker counts as flagging: a wrong one is a false positive, a wrong `allow` a false negative. */
+/** Actions that count as flagging when comparing the decision and its review. */
 const FLAGGING_ACTIONS = new Set(['warn', 'mask', 'mute', 'flag', 'flag_for_review']);
 
 export type Verdict = 'correct' | 'false_positive' | 'false_negative';
@@ -23,6 +23,7 @@ export interface ReviewItem {
   decision: HistoryDecision;
   /** Latest review, or null while unreviewed. */
   review: DecisionReview | null;
+  reviewUnavailable?: boolean;
 }
 
 export function needsReview(action: string): boolean {
@@ -39,8 +40,12 @@ export function errorVerdictFor(action: string): Exclude<Verdict, 'correct'> {
 }
 
 /** How a stored review reads for this action. */
-export function verdictOf(review: DecisionReview, action: string): Verdict {
-  return review.is_correct ? 'correct' : errorVerdictFor(action);
+export function verdictOf(review: DecisionReview, action: string): Verdict | 'action_corrected' {
+  if (review.is_correct) return 'correct';
+  if (review.correct_action && isFlaggingAction(action) === isFlaggingAction(review.correct_action)) {
+    return 'action_corrected';
+  }
+  return errorVerdictFor(action);
 }
 
 /**
@@ -63,9 +68,11 @@ export function reviewRequestFor(
 
 interface QueueState {
   items: ReviewItem[];
-  /** Sessions the queue was built from, and how many the caller can see in all. */
   sessionsScanned: number;
   sessionsTotal: number;
+  sessionOffset: number;
+  decisionOffset: number;
+  hasOlderDecisions: boolean;
   isLoading: boolean;
   /** True once one load succeeded; later failures keep the old items. */
   hasLoaded: boolean;
@@ -83,7 +90,7 @@ function message(err: unknown, fallback: string): string {
 /**
  * useReviewQueue
  *
- * Builds the human-review queue from the caller's most recent sessions
+ * Builds a page of the human-review queue from the caller's sessions
  * (admins: everyone's, as /history allows) — each session's decisions plus
  * their latest review — and submits reviews to POST /analytics/fp-fn/reviews.
  */
@@ -92,6 +99,9 @@ export function useReviewQueue() {
     items: [],
     sessionsScanned: 0,
     sessionsTotal: 0,
+    sessionOffset: 0,
+    decisionOffset: 0,
+    hasOlderDecisions: false,
     isLoading: true,
     hasLoaded: false,
     error: null,
@@ -99,38 +109,70 @@ export function useReviewQueue() {
     rowErrors: {},
   });
   const mounted = useRef(true);
+  const requestId = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const loadPage = useCallback(async (sessionOffset: number, decisionOffset: number) => {
+    const request = ++requestId.current;
     setState((prev) => ({ ...prev, isLoading: true }));
     try {
-      const page = await listHistorySessions({ limit: QUEUE_SESSION_LIMIT, offset: 0 });
+      const page = await listHistorySessions({ limit: QUEUE_SESSION_LIMIT, offset: sessionOffset });
       const perSession = await Promise.all(
         page.sessions.map(async (s) => {
-          const [decisions, reviews] = await Promise.all([
-            listHistoryDecisions(s.session_id, QUEUE_DECISIONS_PER_SESSION, 0),
+          const [decisions, reviews] = await Promise.allSettled([
+            listHistoryDecisions(s.session_id, QUEUE_DECISIONS_PER_SESSION, decisionOffset),
             listSessionReviews(s.session_id),
           ]);
-          const byDecision = new Map(reviews.reviews.map((r) => [r.decision_id, r]));
-          return decisions.decisions.map((d) => ({ decision: d, review: byDecision.get(d.id) ?? null }));
+          const byDecision = new Map(
+            reviews.status === 'fulfilled' ? reviews.value.reviews.map((r) => [r.decision_id, r]) : [],
+          );
+          return { id: s.session_id, decisions, reviews, byDecision };
         }),
       );
-      if (!mounted.current) return;
-      const items = perSession.flat().sort((a, b) => b.decision.timestamp - a.decision.timestamp);
-      setState((prev) => ({
-        ...prev,
-        items,
-        sessionsScanned: page.sessions.length,
-        sessionsTotal: page.total,
-        isLoading: false,
-        hasLoaded: true,
-        error: null,
-        rowErrors: {},
-      }));
+      if (request !== requestId.current) return;
+      setState((prev) => {
+        const samePage = prev.sessionOffset === sessionOffset && prev.decisionOffset === decisionOffset;
+        const failed = perSession.filter(({ decisions, reviews }) => (
+          decisions.status === 'rejected' || reviews.status === 'rejected'
+        ));
+        const items = perSession.flatMap(({ id, decisions, reviews, byDecision }) => {
+          const reviewUnavailable = reviews.status === 'rejected';
+          if (decisions.status === 'rejected') {
+            return samePage
+              ? prev.items.filter((item) => item.decision.session_id === id)
+                  .map((item) => ({ ...item, reviewUnavailable: true }))
+              : [];
+          }
+          return decisions.value.decisions.map((decision) => ({
+            decision,
+            review: byDecision.get(decision.id) ?? null,
+            reviewUnavailable,
+          }));
+        });
+        return {
+          ...prev,
+          items: items.sort((a, b) => b.decision.timestamp - a.decision.timestamp),
+          sessionsScanned: page.sessions.length,
+          sessionsTotal: page.total,
+          sessionOffset,
+          decisionOffset,
+          hasOlderDecisions: perSession.some(({ decisions }) => decisions.status === 'fulfilled'
+            ? decisions.value.total > decisionOffset + QUEUE_DECISIONS_PER_SESSION
+            : samePage && prev.hasOlderDecisions),
+          isLoading: false,
+          hasLoaded: true,
+          error: failed.length
+            ? `Some decisions or reviews could not be loaded for ${failed.length} session(s). Use Refresh to retry.`
+            : null,
+          rowErrors: {},
+        };
+      });
     } catch (err) {
-      if (!mounted.current) return;
+      if (request !== requestId.current) return;
       setState((prev) => ({ ...prev, isLoading: false, error: message(err, 'Failed to load the review queue.') }));
     }
   }, []);
+
+  const refresh = () => loadPage(state.sessionOffset, state.decisionOffset);
 
   /** Submit a verdict; resolves true once the backend has stored it. */
   const submit = useCallback(
@@ -175,11 +217,12 @@ export function useReviewQueue() {
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    void loadPage(0, 0);
     return () => {
       mounted.current = false;
+      requestId.current += 1;
     };
-  }, [refresh]);
+  }, [loadPage]);
 
-  return { ...state, refresh, submit };
+  return { ...state, loadPage, refresh, submit };
 }

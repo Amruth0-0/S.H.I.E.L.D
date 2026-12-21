@@ -100,9 +100,9 @@ Begin capturing audio from the specified source.
 
 `outputDevice` is where the delay-buffered, intercepted audio is played (a name
 from `get_output_devices`); `null` or blank = the default output. The Settings
-page stores it as `shield_output_device`. An unknown name falls back to the
-default output. Playback to a chosen non-default output is never treated as a
-feedback-loop risk (`audio::routing::playback_would_loop`).
+page stores it as `shield_output_device`. An unknown name generally falls
+back to the default output. During Linux System Audio capture an unknown
+explicit output disables playback, preserving capture without creating a loop.
 
 **Output**: `void`. A failure before the stream runs **rejects** with
 `"<code>: <message>"` (code ∈ `device_not_found`, `loopback_unavailable`,
@@ -138,12 +138,14 @@ setting.
 
 **Output**: `string[]` (device name list)
 
-On Linux the shell's audio library (cpal, ALSA host) lists only ALSA names such
-as `default` and `pipewire`, not PipeWire/PulseAudio sinks. Linux routing is
-therefore done by `scripts/setup_virtual_sink.sh`, which moves the app's streams
-with `pactl` (see the root README). `scripts/shield.sh call` runs it for you:
-once the playback stream appears it runs `speak`, then adds a `shield_out` →
-earphone loopback.
+On Linux, System Audio uses `parec` to capture the exact `shield_in.monitor`
+source. Create it first with `scripts/setup_virtual_sink.sh up`. With System
+Default selected, playback uses `pacat` and the current PulseAudio/PipeWire
+default sink. With `shield_out` selected, playback uses that sink directly.
+The output device list includes `shield_out` when it exists, alongside the
+ALSA devices. `parec`, `pacat`, and `pactl` come from `pulseaudio-utils`
+or the equivalent package. The launcher can still move existing streams
+with `pactl` and adds the optional `shield_out` → earphone loopback.
 
 ## `register_moderation_decision`
 
@@ -235,10 +237,10 @@ capture keeps running. The UI shows it as an amber `NativeWarningBanner`.
 
 | Code | Cause |
 |------|-------|
-| `loopback_fallback` | `system_audio` requested, no monitor/loopback input: the default input is captured instead (the normal path on Linux, where cpal lists only ALSA names — route with `setup_virtual_sink.sh listen`) |
+| `loopback_fallback` | `system_audio` requested, no monitor/loopback input: the default input is captured instead on hosts using CPAL loopback enumeration |
 | `output_device_missing` | The Settings "Intercepted Audio Output" device is gone; the default output is used |
 | `playback_loop_guard` | Capturing a monitor of the default output: local playback is off to avoid an echo |
-| `no_output_device` | No output device at all; moderation runs, nothing is played |
+| `no_output_device` | Output is missing or playback failed. Moderation continues without censored playback |
 
 ---
 
@@ -334,7 +336,11 @@ The frontend provides operator controls for configuring client-side live interce
 
 These are applied to the native shell with `set_playback_config` when saved and before every capture start, so the shell always runs with the saved values. `shield_intercept_mode` selects what a `mask` decision plays; `mute` always plays silence.
 
-`system_audio` playback safety: if the captured monitor belongs to the default output, the shell disables local playback (it would feed back into itself). Use a dedicated `shield` null sink — see `delay-buffer-intercept.md`.
+System Audio cannot play back into its ingress sink. Linux checks the actual
+PulseAudio/PipeWire default sink before opening the output. The playback
+queue discards samples while output is unavailable, and caps queued audio
+at one second if a running output falls behind. This queue is separate from
+the configured delay buffer.
 
 ---
 

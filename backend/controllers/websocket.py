@@ -18,6 +18,7 @@ import time
 
 import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
+from starlette.websockets import WebSocketState
 from typing import Optional
 from config.settings import settings
 from utils.logger import logger
@@ -176,6 +177,8 @@ async def websocket_audio_endpoint(
             await websocket.send_json(message)
 
     async def send_from_worker(message: dict) -> None:
+        if not session.is_active:
+            return
         try:
             await send_json(message)
         except Exception as exc:  # client gone mid-inference
@@ -200,7 +203,7 @@ async def websocket_audio_endpoint(
 
     logger.info(f"WebSocket client connected: session_id='{session_id}'")
 
-    try:
+    async def stream() -> None:
         # Initial Connection Acknowledgment
         await send_json({
             "type": "connection_established",
@@ -336,6 +339,10 @@ async def websocket_audio_endpoint(
                         "reason": "silence_vad"
                     })
 
+    try:
+        with session.receive_scope():
+            await stream()
+
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected: session_id='{session_id}'")
     except Exception as e:
@@ -356,5 +363,13 @@ async def websocket_audio_endpoint(
             ))
             with anyio.CancelScope(shield=True):
                 await asyncio.wait({close_task}, timeout=_SESSION_CLOSE_TIMEOUT_S)
+                if (not session.is_active
+                        and websocket.application_state == WebSocketState.CONNECTED
+                        and websocket.client_state == WebSocketState.CONNECTED):
+                    with anyio.move_on_after(_SESSION_CLOSE_TIMEOUT_S):
+                        try:
+                            await websocket.close(code=status.WS_1000_NORMAL_CLOSURE, reason="Session ended")
+                        except WebSocketDisconnect:
+                            pass
         finally:
             session_manager.remove_session(session_id, session)

@@ -192,7 +192,11 @@ impl PlaybackPipeline {
     }
 }
 
-/// Shared ring of released samples consumed by the cpal output stream.
+/// Bound the output queue to one second of 16 kHz mono audio, independently
+/// of the delay buffer. Drop the oldest samples if playback falls behind.
+const MAX_PLAYBACK_SAMPLES: usize = 16_000;
+
+/// Shared ring of released samples consumed by the output stream.
 #[derive(Default)]
 pub struct PlaybackSink {
     samples: VecDeque<i16>,
@@ -200,9 +204,15 @@ pub struct PlaybackSink {
 
 impl PlaybackSink {
     pub fn push_chunk(&mut self, chunk: &[u8]) {
-        for pair in chunk.chunks_exact(2) {
-            self.samples.push_back(i16::from_le_bytes([pair[0], pair[1]]));
-        }
+        let incoming = chunk.chunks_exact(2);
+        let retained = incoming.len().min(MAX_PLAYBACK_SAMPLES);
+        let excess = (self.samples.len() + retained).saturating_sub(MAX_PLAYBACK_SAMPLES);
+        self.samples.drain(..excess);
+        self.samples.extend(
+            incoming
+                .skip(chunk.len() / 2 - retained)
+                .map(|pair| i16::from_le_bytes([pair[0], pair[1]])),
+        );
     }
 
     /// Pops up to `n` samples for the output callback.
@@ -217,6 +227,12 @@ impl PlaybackSink {
             }
         }
         out
+    }
+
+    /// Takes queued samples without padding for the Linux output pipe.
+    #[cfg(target_os = "linux")]
+    pub fn take_available(&mut self, n: usize) -> Vec<i16> {
+        self.samples.drain(..n.min(self.samples.len())).collect()
     }
 
     /// Pops one sample for the output callback (silence on underrun).

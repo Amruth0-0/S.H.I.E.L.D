@@ -1,6 +1,6 @@
 //! Audio capture: IPC commands that start and stop native capture.
 //!
-//! Capture runs on a `cpal` OS thread and emits `audio_chunk` events every 250 ms
+//! Audio threads emit `audio_chunk` events every 250 ms
 //! (16 kHz, mono, 16-bit PCM, 8 000 bytes; matches backend/config/settings.py).
 //! Other device formats are converted by `audio::dsp::FrameAssembler`.
 //!
@@ -14,11 +14,14 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::dsp::{i16_to_f32, FrameAssembler, OutputResampler};
 use crate::audio::guidance;
+#[cfg(target_os = "linux")]
+use crate::audio::linux;
 use crate::audio::routing::{pick_output_device, pick_system_audio_device, playback_would_loop};
 use crate::config::DelayBufferConfig;
 use crate::intercept::SubstitutionKind;
@@ -36,10 +39,19 @@ const MAX_DELAY_SECONDS: f64 = 10.0;
 
 // ── Shared State ─────────────────────────────────────────────────────────────
 
-#[allow(dead_code)]
-pub struct SendStream(pub cpal::Stream);
-unsafe impl Send for SendStream {}
-unsafe impl Sync for SendStream {}
+enum RunningStream {
+    Cpal { _stream: cpal::Stream },
+    #[cfg(target_os = "linux")]
+    Pulse { _stream: linux::PulseStream },
+}
+
+unsafe impl Send for RunningStream {}
+
+enum CaptureDevice {
+    Cpal(cpal::Device),
+    #[cfg(target_os = "linux")]
+    PulseMonitor,
+}
 
 /// Shared capture state injected via `app.manage()` in `main.rs`.
 ///
@@ -47,8 +59,8 @@ unsafe impl Sync for SendStream {}
 /// counter (its `DelayBuffer` write cursor), so keeping one instance is
 /// what guarantees `seq` is never rewound.
 pub struct CaptureState {
-    stream: Mutex<Option<SendStream>>,
-    output_stream: Mutex<Option<SendStream>>,
+    stream: Mutex<Option<RunningStream>>,
+    output_stream: Mutex<Option<RunningStream>>,
     playback: Arc<Mutex<PlaybackPipeline>>,
     sink: Arc<Mutex<PlaybackSink>>,
 }
@@ -162,6 +174,7 @@ fn build_output<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     sink: Arc<Mutex<PlaybackSink>>,
+    on_error: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32>,
@@ -178,7 +191,7 @@ where
                 frame.fill(y);
             }
         },
-        move |err| log::error!("[capture] output stream error: {err}"),
+        on_error,
         None,
     )
 }
@@ -209,10 +222,10 @@ fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfi
 /// `output_device` names where intercepted audio is played (see
 /// `get_output_devices`); `None` or blank = the default output. Choosing the
 /// `shield_out` virtual sink lets a call app use its monitor as a microphone,
-/// so the remote party hears the censored audio. An unknown name falls back
-/// to the default output with a warning.
+/// so the remote party hears the censored audio. An unknown name warns and
+/// falls back where the default output can be used safely.
 ///
-/// Capture runs on a cpal-managed OS thread. Device samples are converted to
+/// Capture runs on an audio thread. Device samples are converted to
 /// 16 kHz mono i16, cut into 250 ms chunks, pushed through the playback
 /// pipeline (which assigns each chunk its `seq`) and emitted to the webview
 /// as `audio_chunk` events.
@@ -236,19 +249,106 @@ pub async fn start_audio_capture(
     let host = cpal::default_host();
     let os = std::env::consts::OS;
 
-    // Select device based on source type.
-    let device = match source.as_str() {
+    let device = select_input_device(&host, &source, &app, os)?;
+    let device_name = match &device {
+        CaptureDevice::Cpal(device) => device.name().unwrap_or_else(|_| "unknown".to_string()),
+        #[cfg(target_os = "linux")]
+        CaptureDevice::PulseMonitor => linux::INPUT_MONITOR.to_string(),
+    };
+    log::debug!("[capture] using device: {device_name}");
+
+    state.playback.lock().unwrap().flush();
+    state.sink.lock().unwrap().reset();
+
+    let output_ready = Arc::new(AtomicBool::new(false));
+    let output_ready_cb = Arc::clone(&output_ready);
+    let app_cb = app.clone();
+    let source_cb = source.clone();
+    let playback_cb = Arc::clone(&state.playback);
+    let sink_cb = Arc::clone(&state.sink);
+
+    let on_frame = move |bytes: Vec<u8>| {
+        debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
+        let (seq, released) = {
+            let mut playback = playback_cb.lock().unwrap();
+            let seq = playback.write_cursor();
+            (seq, playback.on_captured_frame(seq, bytes.clone()))
+        };
+        let now = unix_now();
+        let _ = app_cb.emit(
+            "audio_chunk",
+            AudioChunkPayload {
+                data: bytes,
+                timestamp: format!("{}", now as u64),
+                source: source_cb.clone(),
+                seq,
+                capture_ts: now,
+            },
+        );
+        if let Some(processed) = released {
+            let mut sink = sink_cb.lock().unwrap();
+            if output_ready_cb.load(Ordering::Acquire) {
+                sink.push_chunk(&processed);
+            }
+        }
+    };
+
+    let stream = match device {
+        CaptureDevice::Cpal(device) => start_cpal_capture(&device, &device_name, on_frame, &app)?,
+        #[cfg(target_os = "linux")]
+        CaptureDevice::PulseMonitor => {
+            let err_app = app.clone();
+            let stream = linux::PulseStream::capture(on_frame, move |error| {
+                emit_error(
+                    &err_app,
+                    guidance::CAPTURE_FAILED,
+                    &guidance::capture_failed_message(linux::INPUT_MONITOR, &error.to_string()),
+                );
+            })
+            .map_err(|error| reject(
+                guidance::CAPTURE_FAILED,
+                guidance::capture_failed_message(&device_name, &format!(
+                    "{error}. Install parec from pulseaudio-utils (or the equivalent package)."
+                )),
+            ))?;
+            RunningStream::Pulse { _stream: stream }
+        }
+    };
+    *state.stream.lock().unwrap() = Some(stream);
+
+    let output = start_playback(
+        &host, &source, &device_name, output_device.as_deref(), &app,
+        Arc::clone(&state.sink), output_ready,
+    );
+    *state.output_stream.lock().unwrap() = output;
+    log::info!("[capture] capture started for source={source}");
+    Ok(())
+}
+
+fn select_input_device(
+    host: &cpal::Host,
+    source: &str,
+    app: &AppHandle,
+    os: &str,
+) -> Result<CaptureDevice, String> {
+    #[cfg(target_os = "linux")]
+    if source == "system_audio" {
+        if linux::has_input_monitor() {
+            return Ok(CaptureDevice::PulseMonitor);
+        }
+        return Err(reject(guidance::LOOPBACK_UNAVAILABLE, format!(
+            "The {} source is missing or the audio server is unavailable. {}",
+            linux::INPUT_MONITOR, guidance::virtual_device_setup(os),
+        )));
+    }
+
+    let device = match source {
         "microphone" => {
             host.default_input_device().ok_or_else(|| {
                 reject(guidance::DEVICE_NOT_FOUND, guidance::device_not_found_message(os))
             })?
         }
         "system_audio" => {
-            // On Linux (PulseAudio/PipeWire) the monitor source appears as an
-            // input device with " monitor" suffix.  On Windows WASAPI loopback
-            // uses a separate host; on macOS a virtual driver is required.
-            // Prefer the dedicated "shield" null-sink monitor (see
-            // audio::routing); fall back to default input with a warning.
             let mut devices: Vec<cpal::Device> = host
                 .input_devices()
                 .map_err(|e| {
@@ -289,11 +389,17 @@ pub async fn start_audio_capture(
         }
     };
 
-    let device_name = device.name().unwrap_or_else(|_| "unknown".to_string());
-    log::debug!("[capture] using device: {device_name}");
+    Ok(CaptureDevice::Cpal(device))
+}
 
-    let supported = pick_input_config(&device).map_err(|e| {
-        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e))
+fn start_cpal_capture(
+    device: &cpal::Device,
+    device_name: &str,
+    mut on_frame: impl FnMut(Vec<u8>) + Send + 'static,
+    app: &AppHandle,
+) -> Result<RunningStream, String> {
+    let supported = pick_input_config(device).map_err(|e| {
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(device_name, &e))
     })?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -302,114 +408,143 @@ pub async fn start_audio_capture(
         config.sample_rate.0, config.channels, sample_format
     );
 
-    // A fresh capture run starts with an empty delay buffer but keeps the
-    // seq counter running (see Index Contract).
-    state.playback.lock().unwrap().flush();
-    state.sink.lock().unwrap().reset();
-
     let mut assembler = FrameAssembler::new(
         config.sample_rate.0,
         config.channels,
         TARGET_SAMPLE_RATE,
         FRAMES_PER_CHUNK,
     );
-    let app_cb = app.clone();
-    let source_cb = source.clone();
-    let playback_cb = Arc::clone(&state.playback);
-    let sink_cb = Arc::clone(&state.sink);
-
-    // ── Data callback ── runs on cpal's audio thread ──────────────────────
     let on_samples = move |samples: &[f32]| {
         for frame in assembler.push(samples) {
-            // Convert i16 samples → raw bytes (little-endian).
-            let bytes: Vec<u8> = frame.iter().flat_map(|s| s.to_le_bytes()).collect();
-            debug_assert_eq!(bytes.len(), BYTES_PER_CHUNK);
-
-            // seq is assigned under the pipeline lock that buffers the
-            // chunk, so seq == DelayBuffer slot by construction.
-            let (seq, released) = {
-                let mut playback = playback_cb.lock().unwrap();
-                let seq = playback.write_cursor();
-                (seq, playback.on_captured_frame(seq, bytes.clone()))
-            };
-
-            let now = unix_now();
-            let _ = app_cb.emit(
-                "audio_chunk",
-                AudioChunkPayload {
-                    data:       bytes,
-                    timestamp:  format!("{}", now as u64),
-                    source:     source_cb.clone(),
-                    seq,
-                    capture_ts: now,
-                },
-            );
-
-            if let Some(processed) = released {
-                sink_cb.lock().unwrap().push_chunk(&processed);
-            }
+            on_frame(frame.iter().flat_map(|sample| sample.to_le_bytes()).collect());
         }
     };
 
     let built = match sample_format {
-        cpal::SampleFormat::I16 => build_input::<i16>(&device, &config, on_samples, app.clone()),
-        cpal::SampleFormat::U16 => build_input::<u16>(&device, &config, on_samples, app.clone()),
-        cpal::SampleFormat::I32 => build_input::<i32>(&device, &config, on_samples, app.clone()),
-        cpal::SampleFormat::F32 => build_input::<f32>(&device, &config, on_samples, app.clone()),
-        cpal::SampleFormat::F64 => build_input::<f64>(&device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::I16 => build_input::<i16>(device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::U16 => build_input::<u16>(device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::I32 => build_input::<i32>(device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::F32 => build_input::<f32>(device, &config, on_samples, app.clone()),
+        cpal::SampleFormat::F64 => build_input::<f64>(device, &config, on_samples, app.clone()),
         other => {
             return Err(reject(
                 guidance::CAPTURE_FAILED,
                 guidance::capture_failed_message(
-                    &device_name,
+                    device_name,
                     &format!("unsupported input sample format {other:?}"),
                 ),
             ));
         }
     };
     let stream = built.map_err(|e| {
-        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e.to_string()))
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(device_name, &e.to_string()))
     })?;
 
     stream.play().map_err(|e| {
-        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(&device_name, &e.to_string()))
+        reject(guidance::CAPTURE_FAILED, guidance::capture_failed_message(device_name, &e.to_string()))
     })?;
 
-    // Store the input stream so it stays alive (drop = stop).
-    *state.stream.lock().unwrap() = Some(SendStream(stream));
+    Ok(RunningStream::Cpal { _stream: stream })
+}
 
-    // ── Output stream: plays back delay-buffered, intercepted audio ───────────
-    // Non-fatal if no output device exists (headless); capture still works.
-    let (out_device, out_is_default, missing_output) =
-        select_output_device(&host, output_device.as_deref());
-    if let Some(requested) = missing_output {
-        emit_warning(
-            &app,
-            guidance::OUTPUT_DEVICE_MISSING,
-            &guidance::output_device_missing_message(os, &requested),
-        );
-    }
-    if playback_would_loop(&source, &device_name, out_is_default) {
-        emit_warning(
-            &app,
-            guidance::PLAYBACK_LOOP_GUARD,
-            &guidance::playback_loop_guard_message(os, &device_name),
-        );
-    } else if let Some(out_device) = out_device {
-        let out_name = out_device.name().unwrap_or_else(|_| "unknown".to_string());
-        match start_output(&out_device, Arc::clone(&state.sink)) {
-            Ok(out_stream) => {
-                log::info!("[capture] intercepted playback → '{out_name}'");
-                *state.output_stream.lock().unwrap() = Some(SendStream(out_stream));
-            }
-            Err(e) => log::warn!("[capture] output stream unavailable on '{out_name}': {e}"),
+fn start_playback(
+    host: &cpal::Host,
+    source: &str,
+    capture_device: &str,
+    requested: Option<&str>,
+    app: &AppHandle,
+    sink: Arc<Mutex<PlaybackSink>>,
+    ready: Arc<AtomicBool>,
+) -> Option<RunningStream> {
+    let requested = requested.map(str::trim).filter(|name| !name.is_empty());
+    #[cfg(target_os = "linux")]
+    if requested == Some(linux::OUTPUT_SINK)
+        || (source == "system_audio" && matches!(requested, None | Some("default" | "pipewire" | "pulse")))
+    {
+        let device = if requested == Some(linux::OUTPUT_SINK) {
+            Some(linux::OUTPUT_SINK.to_string())
+        } else {
+            linux::default_sink()
+        };
+        let Some(device) = device else {
+            emit_warning(app, guidance::NO_OUTPUT_DEVICE, &guidance::no_output_device_message());
+            return None;
+        };
+        if device == linux::OUTPUT_SINK && !linux::has_output_sink() {
+            emit_warning(app, guidance::NO_OUTPUT_DEVICE, &format!(
+                "Output \"{device}\" was not found. {}",
+                guidance::virtual_device_setup("linux"),
+            ));
+            return None;
         }
-    } else {
-        emit_warning(&app, guidance::NO_OUTPUT_DEVICE, &guidance::no_output_device_message());
+        if source == "system_audio" && crate::audio::routing::is_ingress_sink(&device) {
+            emit_warning(app, guidance::PLAYBACK_LOOP_GUARD,
+                &guidance::playback_loop_guard_message("linux", capture_device));
+            return None;
+        }
+        let on_error = output_error_handler(app.clone(), device.clone(), Arc::clone(&sink), Arc::clone(&ready));
+        ready.store(true, Ordering::Release);
+        let callback = on_error.clone();
+        return match linux::PulseStream::playback(&device, sink, move |error| callback(error.to_string())) {
+            Ok(stream) => Some(RunningStream::Pulse { _stream: stream }),
+            Err(error) => {
+                on_error(format!("{error}. Verify that {device} exists and that pacat is installed."));
+                None
+            }
+        };
     }
 
-    log::info!("[capture] capture started for source={source}");
-    Ok(())
+    let (device, is_default, missing) = select_output_device(host, requested);
+    let os = std::env::consts::OS;
+    if let Some(requested) = missing {
+        // In Linux system capture the CPAL default has an unknown relation to
+        // shield_in. The explicit Pulse default path is used on the next start.
+        if source == "system_audio" && capture_device == "shield_in.monitor" {
+            emit_warning(app, guidance::NO_OUTPUT_DEVICE,
+                &format!("Output \"{requested}\" was not found. Choose another output or System Default."));
+            return None;
+        }
+        emit_warning(app, guidance::OUTPUT_DEVICE_MISSING,
+            &guidance::output_device_missing_message(os, &requested));
+    }
+    if playback_would_loop(source, capture_device, is_default)
+        || (source == "system_audio" && is_default && capture_device == "shield_in.monitor")
+        || (source == "system_audio" && requested.is_some_and(crate::audio::routing::is_ingress_sink))
+    {
+        emit_warning(app, guidance::PLAYBACK_LOOP_GUARD,
+            &guidance::playback_loop_guard_message(os, capture_device));
+        return None;
+    }
+    let Some(device) = device else {
+        emit_warning(app, guidance::NO_OUTPUT_DEVICE, &guidance::no_output_device_message());
+        return None;
+    };
+    let name = device.name().unwrap_or_else(|_| "unknown".to_string());
+    let on_error = output_error_handler(app.clone(), name, Arc::clone(&sink), Arc::clone(&ready));
+    ready.store(true, Ordering::Release);
+    let callback = on_error.clone();
+    match start_output(&device, sink, move |error| callback(error.to_string())) {
+        Ok(stream) => Some(RunningStream::Cpal { _stream: stream }),
+        Err(error) => {
+            on_error(error);
+            None
+        }
+    }
+}
+
+fn output_error_handler(
+    app: AppHandle,
+    device: String,
+    sink: Arc<Mutex<PlaybackSink>>,
+    ready: Arc<AtomicBool>,
+) -> impl Fn(String) + Clone + Send + 'static {
+    move |error| {
+        if ready.swap(false, Ordering::AcqRel) {
+            sink.lock().unwrap().reset();
+            emit_warning(&app, guidance::NO_OUTPUT_DEVICE,
+                &format!("Could not play censored audio through \"{device}\": {error}. Moderation still runs."));
+        }
+    }
 }
 
 /// The requested output device, else the default output. The flag is true
@@ -441,16 +576,17 @@ fn select_output_device(
 fn start_output(
     device: &cpal::Device,
     sink: Arc<Mutex<PlaybackSink>>,
+    on_error: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, String> {
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let stream = match format {
-        cpal::SampleFormat::I16 => build_output::<i16>(device, &config, sink),
-        cpal::SampleFormat::U16 => build_output::<u16>(device, &config, sink),
-        cpal::SampleFormat::I32 => build_output::<i32>(device, &config, sink),
-        cpal::SampleFormat::F32 => build_output::<f32>(device, &config, sink),
-        cpal::SampleFormat::F64 => build_output::<f64>(device, &config, sink),
+        cpal::SampleFormat::I16 => build_output::<i16>(device, &config, sink, on_error),
+        cpal::SampleFormat::U16 => build_output::<u16>(device, &config, sink, on_error),
+        cpal::SampleFormat::I32 => build_output::<i32>(device, &config, sink, on_error),
+        cpal::SampleFormat::F32 => build_output::<f32>(device, &config, sink, on_error),
+        cpal::SampleFormat::F64 => build_output::<f64>(device, &config, sink, on_error),
         other => return Err(format!("unsupported output sample format {other:?}")),
     }
     .map_err(|e| e.to_string())?;

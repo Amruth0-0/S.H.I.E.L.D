@@ -63,7 +63,7 @@ the backend's response into the UI type, so pages never see raw shapes:
 | `GET/POST /sessions`, `GET /sessions/{id}` | `normaliseSession` (`api.service.ts`) | snake_case live stats (`session_id`, `created_at`, no event counts) → `Session`; unknown counts show as "—" |
 | `POST /sessions/{id}/analyze` | `moderationApi.uploadFile` | raw file body; refresh-on-401 like `apiFetch`; 413 / 415 / 503 mapped to actionable text (`uploadErrorMessage`) |
 | `GET /analytics/sessions/summary` | `normaliseSummaryRow` (`analytics.service.ts`) | pandas output: `total_decisions: null`, `is_active: 0/1`, `ended_at: "NaT"` |
-| `/history/sessions` + `/decisions`, `GET /analytics/fp-fn/reviews?session_id=` | `useReviewQueue.ts` | queue = the 20 most recent sessions the caller can read (admins: everyone's; moderators: their own, as `/history` allows) joined with each decision's latest review; a false positive is sent with `correct_action: "allow"`, a false negative with the action the reviewer picks |
+| `/history/sessions` + `/decisions`, `GET /analytics/fp-fn/reviews?session_id=` | `useReviewQueue.ts` | pages through sessions the caller can read and decisions within those sessions, joined with each decision's latest review. The queue shows available rows if a session request fails. A false positive is sent with `correct_action: "allow"`, and a false negative with the action the reviewer picks |
 | `GET /health` | `modelServiceStates` (`useSystemStatus.ts`) | reads `pipeline.models.{ser,asr,toxicity}`; mock models show as Degraded |
 | `GET /health` | `parseEngineConfig` (`useHealthCheck.ts`) | reads `pipeline.config` **if present** (not sent yet) for Settings → Decision Rules; without it the defaults are shown and labelled as such |
 

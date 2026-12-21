@@ -4,9 +4,9 @@
 Accepted inputs
 - Container formats read by soundfile/libsndfile (WAV, FLAC, MP3, OGG, …),
   any sample rate or channel count — downmixed to mono and resampled.
-- Raw PCM (``Content-Type: application/octet-stream`` or ``audio/L16``,
-  or any body without a recognised container header), which must already be
-  16 kHz mono s16le.
+- Raw PCM (``Content-Type: audio/pcm``, ``audio/L16``, or
+  ``application/octet-stream`` without a container identifier), which must
+  already be 16 kHz mono s16le. Send untagged MP3 with ``audio/mpeg``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import numpy as np
 
 from config.settings import settings
 
-RAW_PCM_CONTENT_TYPES = {"application/octet-stream", "audio/l16", "audio/pcm"}
+RAW_PCM_CONTENT_TYPES = {"audio/l16", "audio/pcm"}
 
 
 class AudioDecodeError(ValueError):
@@ -26,9 +26,8 @@ class AudioDecodeError(ValueError):
 
 
 def _is_container(data: bytes) -> bool:
-    return data[:4] in (b"RIFF", b"fLaC", b"OggS", b"FORM", b"RF64") or data[:3] == b"ID3" or (
-        len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0  # MPEG frame sync
-    )
+    # A two-byte MPEG sync could also be a single negative PCM sample.
+    return data[:4] in (b"RIFF", b"fLaC", b"OggS", b"FORM", b"RF64") or data[:3] == b"ID3"
 
 
 def decode_audio_upload(data: bytes, content_type: str = "") -> bytes:
@@ -41,7 +40,7 @@ def decode_audio_upload(data: bytes, content_type: str = "") -> bytes:
         raise AudioDecodeError("Uploaded file is empty.")
 
     mime = content_type.split(";")[0].strip().lower()
-    if mime in RAW_PCM_CONTENT_TYPES and not _is_container(data):
+    if mime in RAW_PCM_CONTENT_TYPES or (mime == "application/octet-stream" and not _is_container(data)):
         if len(data) % settings.bytes_per_sample:
             raise AudioDecodeError("Raw PCM must be 16-bit samples (even byte length).")
         return data

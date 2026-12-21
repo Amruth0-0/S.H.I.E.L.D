@@ -1,20 +1,17 @@
 """Human-review workflow and false-positive / false-negative rate computation.
 
 Terminology
-  True Positive  (TP) — Pipeline flagged content; reviewer confirmed correct.
-  False Positive (FP) — Pipeline flagged content; reviewer marked as incorrect
-                         (the content was actually benign).
-  True Negative  (TN) — Pipeline allowed content; reviewer confirmed correct.
-  False Negative (FN) — Pipeline allowed content; reviewer marked as incorrect
-                         (the content should have been flagged).
+  True Positive  (TP) — Pipeline flagged content the reviewer would flag.
+  False Positive (FP) — Pipeline flagged content the reviewer would allow.
+  True Negative  (TN) — Pipeline allowed content the reviewer would allow.
+  False Negative (FN) — Pipeline allowed content the reviewer would flag.
 
 Design
 - Maintains a ``decision_reviews`` table in the same database as the decisions
   table so reviews are co-located with the data they annotate.
 - Schema is created lazily on first use via SQLAlchemy's ``create_all`` so no
   migration is needed for new installations.
-- Computes FP/FN rates from all *reviewed* decisions only; unreviewed
-  decisions are excluded from rate calculations.
+- Computes FP/FN rates from the latest usable verdict for each reviewed decision.
 - Rates are reported with confidence intervals using Wilson score intervals.
 
 Usage
@@ -51,9 +48,14 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Session as SyncSession
 
-from shield_analytics.actions import normalise_actions
+from shield_analytics.actions import ACTION_ALIASES, normalise_actions
 
 logger = logging.getLogger(__name__)
+
+_LATEST_REVIEW = (
+    "r.id = (SELECT MAX(newer.id) FROM decision_reviews newer "
+    "WHERE newer.decision_id = r.decision_id)"
+)
 
 
 # ── ORM Base for the reviews table (standalone, does not import backend models) ──
@@ -107,6 +109,7 @@ class FPFNTracker:
 
     # Actions the pipeline considers "flagging" events (non-allow).
     _FLAGGING_ACTIONS: frozenset[str] = frozenset({"warn", "mute", "mask", "flag"})
+    _ACTIONS = _FLAGGING_ACTIONS | {"allow"}
 
     def __init__(self, database_url: str) -> None:
         self._engine = create_engine(database_url, future=True)
@@ -148,13 +151,15 @@ class FPFNTracker:
         Raises
         ------
         ValueError:
-            If ``is_correct=False`` but ``correct_action`` is not provided.
+            If an incorrect review has a missing or unsupported correction.
         """
         if not is_correct and correct_action is None:
             raise ValueError(
                 "correct_action is required when is_correct=False. "
                 "Specify what the pipeline should have done instead."
             )
+        if not is_correct and ACTION_ALIASES.get(correct_action, correct_action) not in self._ACTIONS:
+            raise ValueError("correct_action must be a moderation action.")
 
         review = DecisionReview(
             decision_id=decision_id,
@@ -209,42 +214,32 @@ class FPFNTracker:
         query = text(
             "SELECT r.decision_id, r.reviewer, r.is_correct, r.correct_action, r.notes, r.reviewed_at "
             "FROM decision_reviews r JOIN decisions d ON d.id = r.decision_id "
-            "WHERE d.session_id = :session_id ORDER BY r.decision_id, r.id"
+            f"WHERE d.session_id = :session_id AND {_LATEST_REVIEW} ORDER BY r.decision_id"
         )
-        latest: dict[int, dict] = {}
+        latest = []
         with self._engine.connect() as conn:
             for row in conn.execute(query, {"session_id": session_id}).mappings():
                 # A raw query on SQLite returns the stored text, not a datetime.
                 reviewed_at = pd.to_datetime(row["reviewed_at"], utc=True) if row["reviewed_at"] else None
-                latest[row["decision_id"]] = {
+                latest.append({
                     "decision_id": row["decision_id"],
                     "reviewer": row["reviewer"],
                     "is_correct": bool(row["is_correct"]),
                     "correct_action": row["correct_action"],
                     "notes": row["notes"],
                     "reviewed_at": reviewed_at.isoformat() if reviewed_at is not None else None,
-                }
-        return list(latest.values())
+                })
+        return latest
 
     def compute_rates(self) -> dict:
         """
-        Compute FP/FN rates from all reviewed decisions.
+        Compare the pipeline and reviewer actions as flag or allow.
 
-        Algorithm
-        ─────────
-        For each reviewed decision, join back to the ``decisions`` table to
-        retrieve the pipeline's original action.
-
-        Classification
-        ──~~~~~~~~~~~~
-          - Pipeline took a *flagging* action (warn/mute/mask/flag) AND
-            reviewer says is_correct=False  → False Positive.
-          - Pipeline took *allow* action AND reviewer says is_correct=False
-            → False Negative.
-          - Pipeline took a flagging action AND reviewer says is_correct=True
-            → True Positive.
-          - Pipeline took allow AND reviewer says is_correct=True
-            → True Negative.
+        A reviewer who confirms a decision agrees with its original action.
+        An incorrect verdict uses its corrected action, so changing mask to
+        warn still counts as a true positive. The newest persisted verdict
+        for each decision supersedes earlier ones. Legacy reviews with no
+        recognizable action for the comparison are omitted from the rates.
 
         Returns
         -------
@@ -268,63 +263,32 @@ class FPFNTracker:
         are intentionally excluded — computing rates from the pipeline's own
         output without ground-truth labels would be circular and misleading.
         """
-        reviews_df = self.get_reviews()
-        if reviews_df.empty:
-            logger.warning(
-                "FPFNTracker.compute_rates: no reviews found — returning zero counts."
-            )
-            return self._empty_rates()
-
-        # Load corresponding pipeline decisions
-        decision_ids = reviews_df["decision_id"].tolist()
-        placeholders = ", ".join(f":d_{i}" for i in range(len(decision_ids)))
-        params = {f"d_{i}": did for i, did in enumerate(decision_ids)}
-
-        with self._engine.connect() as conn:
-            decisions_df = pd.read_sql(
-                text(
-                    f"SELECT id, action FROM decisions WHERE id IN ({placeholders})"
-                ),
-                conn,
-                params=params,
-            )
-        normalise_actions(decisions_df)
-
-        merged = reviews_df.merge(
-            decisions_df.rename(columns={"id": "decision_id", "action": "pipeline_action"}),
-            on="decision_id",
-            how="inner",
+        query = text(
+            "SELECT d.action AS pipeline_action, r.is_correct, r.correct_action "
+            "FROM decision_reviews r JOIN decisions d ON d.id = r.decision_id "
+            f"WHERE {_LATEST_REVIEW}"
         )
+        with self._engine.connect() as conn:
+            reviews = pd.read_sql(query, conn)
+        normalise_actions(reviews, "pipeline_action")
+        normalise_actions(reviews, "correct_action")
 
-        if merged.empty:
+        pipeline_action = reviews["pipeline_action"]
+        reviewer_action = pipeline_action.where(reviews["is_correct"].astype(bool), reviews["correct_action"])
+        usable = pipeline_action.isin(self._ACTIONS) & reviewer_action.isin(self._ACTIONS)
+        reviewed_count = int(usable.sum())
+        if not reviewed_count:
             logger.warning(
-                "FPFNTracker.compute_rates: review rows found but no matching "
-                "decisions in DB — decision_ids may be stale."
+                "FPFNTracker.compute_rates: no usable verdicts found — returning zero counts."
             )
             return self._empty_rates()
 
-        # Classify each reviewed decision
-        def _classify(row: pd.Series) -> str:
-            pipeline_flagged = row["pipeline_action"] in self._FLAGGING_ACTIONS
-            reviewer_says_correct = bool(row["is_correct"])
-
-            if pipeline_flagged and reviewer_says_correct:
-                return "TP"
-            if pipeline_flagged and not reviewer_says_correct:
-                return "FP"
-            if not pipeline_flagged and reviewer_says_correct:
-                return "TN"
-            # not pipeline_flagged and not reviewer_says_correct
-            return "FN"
-
-        merged["classification"] = merged.apply(_classify, axis=1)
-        counts = merged["classification"].value_counts().to_dict()
-
-        tp = counts.get("TP", 0)
-        tn = counts.get("TN", 0)
-        fp = counts.get("FP", 0)
-        fn = counts.get("FN", 0)
-        reviewed_count = len(merged)
+        pipeline_flagged = pipeline_action[usable].isin(self._FLAGGING_ACTIONS)
+        reviewer_flagged = reviewer_action[usable].isin(self._FLAGGING_ACTIONS)
+        tp = int((pipeline_flagged & reviewer_flagged).sum())
+        tn = int((~pipeline_flagged & ~reviewer_flagged).sum())
+        fp = int((pipeline_flagged & ~reviewer_flagged).sum())
+        fn = int((~pipeline_flagged & reviewer_flagged).sum())
 
         fpr = fp / (fp + tn) if (fp + tn) > 0 else None
         fnr = fn / (fn + tp) if (fn + tp) > 0 else None

@@ -1,8 +1,10 @@
+import asyncio
 import hmac
 import time
 import uuid
 from typing import Dict, List, Optional
-from pydantic import BaseModel, Field
+import anyio
+from pydantic import BaseModel, Field, PrivateAttr
 from config.settings import settings
 from utils.logger import logger
 
@@ -34,6 +36,8 @@ class SessionStats(BaseModel):
     speech_chunks: int = 0
     dropped_chunks: int = 0
     is_active: bool = True
+    _receive_scope: Optional[anyio.CancelScope] = PrivateAttr(default=None)
+    _closed: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
     # Live inference counters (see services/inference_worker.py)
     ser_invocations: int = 0
     asr_invocations: int = 0
@@ -54,6 +58,24 @@ class SessionStats(BaseModel):
     inference_dropped_overflow: int = 0
     inference_dropped_stale: int = 0
     decisions_emitted: int = 0
+
+    def receive_scope(self) -> anyio.CancelScope:
+        """Cancel socket handling when the REST endpoint stops this session."""
+        self._receive_scope = anyio.CancelScope()
+        if not self.is_active:
+            self._receive_scope.cancel()
+        return self._receive_scope
+
+    async def end(self) -> None:
+        self.is_active = False
+        if self._receive_scope is not None:
+            self._receive_scope.cancel()
+        await self._closed.wait()
+
+    def mark_closed(self) -> None:
+        self.is_active = False
+        self._receive_scope = None
+        self._closed.set()
 
     @property
     def duration_seconds(self) -> float:
@@ -115,7 +137,7 @@ class SessionManager:
         current = self._sessions.get(session_id)
         if current is None or (session is not None and current is not session):
             return
-        current.is_active = False
+        current.mark_closed()
         logger.info(f"Session ended and cleaned up: {session_id} (Stats: {current.model_dump()})")
         del self._sessions[session_id]
 
