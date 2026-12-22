@@ -75,9 +75,10 @@ class AudioChunker:
                 return seq
         return abs_byte // settings.step_bytes
 
-    def process_buffer(self, buffer: RollingAudioBuffer) -> List[Dict[str, Any]]:
+    def process_buffer(self, buffer: RollingAudioBuffer, *, include_tail: bool = False) -> List[Dict[str, Any]]:
         """
-        Extracts all ready chunks from the buffer and advances the buffer window by step_bytes.
+        Extract all complete windows. At the end of an upload, also emit an
+        unpadded final window when it contains previously unanalyzed audio.
         """
         extracted_chunks: List[Dict[str, Any]] = []
 
@@ -87,17 +88,22 @@ class AudioChunker:
 
         raw_data = buffer.read_buffer()
 
-        while len(raw_data) >= chunk_bytes:
-            chunk_pcm = bytes(raw_data[:chunk_bytes])
-            sample_count = chunk_bytes // bytes_per_sample
+        while raw_data:
+            window_bytes = min(len(raw_data), chunk_bytes)
+            if window_bytes < chunk_bytes:
+                overlap = chunk_bytes - step_bytes if self.chunk_counter else 0
+                if not include_tail or window_bytes <= overlap:
+                    break
+            chunk_pcm = bytes(raw_data[:window_bytes])
+            sample_count = window_bytes // bytes_per_sample
 
             start_ms = round((self.processed_samples_offset / settings.SAMPLE_RATE) * 1000, 2)
-            end_ms = round(start_ms + settings.CHUNK_DURATION_MS, 2)
+            end_ms = round(((self.processed_samples_offset + sample_count) / settings.SAMPLE_RATE) * 1000, 2)
 
             self.chunk_counter += 1
 
             start_chunk_idx = self._seq_at(self._origin)
-            end_chunk_idx = self._seq_at(self._origin + chunk_bytes - 1)
+            end_chunk_idx = self._seq_at(self._origin + window_bytes - 1)
 
             chunk_meta = {
                 "chunk_id": f"{self.session_id}_{self.chunk_counter:06d}",
@@ -116,9 +122,10 @@ class AudioChunker:
             extracted_chunks.append(chunk_meta)
 
             # Advance buffer by step_bytes (250ms step)
-            buffer.consume_bytes(step_bytes)
-            self._origin += step_bytes
-            self.processed_samples_offset += step_bytes // bytes_per_sample
+            advance_bytes = step_bytes if window_bytes == chunk_bytes else window_bytes
+            buffer.consume_bytes(advance_bytes)
+            self._origin += advance_bytes
+            self.processed_samples_offset += advance_bytes // bytes_per_sample
             while self._frames and self._frames[0][1] <= self._origin:
                 self._frames.popleft()
 

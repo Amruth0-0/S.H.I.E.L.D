@@ -15,7 +15,7 @@ vi.mock('../../services/analytics.service', () => ({
 import * as history from '../../services/history.service';
 import * as analytics from '../../services/analytics.service';
 import type { HistoryDecision, HistorySession } from '../../services/history.service';
-import { reviewRequestFor, useReviewQueue, verdictOf } from '../useReviewQueue';
+import { QUEUE_DECISIONS_PER_SESSION, QUEUE_SESSION_LIMIT, reviewRequestFor, useReviewQueue, verdictOf } from '../useReviewQueue';
 import { useReviewMetrics } from '../useReviewMetrics';
 
 const h = vi.mocked(history);
@@ -64,7 +64,8 @@ describe('reviewRequestFor', () => {
   it('reads stored reviews back as verdicts', () => {
     const review = { decision_id: 1, reviewer: 'r', is_correct: false, correct_action: 'allow', notes: null, reviewed_at: null };
     expect(verdictOf(review, 'warn')).toBe('false_positive');
-    expect(verdictOf(review, 'allow')).toBe('false_negative');
+    expect(verdictOf({ ...review, correct_action: 'warn' }, 'allow')).toBe('false_negative');
+    expect(verdictOf({ ...review, correct_action: 'warn' }, 'mask')).toBe('action_corrected');
     expect(verdictOf({ ...review, is_correct: true }, 'allow')).toBe('correct');
   });
 });
@@ -105,6 +106,47 @@ describe('useReviewQueue', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.error).toBe('Server error (HTTP 500).');
     expect(result.current.hasLoaded).toBe(false);
+  });
+
+  it('pages beyond the original caps', async () => {
+    h.listHistorySessions.mockImplementation(async ({ limit, offset }) => ({
+      success: true, total: 25, limit, offset, sessions: [session(`s${offset}`)],
+    }));
+    h.listHistoryDecisions.mockImplementation(async (id, limit = QUEUE_DECISIONS_PER_SESSION, offset = 0) => ({
+      success: true, session_id: id, total: 251, limit, offset, decisions: [decision(offset + 1, 'mask', 100, id)],
+    }));
+    a.listSessionReviews.mockImplementation(async (id) => ({ success: true, session_id: id, reviews: [] }));
+
+    const { result } = renderHook(() => useReviewQueue());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(() => result.current.loadPage(4 * QUEUE_SESSION_LIMIT, 4 * QUEUE_DECISIONS_PER_SESSION));
+
+    expect(h.listHistorySessions).toHaveBeenLastCalledWith({ limit: QUEUE_SESSION_LIMIT, offset: 20 });
+    expect(h.listHistoryDecisions).toHaveBeenLastCalledWith('s20', QUEUE_DECISIONS_PER_SESSION, 200);
+    expect(result.current.items[0].decision.id).toBe(201);
+    expect(result.current.hasOlderDecisions).toBe(true);
+  });
+
+  it('keeps available decisions when reviews fail and restores review controls on retry', async () => {
+    h.listHistorySessions.mockResolvedValue({
+      success: true, total: 2, limit: QUEUE_SESSION_LIMIT, offset: 0, sessions: [session('s1'), session('s2')],
+    });
+    h.listHistoryDecisions.mockImplementation(async (id) => ({
+      success: true, session_id: id, total: 1, limit: QUEUE_DECISIONS_PER_SESSION, offset: 0,
+      decisions: id === 's1' ? [decision(1, 'mask', 100, 's1')] : [decision(2, 'mute', 50, 's2')],
+    }));
+    a.listSessionReviews.mockRejectedValueOnce(new Error('Reviews temporarily offline.'));
+    a.listSessionReviews.mockImplementation(async (id) => ({ success: true, session_id: id, reviews: [] }));
+    const { result } = renderHook(() => useReviewQueue());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.items.map((row) => row.decision.id)).toEqual([1, 2]);
+    expect(result.current.items.map((row) => row.reviewUnavailable)).toEqual([true, false]);
+    expect(result.current.error).toMatch(/1 session/);
+
+    await act(() => result.current.refresh());
+    expect(result.current.items.every((row) => row.reviewUnavailable === false)).toBe(true);
+    expect(result.current.error).toBeNull();
   });
 
   it('submits a review and marks the row reviewed; a failure stays on the row', async () => {

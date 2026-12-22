@@ -35,10 +35,9 @@ pub const NO_OUTPUT_DEVICE: &str = "no_output_device";
 pub fn virtual_device_setup(os: &str) -> &'static str {
     match os {
         "linux" => {
-            "Run `scripts/setup_virtual_sink.sh up` to create the shield_in / shield_out \
-             virtual devices, start capture, then run `scripts/setup_virtual_sink.sh listen` \
-             (censor what you hear) or `scripts/setup_virtual_sink.sh speak` (censor your \
-             voice) to route S.H.I.E.L.D.'s streams."
+            "Install pulseaudio-utils (or equivalent) and run `scripts/setup_virtual_sink.sh up`. \
+             Route the call app's output to SHIELD_in for System Audio capture, or select \
+             shield_out as Intercepted Audio Output and SHIELD_mic as the call app's microphone."
         }
         "windows" => {
             "Install VB-Cable (https://vb-audio.com/Cable/), restart S.H.I.E.L.D., choose \
@@ -76,21 +75,11 @@ pub fn loopback_unavailable_message(os: &str) -> String {
 /// `system_audio` requested, no monitor/loopback input found: capture runs
 /// on the default input instead.
 pub fn loopback_fallback_message(os: &str, device: &str) -> String {
-    if os == "linux" {
-        // cpal's ALSA host never lists PipeWire monitors, so this is the
-        // normal Linux path: the script moves the capture stream.
-        format!(
-            "Capturing \"{device}\" (the default input). To capture system audio instead, run \
-             `scripts/setup_virtual_sink.sh up`, then `scripts/setup_virtual_sink.sh listen` \
-             while capture is running."
-        )
-    } else {
-        format!(
-            "No system-audio (loopback) device found, so S.H.I.E.L.D. is capturing \"{device}\" \
-             (your default input) instead. {}",
-            virtual_device_setup(os)
-        )
-    }
+    format!(
+        "No system-audio (loopback) device found, so S.H.I.E.L.D. is capturing \"{device}\" \
+         (your default input) instead. {}",
+        virtual_device_setup(os)
+    )
 }
 
 /// The output device chosen in Settings is not present.
@@ -105,9 +94,8 @@ pub fn output_device_missing_message(os: &str, requested: &str) -> String {
 /// Playback to the default output would echo into the captured monitor.
 pub fn playback_loop_guard_message(os: &str, device: &str) -> String {
     format!(
-        "Local playback is off: \"{device}\" monitors your default output, so playing censored \
-         audio there would echo. Moderation still runs. To hear censored audio, capture the \
-         shield_in monitor or choose a different Intercepted Audio Output. {}",
+        "Local playback is off: playing into the selected output would feed \"{device}\" back into \
+         capture. Moderation still runs. Choose a different Intercepted Audio Output. {}",
         virtual_device_setup(os)
     )
 }

@@ -38,6 +38,10 @@ pub fn get_output_devices() -> Vec<String> {
         .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
         .unwrap_or_default();
 
+    #[cfg(target_os = "linux")]
+    if super::linux::has_output_sink() && !names.iter().any(|name| name == super::linux::OUTPUT_SINK) {
+        names.push(super::linux::OUTPUT_SINK.to_string());
+    }
     names.dedup();
     log::debug!("[devices] enumerated {} output devices", names.len());
     names

@@ -134,3 +134,15 @@ fn headless_pipeline_late_decision_not_applied() {
     let stats = pipeline.stats();
     assert_eq!(stats.late_count, 1);
 }
+
+#[test]
+fn released_playback_queue_keeps_only_the_latest_second() {
+    let mut sink = playback::PlaybackSink::default();
+    for sample in 1_i16..=5 {
+        sink.push_chunk(&sample.to_le_bytes().repeat(4_000));
+    }
+    let played = sink.drain(16_001);
+    assert_eq!(played[0], 2);
+    assert_eq!(played[15_999], 5);
+    assert_eq!(played[16_000], 0);
+}

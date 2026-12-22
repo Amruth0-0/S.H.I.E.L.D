@@ -315,9 +315,9 @@ async def list_session_reviews(
     response_model=FPFNRatesResponse,
     summary="FP/FN rates from reviewed decisions",
     description=(
-        "Compute false-positive and false-negative rates from all human-reviewed "
-        "decisions. Rates include 95% Wilson confidence intervals. "
-        "Returns zero counts if no decisions have been reviewed yet."
+        "Compare the pipeline and latest human verdict per reviewed decision on "
+        "whether to flag or allow the content. Rates include 95% Wilson confidence "
+        "intervals. Returns zero counts if no usable verdicts exist."
     ),
 )
 async def fp_fn_rates(

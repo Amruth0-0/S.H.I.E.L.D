@@ -31,7 +31,9 @@ type Queue = ReturnType<typeof useReviewQueue>;
 function queue(overrides: Partial<Queue> = {}): Queue {
   return {
     items: [], sessionsScanned: 1, sessionsTotal: 1, isLoading: false, hasLoaded: true, error: null,
-    pending: new Set(), rowErrors: {}, refresh: vi.fn(async () => {}), submit: vi.fn(async () => true),
+    sessionOffset: 0, decisionOffset: 0, hasOlderDecisions: false,
+    pending: new Set(), rowErrors: {}, loadPage: vi.fn(async () => {}),
+    refresh: vi.fn(async () => {}), submit: vi.fn(async () => true),
     ...overrides,
   };
 }
@@ -63,6 +65,16 @@ afterEach(() => {
 });
 
 describe('ReviewPage states', () => {
+  it('can page the sessions and decisions independently', () => {
+    const q = queue({ sessionsTotal: 30, hasOlderDecisions: true });
+    vi.mocked(useReviewQueue).mockReturnValue(q);
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Older sessions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Older decisions' }));
+    expect(q.loadPage).toHaveBeenNthCalledWith(1, 5, 0);
+    expect(q.loadPage).toHaveBeenNthCalledWith(2, 0, 50);
+  });
+
   it('shows a loading state before the first response', () => {
     vi.mocked(useReviewQueue).mockReturnValue(queue({ isLoading: true, hasLoaded: false }));
     renderPage();

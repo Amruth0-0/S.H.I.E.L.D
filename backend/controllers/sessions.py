@@ -50,6 +50,7 @@ from views.sessions import (
 )
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
+MIN_UPLOAD_SECONDS = 0.1  # The deployed SER model requires at least 1600 samples at 16 kHz.
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -119,13 +120,15 @@ async def list_session_events(
         "Send the audio file as the raw request body. WAV / FLAC / MP3 (any rate, "
         "any channels) are decoded and resampled; raw 16 kHz mono s16le PCM is accepted "
         "as application/octet-stream. The audio runs through the live pipeline in "
-        "500 ms / 250 ms-overlap chunks; triggered decisions are persisted and returned."
+        "500 ms / 250 ms-overlap chunks plus any final partial window; "
+        "triggered decisions are persisted and returned."
     ),
     responses={
         401: {"description": "Unauthorized."},
         404: {"description": "Session belongs to another user."},
         413: {"description": "File larger than MAX_UPLOAD_BYTES or longer than MAX_UPLOAD_AUDIO_SECONDS."},
         415: {"description": "Not decodable audio."},
+        422: {"description": "Decoded audio is shorter than 100 ms."},
         503: {"description": "Moderation models are not loaded."},
     },
 )
@@ -146,6 +149,11 @@ async def analyze_audio(
     except AudioDecodeError as exc:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc))
     duration_sec = len(pcm) / settings.bytes_per_sample / settings.SAMPLE_RATE
+    if duration_sec < MIN_UPLOAD_SECONDS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Audio must contain at least 100 ms of samples for speech emotion analysis.",
+        )
     if duration_sec > settings.MAX_UPLOAD_AUDIO_SECONDS:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -184,7 +192,7 @@ async def analyze_audio(
     # Feed 250 ms frames with consecutive seqs, as the native shell does live.
     for seq, offset in enumerate(range(0, len(pcm), step)):
         chunker.ingest(seq, pcm[offset:offset + step], buffer)
-        for chunk in chunker.process_buffer(buffer):
+        for chunk in chunker.process_buffer(buffer, include_tail=offset + step >= len(pcm)):
             chunks += 1
             is_speech, _ = vad.is_speech_chunk(chunk["pcm_data"])
             end_byte = (chunk["start_sample"] + chunk["sample_count"]) * settings.bytes_per_sample

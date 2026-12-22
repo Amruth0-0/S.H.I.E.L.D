@@ -10,10 +10,10 @@
 #   shield_out  null sink    S.H.I.E.L.D. plays the censored audio into it
 #   shield_mic  virtual mic  = shield_out's monitor; pick it as the call app's mic
 #
-# On Linux the shell's audio library sees only ALSA names ("default",
-# "pipewire"), not these devices, so streams are moved here with pactl.
-# On Windows (VB-Cable) / macOS (BlackHole) use Settings → "Intercepted Audio
-# Output" instead; see the README.
+# The native shell can capture shield_in directly in System Audio mode and
+# play into shield_out through Settings → Intercepted Audio Output. The
+# listen/speak commands can also move an existing stream with pactl (used
+# by the launcher and by older app builds).
 #
 # Usage:
 #   scripts/setup_virtual_sink.sh up       create the virtual devices

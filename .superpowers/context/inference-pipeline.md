@@ -690,9 +690,13 @@ demo mode only.)
 `POST /sessions/{id}/analyze` decodes an uploaded file to 16 kHz mono PCM and
 feeds it in 250 ms frames through the same `AudioChunker` (500 ms / 250 ms
 overlap) → VAD → `run_inference_job` (SER → segmenter → ASR → guard →
-toxicity → decision) used by the live worker, so offline and live decisions
-are identical; the last utterance is flushed when the upload ends. Triggered decisions are persisted; the response carries them as
-`ModerationEvent`s plus a most-severe summary.
+toxicity → decision) used by the live worker. At the end of the upload, it
+analyzes any trailing samples in an unpadded final window and flushes the last
+utterance. Decoded clips shorter than 100 ms return 422 because they fall
+below the speech emotion model's minimum input length. Triggered decisions
+are persisted and returned as `ModerationEvent`s with a most-severe summary.
+Send raw 16 kHz PCM as `audio/pcm` or `application/octet-stream`, and send MP3
+without an ID3 tag as `audio/mpeg` so it can be distinguished from raw samples.
 
 ---
 

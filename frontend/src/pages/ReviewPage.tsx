@@ -3,10 +3,10 @@
  * ──────────────
  * Human-in-the-loop review of saved moderation decisions.
  *
- *   Queue    — decisions from the caller's recent sessions (admins: everyone's);
+ *   Queue    — decisions from the caller's sessions (admins: everyone's);
  *              mark each correct, false positive (flagging action) or false
  *              negative (allow), with an optional note → POST /analytics/fp-fn/reviews.
- *   Metrics  — moderators and admins only: FP/FN rates over every review and the
+ *   Metrics  — moderators and admins only: FP/FN rates over reviewed decisions and the
  *              dialect bias report (/analytics/fp-fn/rates, /analytics/bias/report).
  */
 
@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import {
   QUEUE_SESSION_LIMIT,
+  QUEUE_DECISIONS_PER_SESSION,
   errorVerdictFor,
   needsReview,
   useReviewQueue,
@@ -44,16 +45,18 @@ const ACTION_BADGE: Record<string, string> = {
   flag_for_review: 'bg-orange-500/15 text-orange-400',
 };
 
-const VERDICT_LABELS: Record<Verdict, string> = {
+const VERDICT_LABELS: Record<ReturnType<typeof verdictOf>, string> = {
   correct: 'Correct',
   false_positive: 'False positive',
   false_negative: 'False negative',
+  action_corrected: 'Action corrected',
 };
 
-const VERDICT_BADGE: Record<Verdict, string> = {
+const VERDICT_BADGE: Record<ReturnType<typeof verdictOf>, string> = {
   correct: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   false_positive: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
   false_negative: 'border-red-500/30 bg-red-500/10 text-red-300',
+  action_corrected: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300',
 };
 
 /** Actions a reviewer can say an allowed decision should have been. */
@@ -118,11 +121,12 @@ function StatCell({
 interface RowProps {
   item: ReviewItem;
   pending: boolean;
+  disabled: boolean;
   error: string | undefined;
   onSubmit: (decision: HistoryDecision, verdict: Verdict, opts: { note?: string; correctAction?: string }) => void;
 }
 
-function ReviewRow({ item, pending, error, onSubmit }: RowProps) {
+function ReviewRow({ item, pending, disabled, error, onSubmit }: RowProps) {
   const { decision: d, review } = item;
   const [note, setNote] = useState('');
   const [correctAction, setCorrectAction] = useState<string>('mask');
@@ -162,7 +166,9 @@ function ReviewRow({ item, pending, error, onSubmit }: RowProps) {
         {d.reason && <p className="mt-1 text-[11px] text-white/40">{d.reason}</p>}
       </td>
       <td className="min-w-[17rem] px-5 py-3">
-        {review ? (
+        {item.reviewUnavailable ? (
+          <span className="text-white/50">Review unavailable. Refresh to retry.</span>
+        ) : review ? (
           <div className="flex flex-col gap-1">
             <span className={`w-fit rounded border px-1.5 py-0.5 font-semibold ${VERDICT_BADGE[verdictOf(review, d.action)]}`}>
               {VERDICT_LABELS[verdictOf(review, d.action)]}
@@ -185,13 +191,13 @@ function ReviewRow({ item, pending, error, onSubmit }: RowProps) {
               maxLength={500}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Note (optional)"
-              disabled={pending}
+              disabled={disabled}
               className="rounded-md border border-white/10 bg-white/4 px-2 py-1 text-xs text-white/80 placeholder:text-white/40 focus:border-indigo-500/60 focus:outline-none disabled:opacity-50"
             />
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
-                disabled={pending}
+                disabled={disabled}
                 onClick={() => onSubmit(d, 'correct', { note })}
                 className="rounded border border-emerald-500/30 px-2 py-1 text-xs text-emerald-300 transition hover:bg-emerald-500/10 disabled:opacity-40"
               >
@@ -199,7 +205,7 @@ function ReviewRow({ item, pending, error, onSubmit }: RowProps) {
               </button>
               <button
                 type="button"
-                disabled={pending}
+                disabled={disabled}
                 onClick={() => onSubmit(d, errorVerdict, { note, correctAction })}
                 title={
                   errorVerdict === 'false_positive'
@@ -220,7 +226,7 @@ function ReviewRow({ item, pending, error, onSubmit }: RowProps) {
                   <select
                     id={`review-action-${d.id}`}
                     value={correctAction}
-                    disabled={pending}
+                    disabled={disabled}
                     onChange={(e) => setCorrectAction(e.target.value)}
                     className="rounded border border-white/10 bg-black px-1.5 py-1 text-xs text-white/70"
                   >
@@ -294,7 +300,7 @@ function RatesPanel({ rates }: { rates: FpFnRates }) {
             </BarChart>
           </ResponsiveContainer>
           <p className="mt-2 text-[11px] text-white/50">
-            Rates use reviewed decisions only; intervals are 95% Wilson score intervals. A decision reviewed twice counts twice.
+            Rates use the latest verdict for each reviewed, saved decision. They exclude decisions without a saved review. Intervals are 95% Wilson score intervals.
           </p>
         </div>
       )}
@@ -374,7 +380,7 @@ function MetricsSection({ reloadToken }: { reloadToken: number }) {
     <section aria-labelledby="review-metrics-heading" className="border-t border-white/6">
       <div className="flex items-center justify-between border-b border-white/6 px-8 py-3">
         <h2 id="review-metrics-heading" className="text-xs font-medium tracking-widest text-white/60">
-          QUALITY METRICS · EVERY REVIEWED DECISION (MODERATORS & ADMINS)
+          QUALITY METRICS · REVIEWED SAVED DECISIONS (MODERATORS & ADMINS)
         </h2>
         <button
           id="review-metrics-refresh"
@@ -413,8 +419,13 @@ const ReviewPage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role ?? 'user';
   const canSeeMetrics = role === 'moderator' || role === 'admin';
-  const { items, sessionsScanned, sessionsTotal, isLoading, hasLoaded, error, pending, rowErrors, refresh, submit } =
-    useReviewQueue();
+  const {
+    items, sessionsScanned, sessionsTotal, sessionOffset, decisionOffset, hasOlderDecisions, loadPage,
+    isLoading, hasLoaded, error, pending, rowErrors, refresh, submit,
+  } = useReviewQueue();
+  const busy = isLoading || pending.size > 0;
+  const hasNoSavedDecisions = !error && sessionOffset === 0 && decisionOffset === 0
+    && sessionsTotal <= QUEUE_SESSION_LIMIT && !hasOlderDecisions;
   const [filter, setFilter] = useState<Filter>('needs_review');
   // Bumped after each saved review so the metrics section reloads.
   const [savedReviews, setSavedReviews] = useState(0);
@@ -446,7 +457,7 @@ const ReviewPage: React.FC = () => {
         <button
           id="review-refresh-button"
           onClick={() => void refresh()}
-          disabled={isLoading}
+          disabled={busy}
           className="flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1.5 text-xs text-white/60 transition hover:border-white/20 hover:text-white/70 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -473,13 +484,38 @@ const ReviewPage: React.FC = () => {
         </div>
         {hasLoaded && (
           <p className="text-[11px] text-white/50">
-            {sessionsTotal > sessionsScanned
-              ? `Showing the ${QUEUE_SESSION_LIMIT} most recent of ${sessionsTotal} sessions.`
-              : `${sessionsScanned} session${sessionsScanned === 1 ? '' : 's'}.`}
+            {sessionsScanned > 0
+              ? `Sessions ${sessionOffset + 1}–${sessionOffset + sessionsScanned} of ${sessionsTotal}.`
+              : 'No sessions on this page.'}
             {role === 'moderator' && ' Moderators can review any decision, but only their own sessions are listed here.'}
           </p>
         )}
       </div>
+
+      {hasLoaded && (
+        <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-white/6 px-8 py-3 text-xs text-white/60">
+          {(sessionOffset > 0 || sessionOffset + QUEUE_SESSION_LIMIT < sessionsTotal) && (
+            <div role="group" aria-label="Session pages" className="flex gap-3">
+              <button type="button" disabled={busy || sessionOffset === 0}
+                className="hover:text-white disabled:opacity-40"
+                onClick={() => void loadPage(sessionOffset - QUEUE_SESSION_LIMIT, 0)}>Newer sessions</button>
+              <button type="button" disabled={busy || sessionOffset + QUEUE_SESSION_LIMIT >= sessionsTotal}
+                className="hover:text-white disabled:opacity-40"
+                onClick={() => void loadPage(sessionOffset + QUEUE_SESSION_LIMIT, 0)}>Older sessions</button>
+            </div>
+          )}
+          {(decisionOffset > 0 || hasOlderDecisions) && (
+            <div role="group" aria-label="Decision pages within these sessions" className="flex gap-3">
+              <button type="button" disabled={busy || decisionOffset === 0}
+                className="hover:text-white disabled:opacity-40"
+                onClick={() => void loadPage(sessionOffset, decisionOffset - QUEUE_DECISIONS_PER_SESSION)}>Newer decisions</button>
+              <button type="button" disabled={busy || !hasOlderDecisions}
+                className="hover:text-white disabled:opacity-40"
+                onClick={() => void loadPage(sessionOffset, decisionOffset + QUEUE_DECISIONS_PER_SESSION)}>Older decisions</button>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="mx-8 mt-4 rounded-lg border border-red-500/20 bg-red-950/20 px-4 py-2.5 text-xs text-red-300">
@@ -497,10 +533,12 @@ const ReviewPage: React.FC = () => {
         <div className="flex h-40 items-center justify-center">
           <p className="text-sm text-white/50">
             {items.length === 0
-              ? 'No saved decisions yet. Start a live session or upload audio, then review its decisions here.'
+              ? hasNoSavedDecisions
+                ? 'No saved decisions yet. Start a live session or upload audio, then review its decisions here.'
+                : 'No decisions are available on this page.'
               : filter === 'reviewed'
                 ? 'Nothing reviewed yet.'
-                : 'Nothing left to review here.'}
+                : 'Nothing left to review on this page.'}
           </p>
         </div>
       ) : (
@@ -522,6 +560,7 @@ const ReviewPage: React.FC = () => {
                   key={item.decision.id}
                   item={item}
                   pending={pending.has(item.decision.id)}
+                  disabled={isLoading || pending.has(item.decision.id)}
                   error={rowErrors[item.decision.id]}
                   onSubmit={handleSubmit}
                 />

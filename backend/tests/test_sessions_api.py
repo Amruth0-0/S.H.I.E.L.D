@@ -130,9 +130,57 @@ def _analyze(user: dict, session_id: str, body: bytes, content_type: str = "audi
     )
 
 
+@pytest.mark.parametrize("connect", [False, True], ids=["unconnected", "idle-websocket"])
+def test_end_session_closes_and_persists(toxic_runtime, connect):
+    alice = _new_user()
+    with TestClient(app) as live_client:
+        created = live_client.post("/sessions", headers=alice["headers"])
+        assert created.status_code == 201
+        session_id = created.json()["session_id"]
+        if connect:
+            with live_client.websocket_connect(f"/ws/audio/{session_id}?token={alice['token']}") as ws:
+                assert _receive_json(ws)["type"] == "connection_established"
+                ended = live_client.delete(f"/sessions/{session_id}", headers=alice["headers"])
+                message = ws.portal.call(_receive_with_timeout, ws._send_rx, 3)
+                assert message == {"type": "websocket.close", "code": 1000, "reason": "Session ended"}
+        else:
+            ended = live_client.delete(f"/sessions/{session_id}", headers=alice["headers"])
+
+        assert ended.status_code == 200
+        assert session_manager.get_session(session_id) is None
+        detail = live_client.get(f"/history/sessions/{session_id}", headers=alice["headers"]).json()["session"]
+        assert detail["is_active"] is False
+        assert detail["ended_at"] is not None
+
+
 # ── POST /sessions/{id}/analyze ────────────────────────────────────────────────
 
 class TestAnalyzeAudio:
+    @pytest.mark.parametrize(("seconds", "expected_chunks"), [(0.3, 1), (0.55, 2)])
+    def test_partial_windows_cover_short_uploads_and_trailing_samples(
+        self, toxic_runtime, monkeypatch, seconds, expected_chunks
+    ):
+        monkeypatch.setattr(settings, "PIPELINE_ASR_SEGMENTATION", "utterance")
+        alice = _new_user()
+        session_id = f"upload_{uuid.uuid4().hex[:8]}"
+        resp = _analyze(alice, session_id, _wav_bytes(_tone(seconds)))
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["chunksAnalyzed"] == body["speechChunks"] == expected_chunks
+        assert body["action"] == "mute"
+        assert body["events"][0]["endSec"] == pytest.approx(seconds)
+
+    def test_clip_below_ser_minimum_is_rejected(self, toxic_runtime):
+        alice = _new_user()
+        session_id = f"upload_{uuid.uuid4().hex[:8]}"
+        resp = _analyze(alice, session_id, _wav_bytes(_tone(0.05)))
+
+        assert resp.status_code == 422
+        assert "100 ms" in resp.json()["detail"]
+        history = client.get(f"/history/sessions/{session_id}", headers=alice["headers"])
+        assert history.status_code == 404
+
     def test_wav_upload_produces_persisted_events(self, toxic_runtime):
         alice = _new_user()
         session_id = f"upload_{uuid.uuid4().hex[:8]}"
@@ -194,6 +242,15 @@ class TestAnalyzeAudio:
         resp = _analyze(alice, f"upload_{uuid.uuid4().hex[:8]}", pcm, "application/octet-stream")
         assert resp.status_code == 200, resp.text
         assert resp.json()["chunksAnalyzed"] == 3
+
+    def test_short_pcm_starting_with_mpeg_sync_is_analyzed_as_pcm(self, toxic_runtime):
+        alice = _new_user()
+        samples = (_tone(0.3) * 32767).astype("<i2")
+        samples[0] = -1
+        resp = _analyze(alice, f"upload_{uuid.uuid4().hex[:8]}", samples.tobytes(), "application/octet-stream")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["durationSec"] == pytest.approx(0.3)
+        assert resp.json()["chunksAnalyzed"] == 1
 
     def test_no_trigger_returns_allow_summary(self, calm_runtime):
         alice = _new_user()

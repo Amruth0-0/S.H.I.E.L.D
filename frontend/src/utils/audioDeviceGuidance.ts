@@ -39,9 +39,9 @@ export function virtualDeviceSetup(platform: DesktopPlatform = detectPlatform())
   switch (platform) {
     case 'linux':
       return (
-        'Run `scripts/setup_virtual_sink.sh up` to create the shield_in / shield_out virtual ' +
-        'devices, start capture, then run `scripts/setup_virtual_sink.sh listen` (censor what ' +
-        'you hear) or `scripts/setup_virtual_sink.sh speak` (censor your voice).'
+        'Install pulseaudio-utils (or equivalent) and run `scripts/setup_virtual_sink.sh up`. ' +
+        "Route the call app's output to SHIELD_in for System Audio capture, or select " +
+        "shield_out as Intercepted Audio Output and SHIELD_mic as the call app's microphone."
       );
     case 'windows':
       return (
