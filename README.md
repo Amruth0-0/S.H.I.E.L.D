@@ -1,280 +1,156 @@
 # S.H.I.E.L.D.
-### Smart Harmful Interaction Evaluation and Live Detection
 
-> An AI-powered real-time voice moderation system for safer online communication.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/shield-banner.png">
+    <img src="docs/assets/shield-banner.gif" alt="S.H.I.E.L.D. — Real-time voice moderation. A cyan waveform runs through a shield." width="1040">
+  </picture>
+</p>
 
----
+**Smart Harmful Interaction Evaluation and Live Detection** is a desktop prototype for moderating live English voice chats. It listens to a microphone or routed call audio, analyzes both vocal tone and the words spoken, and can beep or silence flagged portions of a delayed audio stream. The live dashboard shows moderation decisions as they happen.
 
-## Overview
-S.H.I.E.L.D. is an AI-powered voice moderation platform that detects harmful speech during live conversations.
+[Quickstart](#getting-started-clean-checkout) · [Audio routing](#live-demo-audio-routing) · [How it works](#how-it-works) · [Evaluation](#evaluation-and-limitations) · [Contributing](#contributing)
 
-The system follows a multi-stage moderation pipeline where incoming audio is first analyzed using **Speech Emotion Recognition (SER)**. Audio segments with high-risk emotions are then transcribed using **Whisper ASR** and evaluated by a **Toxicity Classification** model. A **Decision Engine** combines these predictions to determine the appropriate moderation action.
+## What you can do
 
-The project is currently under active development with a focus on building a modular, scalable, and low-latency architecture.
----
-
-## Project Modules
-
-- **Machine Learning** – Speech Emotion Recognition, Whisper ASR, Toxicity Classification, and model optimization.
-- **Backend** – FastAPI APIs, WebSockets, audio streaming, session management, and moderation pipeline orchestration.
-- **Frontend** – React dashboard for live audio streaming, moderation results, transcripts, and analytics.
-
----
-
-## Tech Stack
-
-### Machine Learning
-
-- Python 3.12
-- PyTorch
-- Hugging Face Transformers
-- faster-whisper (Whisper `base.en`, int8; `FASTER_WHISPER_MODEL=tiny.en` for the faster model)
-- Librosa
-- NumPy
-- Energy (RMS) voice activity detection
-
-### Backend
-
-- FastAPI
-- WebSockets
-- Python
-
-### Frontend
-
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS
-
----
+- **Moderate live audio.** Capture your microphone or route in a call's audio. Send the moderated stream to your headphones or a virtual microphone.
+- **Inspect decisions.** Follow transcripts, warnings, and moderation events in the live console. Review session history and analytics after a run.
+- **Run the models locally.** After downloading the model files, the backend can run offline. A deterministic mock mode is available for UI and API development.
 
 ## Getting Started (clean checkout)
 
-These steps take a fresh clone to a running system on one machine (Linux, macOS or
-Windows/WSL). After step 2 nothing needs the internet.
+Install **Git with Git LFS**, **Python 3.12**, and **Node.js 20.19+ with npm**. For desktop audio capture, also install **stable Rust** and the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/). Allow room for the ONNX weights (about 540 MB) and the transcription model cache.
 
-### Prerequisites
+### 1. Clone and install
 
-| Tool | Version | Used for |
-|------|---------|----------|
-| Git + [Git LFS](https://git-lfs.com) | any recent | ONNX model weights (~540 MB) |
-| Python | 3.12 | backend + ML models |
-| Node.js + npm | 20 | React frontend |
-| Rust (stable) + [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) | — | native desktop shell (audio capture) |
-
-On Debian/Ubuntu the Tauri and audio libraries are:
-
-```bash
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev libssl-dev pkg-config
-```
-
-### 1. Clone
+**Linux or macOS** (Bash or Zsh)
 
 ```bash
 git lfs install
 git clone https://github.com/Amruth0-0/S.H.I.E.L.D.git
 cd S.H.I.E.L.D
-```
 
-### 2. Backend environment
-
-```bash
-cd backend
-python3.12 -m venv venv
-source venv/bin/activate              # Windows: venv\Scripts\activate
-pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu   # tests, notebooks (optional)
-cd ..
-```
-
-`requirements.txt` is the pinned runtime set; `requirements-dev.txt` adds pytest,
-training and notebook extras. The CPU index keeps torch small (no CUDA).
-
-### 3. Models (one time, needs internet)
-
-```bash
+python3.12 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
 scripts/fetch_models.sh
-```
-
-This runs `git lfs pull` (SER + toxicity ONNX weights) and caches the Whisper weights
-(faster-whisper `base.en` for the default ASR, D26) and the DistilBERT tokenizer into
-`models_cache/` (git-ignored). A cache filled before D26 holds only `tiny.en`: run the
-script again, or start the backend with `FASTER_WHISPER_MODEL=tiny.en`. The backend
-loads them from there, so the demo runs offline. To guarantee that no Hugging Face
-request is attempted, also set `HF_HUB_OFFLINE=1` when starting the backend. Use
-`SHIELD_MODELS_CACHE_DIR` to put the cache elsewhere. If the cache is missing, the
-backend falls back to downloading on first start.
-
-### 4. Configure the backend
-
-```bash
+npm --prefix frontend ci
 cp backend/.env.example backend/.env
-python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into JWT_SECRET_KEY
-python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into AUTH_SECRET_TOKEN
+cp frontend/.env.example frontend/.env
 ```
 
-The server refuses to start with the built-in default secrets unless `DEBUG=true`.
-Every option is documented in [`backend/.env.example`](backend/.env.example);
-privacy options (`LOG_TRANSCRIPTS`, `TRANSCRIPT_RETENTION_DAYS`) are explained in
-[`backend/docs/retention_and_auth_policy.md`](backend/docs/retention_and_auth_policy.md).
+<details>
+<summary>Windows setup (PowerShell)</summary>
 
-### 5. Run the backend
+```powershell
+git lfs install
+git clone https://github.com/Amruth0-0/S.H.I.E.L.D.git
+Set-Location S.H.I.E.L.D
+
+py -3.12 -m venv backend\venv
+.\backend\venv\Scripts\python.exe -m pip install -r backend/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+git lfs pull
+.\backend\venv\Scripts\python.exe -m shield_models.model_cache
+npm --prefix frontend ci
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
+
+</details>
+
+In `backend/.env`, replace `JWT_SECRET_KEY` and `AUTH_SECRET_TOKEN` with distinct secrets. Run `backend/venv/bin/python -c "import secrets; print(secrets.token_urlsafe(48))"` twice and paste one result into each setting. On Windows, use `.\backend\venv\Scripts\python.exe` in place of `backend/venv/bin/python`.
+
+### 2. Launch the desktop app
+
+From the repository root, run the launcher for your platform.
+
+| Platform | Start a local microphone session |
+| --- | --- |
+| Linux | `scripts/shield.sh solo` |
+| Windows | `.\scripts\shield.ps1 solo` |
+| macOS | Start the backend and desktop app using the commands below |
+
+<details>
+<summary>Start the services manually</summary>
+
+In one terminal from the repository root, start the API.
 
 ```bash
 cd backend
-HF_HUB_OFFLINE=1 venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+HF_HUB_OFFLINE=1 venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Check `http://127.0.0.1:8000/health`: `"ready": true` means SER, Whisper and the
-toxicity model all loaded (each stage reports its error otherwise). API docs are at
-`/docs`. `PIPELINE_MODE=mock` starts it with deterministic mock models instead.
+On PowerShell, set `$env:HF_HUB_OFFLINE = '1'` and use `.\venv\Scripts\python.exe` after changing into `backend`.
 
-### 6. Run the desktop app
+In a second terminal from the repository root, start the desktop app.
 
 ```bash
-cd frontend
-cp .env.example .env        # points at http://localhost:8000
-npm ci
-npm run tauri:dev
+npm --prefix frontend run tauri:dev
 ```
 
-Register an account in the app and sign in. (`npm run dev` serves the UI in a browser
-at `http://localhost:5173` without native audio capture.) Roles are explained in the
-retention and auth policy above.
+For browser-based UI development, run `npm --prefix frontend run dev`. The browser UI runs at [localhost:5173](http://localhost:5173). Native capture and buffered playback run in the desktop app. To skip the model downloads for UI or API development, set `PIPELINE_MODE=mock` in `backend/.env` and use this manual startup.
 
-### 7. Run the tests
+</details>
 
-```bash
-# backend (from backend/)
-PYTHONPATH=..:. venv/bin/python -m pytest -q
-# ML package (from the repository root)
-PYTHONPATH=. backend/venv/bin/python -m pytest shield_models/tests -q
-# frontend (from frontend/)
-npx tsc -b && npx vitest run
-# native shell (from frontend/src-tauri/)
-cargo test
-```
-
-Tests that need the real model weights skip themselves when they are missing;
-`SHIELD_REAL_MODEL_TESTS=1` runs the fully real smoke test. CI
-(`.github/workflows/ci.yml`) runs the same suites without the LFS weights.
-
----
+Register an account, sign in, open **Live Console**, and press **Start**. Use the [health endpoint](http://localhost:8000/health) to check for `"ready": true` and see which models loaded. Swagger UI is at [localhost:8000/docs](http://localhost:8000/docs).
 
 ## Live Demo Audio Routing
 
-S.H.I.E.L.D. holds audio in a delay buffer (3 s by default) and plays a censored
-copy. Route audio so that copy is what a person hears:
+For an outgoing call, route the app's intercepted output into a virtual device and select that device as your microphone in the call app. For incoming audio, route the call app's output to a virtual input, capture **System Audio** in S.H.I.E.L.D., and play the moderated copy through headphones.
 
-| Goal | Capture | Intercepted output | Call app setting |
-|------|---------|--------------------|------------------|
-| Censor what **you** hear | The call app's output | Your speakers | Output → virtual input device |
-| Censor what the **other side** hears | Your microphone | Virtual output device | Microphone → that device's capture side |
+| Platform | Outgoing call setup |
+| --- | --- |
+| Linux | Run `scripts/shield.sh call`. Press **Start** in the app, then choose **SHIELD_mic** in your call app. |
+| Windows | Install [VB-Cable](https://vb-audio.com/Cable/), then run `.\scripts\shield.ps1 call`. Send the app's intercepted output to **CABLE Input** and choose **CABLE Output** as the call microphone. |
+| macOS | Follow the manual startup and use [BlackHole](https://existential.audio/blackhole/) as the virtual audio device. |
 
-**Linux (PipeWire / PulseAudio): one command.**
+For device selection, manual routing, and cleanup, see the [user manual](docs/user-manual.md#4-route-the-audio) and [launcher reference](scripts/README.md). For a scripted walkthrough, see the [demo guide](docs/demo-script.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Microphone or routed audio"] --> B["Tauri desktop app"]
+    B -->|WebSocket| C["FastAPI<br/>Voice activity detection"]
+    C --> D["Speech emotion recognition"]
+    D --> E["Whisper ASR<br/>when triggered or via fallback"]
+    D --> G["Decision engine"]
+    E --> F["Transcript toxicity scoring"]
+    F --> G
+    G --> H["Live dashboard"]
+    G --> I["Buffered playback<br/>Allow, warn, beep, or mute"]
+    B -->|Audio buffer| I
+```
+
+The desktop app holds audio in a **3-second buffer** by default so moderation decisions can affect audio before it plays. A speech-emotion model flags potentially aggressive utterances for transcription. The default fallback can also transcribe calm utterances when the transcription worker is idle. The decision engine combines the available signals and returns an action for the dashboard and playback. See the [pipeline map](PIPELINE_MAP.md) for the full data flow.
+
+## Evaluation and limitations
+
+On the [D26 evaluation](.superpowers/context/results-and-limitations.md#asr-model-baseen-d26-2026-10-25) with Whisper `base.en`, the pipeline masked or muted **44 of 134** MuTox insults and **0 of 150** clean MuTox clips. The 95th-percentile decision latency was **1.09 seconds** on the evaluated stream. Playback is delayed by the configured buffer, which also limits how much of a flagged phrase can be changed after a decision arrives.
+
+S.H.I.E.L.D. is an English-language, single-machine prototype. Missed insults and identity-term bias remain documented concerns. See the [model card](shield_models/exported/model_card.md) and [evaluation notes](.superpowers/context/results-and-limitations.md#limitations) for the test conditions and known failure modes.
+
+## Repository guide
+
+| Area | What's inside |
+| --- | --- |
+| [Frontend](frontend/README.md) | React and TypeScript dashboard, plus the Tauri/Rust desktop shell in `frontend/src-tauri/` |
+| [Backend](backend/README.md) | FastAPI, WebSocket streaming, sessions, and moderation decisions |
+| [Model tooling](shield_models/README.md) | Model training, inference, export, and evaluation |
+| [Launcher and routing scripts](scripts/README.md) | Offline startup, virtual audio devices, and demo tools |
+| [Project documentation](.superpowers/context/README.md) | Architecture, design decisions, datasets, and development workflow |
+| [Privacy and retention](backend/docs/retention_and_auth_policy.md) | Transcript storage, retention settings, and access roles |
+
+## Contributing
+
+Start with the [development workflow](.superpowers/context/development-workflow.md) and [repository guide for contributors and coding assistants](AGENTS.md). Run the checks for the areas you change.
 
 ```bash
-scripts/shield.sh call --gain 190   # backend + app + routing for a live call
-scripts/shield.sh solo --gain 190   # backend + app only (moderate yourself)
-scripts/shield.sh status            # health, loaded models, devices, loopback
-scripts/shield.sh stop              # or Ctrl+C in the launcher's terminal
+# From the repository root
+backend/venv/bin/python -m pip install -r backend/requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
+(cd backend && PYTHONPATH=..:. venv/bin/python -m pytest -q)
+PYTHONPATH=. backend/venv/bin/python -m pytest shield_models/tests -q
+(cd frontend && npx tsc -b && npx vitest run)
+(cd frontend/src-tauri && cargo test)
 ```
 
-`call` checks the setup and starts the backend (offline) and the desktop app. It
-then creates the virtual devices. After you sign in and press **Start**, it routes
-the censored audio into `shield_out` and adds a loopback so you hear it on your
-earphones. In Meet/Discord, choose **SHIELD_mic** as the microphone.
-
-`--gain` sets the mic volume and restores it on stop. 190 % is for the quiet AB13X
-headset; also check its inline mute switch. Ctrl+C or `stop` undoes only what the
-launcher did. Options, safety rules and `--dry-run` are described in
-[`scripts/README.md`](scripts/README.md).
-
-**Giving a live demo.** Nobody has to shout. You speak calmly: a normal sentence is
-allowed and a calm insult is beeped. The "angry caller" is a reel of recorded
-actors (CREMA-D) and one natural clip (MuTox), played digitally into `shield_in`.
-
-```bash
-scripts/shield.sh build-reel && scripts/shield.sh record && scripts/shield.sh rehearse   # once
-scripts/shield.sh solo --demo --gain 190   # demo profile; the app hears your mic + shield_in
-scripts/shield.sh play-caller              # during the demo
-scripts/shield.sh play-caller gaming       # or a longer scenario reel (docs/demo-scenarios.md)
-```
-
-`--demo` sets `PIPELINE_ASR_FALLBACK=always`,
-`PIPELINE_TOXIC_MASK_IGNORES_EMOTION=true` and `PIPELINE_TRANSCRIBE_ALL=true` (D22) for that backend process only. The
-measured defaults stay as they are. The script, the honesty line and the backups are in
-[`docs/demo-script.md`](docs/demo-script.md).
-
-Keep the room speaker away from your mic, or wear a headset: otherwise the censored
-copy feeds back into the mic.
-
-*Manual fallback.* Install `pactl`, `parec`, and `pacat` (on Debian/Ubuntu,
-`pulseaudio-utils`) and create the virtual devices before starting capture:
-
-```bash
-scripts/setup_virtual_sink.sh up
-```
-
-To censor incoming audio, send the call app's output to **SHIELD_in**. In
-S.H.I.E.L.D., select **System Audio** and set **Intercepted Audio Output** to your
-speakers or headphones. To censor your own voice, select **Microphone** and
-**SHIELD_out**, and set the call app's microphone to **SHIELD_mic**. Start capture
-after choosing the route. Run `scripts/setup_virtual_sink.sh down` after stopping
-capture to remove the virtual devices.
-
-**Windows (VB-Cable): one command.** Install [VB-Cable](https://vb-audio.com/Cable/)
-first (run its setup as administrator, then reboot). From the repository root in
-PowerShell:
-
-```powershell
-.\scripts\shield.ps1 call     # backend + app, checks VB-Cable, prints what to select
-.\scripts\shield.ps1 solo     # backend + app only (moderate yourself)
-.\scripts\shield.ps1 status   # health, loaded models, VB-Cable present?
-.\scripts\shield.ps1 stop     # or Ctrl+C in the launcher's window
-```
-
-If scripts are blocked, run `powershell -ExecutionPolicy Bypass -File scripts\shield.ps1 call`.
-Windows has no `pactl`, so `call` does the same preflight and startup as on Linux and
-then prints the routing to select by hand:
-- In the app, choose **CABLE Input** in Settings → *Intercepted Audio Output*.
-- In Meet or Discord, choose **CABLE Output** as the microphone.
-- Optionally, to hear the censored copy, enable *Listen to this device* on CABLE Output
-  (Sound control panel → Recording → Properties → Listen).
-
-There is no mic-gain option: raise the mic in Windows Settings → System → Sound →
-Input, then use Settings → Audio Capture → **Calibrate microphone** in the app.
-Options are in [`scripts/README.md`](scripts/README.md).
-
-*Manual fallback:* start the backend
-(`cd backend; $env:HF_HUB_OFFLINE='1'; venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`)
-and the app (`cd frontend; npm run tauri:dev`) as in Getting Started, then select
-the devices as above.
-
-**macOS.** Install [BlackHole](https://existential.audio/blackhole/) and use it the
-same way as VB-Cable.
-
-Without this routing, *system_audio* capture with playback to the same speakers
-would echo, so the shell disables local playback in that case.
-
----
-
-## AI-Assisted Development
-
-This repository includes an AI knowledge base to help developers and AI coding assistants contribute consistently.
-
-When using an AI coding assistant (Claude Code, Cursor, ChatGPT, Gemini, GitHub Copilot, Codex, etc.), start your prompt with:
-
-```text
-Read and follow AGENTS.md and SKILLS.md.
-
-<your task here>
-```
-
-This ensures the AI follows the project's architecture, development workflow, and coding standards.
-
----
-
-> 🚧 **Project Status:** Active Development
->
-> The architecture, documentation, and implementation are continuously evolving as new features are added.
+The [CI workflow](.github/workflows/ci.yml) selects jobs based on the files changed in a pull request. Run the real-model smoke test locally with the weights installed and `SHIELD_REAL_MODEL_TESTS=1`.
