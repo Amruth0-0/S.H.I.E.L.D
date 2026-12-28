@@ -1,6 +1,6 @@
 # S.H.I.E.L.D. User Manual
 
-S.H.I.E.L.D. listens to a live audio stream, holds it for 2 seconds, and plays it
+S.H.I.E.L.D. listens to a live audio stream, holds it for 3 seconds, and plays it
 on with harmful speech beeped out or silenced. This manual covers installing,
 running and using the desktop app. Developers should start from `README.md` and
 `AGENTS.md` instead.
@@ -33,9 +33,9 @@ changed (see *Known limits*).
 
 ## 2. Install
 
-Follow **Getting Started (clean checkout)** in the root `README.md`. In short:
+Follow [Getting Started (clean checkout)](../README.md#getting-started-clean-checkout). In short:
 
-1. Install Python 3.12, Node.js 20, Rust with the Tauri prerequisites, and Git LFS.
+1. Install Python 3.12, Node.js 20.19+, Rust with the Tauri prerequisites, and Git LFS.
    Then clone the repository and run `git lfs pull` for the model weights (~540 MB).
 2. Create the backend virtualenv and install its requirements.
 3. Run `scripts/fetch_models.sh` once with internet. After that the app works offline.
@@ -97,7 +97,7 @@ Decide whose speech should be moderated:
 - **Incoming audio** (what you hear): capture the call app's output and play the
   intercepted audio on your speakers.
 
-Per-OS steps are in `README.md` → **Live Demo Audio Routing**:
+See [Live Demo Audio Routing](../README.md#live-demo-audio-routing) for a quick reference.
 
 | OS | Virtual device |
 |----|----------------|
